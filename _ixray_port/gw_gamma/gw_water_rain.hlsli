@@ -30,7 +30,8 @@ float3 GwDropLayer(float2 P, float Size, float Life, float Seed, float Rain, flo
 	float Width = Size * 0.032f;
 	// rings thinner than a pixel would only flicker
 	float2 Dir = To / max(Distance, 0.0001f);
-	float Fine = 1.0f - smoothstep(0.5f, 1.6f, dot(abs(Dir), Pixel) / Width);
+	// the whole ring fades at once, or its far and near sides vanish first and leave spots
+	float Fine = 1.0f - smoothstep(0.6f, 1.8f, max(Pixel.x, Pixel.y) / Width);
 
 	float From = (Distance - Size * 0.29f * sqrt(Age)) / Width;
 	float Fade = (1.0f - Age) * smoothstep(0.0f, 0.05f, Age);
@@ -45,7 +46,7 @@ float3 GwDropLayer(float2 P, float Size, float Life, float Seed, float Rain, flo
 	float2 Near = To / Blur;
 	float Splash = exp(-dot(Near, Near) * 1.5f) * (Radius * Radius) / (Blur.x * Blur.y) * saturate(1.0f - Age * 6.0f);
 
-	return float3(Dir * (-From * Wave - Behind * Wave2), (Wave + Wave2) * 0.5f + Splash * 2.5f);
+	return float3(Dir * (-From * Wave - Behind * Wave2), (Wave + Wave2) * 0.5f + Splash * 1.8f);
 }
 
 // The same on a grid turned by the angle with this cosine and sine, so that the grids do not show

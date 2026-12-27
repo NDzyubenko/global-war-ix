@@ -50,8 +50,11 @@ local function stand(forward, down)
 	end
 	local to = vector():setHP(heading, 0):mul(forward)
 	db.actor:set_actor_position(vector():set(place.x + to.x, place.y + 0.1, place.z + to.z))
-	-- some builds take the pitch too
-	if not pcall(function() db.actor:set_actor_direction(-heading, down) end) then db.actor:set_actor_direction(-heading) end
+	db.actor:set_actor_direction(-heading)
+end
+-- set_actor_direction has no pitch: look at a point below the horizon, a little to the left, where the water is open
+local function look_down(down)
+	db.actor:actor_look_at_point(vector():set(device().cam_pos):add(vector():setHP(heading + 0.45, -down):mul(10)))
 end
 
 local function prepare(s)
@@ -86,6 +89,7 @@ function run(moments)
 	level.add_call(function()
 		local now = time_global()
 		quiet_zone()
+		if stage == "pre" and (SCENES[n][6] or 0) > 0 then look_down(SCENES[n][6]) end
 		if stage == "next" then
 			n = n + 1
 			if not SCENES[n] then

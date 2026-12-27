@@ -261,7 +261,7 @@ def puddles():
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    // Apply after exposure so dark', '    Color = GwGrade(Color);\n\n    // Apply after exposure so dark'))
     patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
-          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky *= GwSkyGain();\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
+          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz);\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
 
 
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
@@ -288,7 +288,11 @@ WATER_DROPS = '''Navg).xyz);
 		Nw = normalize(Nw - float3(Drops.x, 0.0f, Drops.y) * GW_RING_SLOPE);
 	}
 '''
-WATER_CRESTS = '''	final += color * Drops.z * GW_RING_LIGHT;
+WATER_CRESTS = '''	// a film of water over sand and boards has no rings
+#ifdef USE_SOFT_WATER
+	Drops.z *= smoothstep(0.03f, 0.15f, waterDepth);
+#endif
+	final += color * Drops.z * GW_RING_LIGHT;
 	alpha = max(alpha, saturate(Drops.z * GW_RING_LIGHT));
 
 '''

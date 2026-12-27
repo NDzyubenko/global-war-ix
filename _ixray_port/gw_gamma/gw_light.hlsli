@@ -41,6 +41,14 @@ float GwSkyGain()
 	return lerp(1.0f, lerp(GW_SKY_STORM, GW_SKY_CLEAR, smoothstep(0.7f, 0.95f, GwSkyLevel())), GwDay());
 }
 
+// Storm skies are dark pictures: made brighter, their packed colours show as green and pink patches
+float3 GwSky(float3 Sky)
+{
+	float Storm = GwDay() * (1.0f - smoothstep(0.7f, 0.95f, GwSkyLevel()));
+	float3 Grey = dot(Sky, float3(0.3f, 0.59f, 0.11f)) * float3(0.96f, 1.0f, 1.05f);
+	return lerp(Sky, Grey, 0.8f * Storm) * GwSkyGain();
+}
+
 float GwShade()
 {
 	return lerp(1.0f, lerp(GW_SHADE_OVERCAST, GW_SHADE_CLEAR, GwClear()), GwDay());
