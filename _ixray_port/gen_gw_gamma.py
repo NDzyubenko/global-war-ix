@@ -235,18 +235,22 @@ def puddles():
     os.makedirs(out)
     for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
-    patch('combine_1.ps.hlsl', *water, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
+    lit = [(old, new.replace(COMBINED, LIGHT_COMBINED)) for old, new in water]
+    patch('combine_1.ps.hlsl', *lit, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    // Apply after exposure so dark', '    Color = GwGrade(Color);\n\n    // Apply after exposure so dark'))
+    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
+          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky *= GwSkyGain();\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
 
 
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
+LIGHT_COMBINED = '    float3 Color = Occ * Ambient * GwShade() + Light * GwSunlight();\n'
 HAZE_PLACE = '    float Fog = saturate(O.ViewDist * fog_params.w + fog_params.x);\n'
 LIGHT_HAZE = '''	// [GW IX] haze
 	if (O.Depth > 0.02f)
 	{
-		float3 SkyThere = CompureDiffuseIrradance(O.View, 1.0f);
+		float3 SkyThere = CompureSpecularIrradance(O.View, 1.0f, 0.6f) * GwSkyGain();
 		Color = lerp(Color, GwHazeColor(SkyThere, Ldynamic_color.xyz, -dot(O.View, Ldynamic_dir.xyz)), GwHaze(O.ViewDist, O.Hemi));
 	}
 

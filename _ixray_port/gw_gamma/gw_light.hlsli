@@ -1,30 +1,69 @@
 #ifndef gw_light_h_included
 #define gw_light_h_included
-// [GW IX] The look of the light: a damp haze that glows around the sun, calmer and slightly colder colours.
-#define GW_HAZE_DENSITY 0.007f // per metre; 0 = no haze
-#define GW_HAZE_LIMIT 0.55f     // the farthest things still keep this much less than the haze
+// [GW IX] The look of the light: deep shade, warm sun, bright sky, clear air. Nights stay as they were.
+#define GW_HAZE_DENSITY 0.002f // per metre; 0 = no haze
+#define GW_HAZE_LIMIT 0.35f     // the most that the haze can cover
+#define GW_SHADE_CLEAR 0.62f    // light of the shade under the sun; 1 = as it was
+#define GW_SHADE_OVERCAST 0.7f  // the same under clouds
+#define GW_SKY_OVERCAST 2.1f    // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
 #define GW_GRADE 1.0f           // 0 = the colours as they were
+
+// L_lumscale.w is the player's own r2_sun_lumscale_sky: the weather is judged without it
+float GwSkyLevel()
+{
+	return dot(L_sky_color.xyz, 0.3333f) * rcp(L_lumscale.w > 0.01f ? L_lumscale.w : 1.2f);
+}
+
+// 0 at night, 1 by day
+float GwDay()
+{
+	return smoothstep(0.4f, 0.56f, GwSkyLevel());
+}
+
+// 0 in a storm, 1 in clear weather
+float GwClear()
+{
+	return smoothstep(0.7f, 0.95f, GwSkyLevel());
+}
+
+float GwSkyGain()
+{
+	return lerp(1.0f, GW_SKY_OVERCAST, GwDay() * (1.0f - GwClear()));
+}
+
+float GwShade()
+{
+	return lerp(1.0f, lerp(GW_SHADE_OVERCAST, GW_SHADE_CLEAR, GwClear()), GwDay());
+}
+
+float3 GwSunlight()
+{
+	return lerp(1.0f, float3(1.25f, 1.1f, 0.92f), GwDay() * GwClear());
+}
 
 float GwHaze(float Distance, float Hemi)
 {
 	// no haze indoors, where the sky does not reach
-	return GW_HAZE_LIMIT * (1.0f - exp(-max(0.0f, Distance - 8.0f) * GW_HAZE_DENSITY / GW_HAZE_LIMIT)) * smoothstep(0.05f, 0.3f, Hemi);
+	return GW_HAZE_LIMIT * (1.0f - exp(-max(0.0f, Distance - 15.0f) * GW_HAZE_DENSITY / GW_HAZE_LIMIT)) * smoothstep(0.05f, 0.3f, Hemi);
 }
 
+// SkyThere is the visible sky behind the point: the haze stays darker than it, or far trees turn white
 float3 GwHazeColor(float3 SkyThere, float3 Sun, float ToSun)
 {
-	ToSun = saturate(ToSun);
-	return SkyThere + Sun * (0.05f * ToSun * ToSun + 0.22f * pow(ToSun, 12.0f));
+	return SkyThere * (0.75f + Sun * 0.25f * pow(saturate(ToSun), 8.0f));
 }
 
 float3 GwGrade(float3 Color)
 {
 	Color = saturate(Color);
-	float Luma = dot(Color, float3(0.3f, 0.59f, 0.11f));
-	float3 Graded = lerp(Luma.xxx, Color, 0.76f);
-	Graded *= lerp(float3(0.93f, 1.0f, 1.06f), float3(1.03f, 1.0f, 0.95f), smoothstep(0.1f, 0.7f, Luma));
-	// a little more contrast; the darkest tones stay as they are, nights must not turn black
-	float Curve = lerp(1.0f, 0.86f + 0.24f * smoothstep(0.15f, 0.75f, Luma), smoothstep(0.02f, 0.2f, Luma));
-	return lerp(Color, saturate(Graded * Curve), GW_GRADE);
+	float Clear = GwClear();
+	float Luma = max(dot(Color, float3(0.3f, 0.59f, 0.11f)), 0.0001f);
+	float Deep = pow(Luma, lerp(1.08f, 1.22f, Clear));
+	float Curve = saturate(1.12f * lerp(Deep, smoothstep(0.0f, 1.0f, Deep), lerp(0.35f, 0.4f, Clear)));
+	float3 Graded = Color * (Curve / Luma);
+	Graded = max(0.0f, lerp(Curve.xxx, Graded, lerp(1.12f, 1.28f, Clear)));
+	float3 Warm = lerp(float3(1.03f, 1.0f, 0.92f), float3(1.03f, 1.0f, 0.94f), smoothstep(0.05f, 0.75f, Curve));
+	Graded *= lerp(1.0f, Warm, lerp(0.25f, 1.0f, Clear));
+	return lerp(Color, saturate(Graded), GW_GRADE * GwDay());
 }
 #endif
