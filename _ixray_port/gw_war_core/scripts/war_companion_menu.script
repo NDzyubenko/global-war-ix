@@ -1,0 +1,86 @@
+-- Middle mouse button: orders to the companions around the cursor.
+
+local dialog
+
+-- button in the xml, info of the commander that says which way it is now, texts and functions for "it is" / "it is not"
+local ORDERS = {
+	{ "move_wait", "npcx_beh_wait", "followMe", "waitHere", "set_companion_to_follow_state", "set_companion_to_wait_state" },
+	{ "stealth_stopStealth", "npcx_beh_substate_stealth", "stopStealth", "stealth",
+		"set_companion_to_default_substate", "set_companion_to_stealth_substate" },
+	{ "far_close", "npcx_beh_distance_far", "stayClose", "stayFar", "switch_companion_distance", "switch_companion_distance" },
+	{ "aggressive_ignoreCombatButHelpActor", "npcx_beh_ignore_combat", "fireAtWill", "ignoreCombatButHelpMe",
+		"set_companion_to_attack_state", "set_companion_to_attack_only_actor_combat_enemy_state" },
+	{ "ignoreCombat_ignoreCombatButHelpActor", "npcx_beh_ignore_actor_enemies", "ignoreCombatButHelpMe", "ignoreCombat",
+		"set_companion_to_attack_only_actor_combat_enemy_state", "set_companion_to_ignore_combat_state" },
+	{ "lootCorpses_ignoreCorpses", "npcx_beh_loot_corpses", "doNotLootCorpses", "lootCorpses",
+		"switch_companion_loot_corpses", "switch_companion_loot_corpses" },
+}
+
+local function squads()
+	local t = {}
+	for id in pairs(axr_companions.companion_squads) do
+		local squad = war_util.squad_by_id(id)
+		if squad and squad:commander_id() then t[#t + 1] = squad end
+	end
+	return t
+end
+
+local function is_so(info)
+	local squad = squads()[1]
+	return squad ~= nil and alife():has_info(squad:commander_id(), info)
+end
+
+local function give(order)
+	local f = axr_companions[is_so(order[2]) and order[5] or order[6]]
+	for _, squad in ipairs(squads()) do alun_utils.execute_script_on_squad(squad, f) end
+	dialog:Close()
+end
+
+class "war_companion_menu" (CUIScriptWnd)
+
+function war_companion_menu:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_addon_companions_context_menu.xml")
+	for _, order in ipairs(ORDERS) do
+		local id = "btn_" .. order[1]
+		self[id] = xml:Init3tButton(order[1], self)
+		self:Register(self[id], id)
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, function() give(order) end, self)
+	end
+end
+
+function war_companion_menu:Refresh()
+	for _, order in ipairs(ORDERS) do
+		local text = is_so(order[2]) and order[3] or order[4]
+		self["btn_" .. order[1]]:TextControl():SetText(GetString("st_addon_companion_quick_menu_" .. text))
+	end
+end
+
+function war_companion_menu:Close()
+	if self:IsShown() then self:HideDialog() end
+end
+
+function war_companion_menu:OnKeyboard(dik, action)
+	if CUIScriptWnd.OnKeyboard(self, dik, action) then return true end
+	if action == ui_events.WINDOW_KEY_PRESSED and (dik == DIK_keys.DIK_ESCAPE or dik == DIK_keys.MOUSE_3) then
+		self:Close()
+		return true
+	end
+	return false
+end
+
+function toggle()
+	if dialog and dialog:IsShown() then return dialog:Close() end
+	if not db.actor or not db.actor:alive() or db.actor:is_talking() or #squads() == 0 then return end
+	dialog = dialog or this.war_companion_menu()
+	dialog:Refresh()
+	dialog:ShowDialog(true)
+	show_all_ui(true)
+end
+
+function on_game_start()
+	RegisterScriptCallback("on_key_press", function(key)
+		if key == DIK_keys.MOUSE_3 then toggle() end
+	end)
+end

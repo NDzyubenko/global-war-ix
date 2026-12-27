@@ -21,6 +21,10 @@
 #include "character_rank.h"
 #include "movement_manager.h"
 #include "detail_path_manager.h"
+#include "WeaponMagazined.h"
+#include "UIGameCustom.h"
+#include "../xrUI/Widgets/UIDialogWnd.h"
+#include "../xrUI/UICursor.h"
 
 using namespace luabind;
 
@@ -148,6 +152,17 @@ void gw_reload_faction_editor_config()
 		Func();
 }
 
+// autotests: put the UI cursor there as a mouse move would, with the left button held or not
+extern bool g_gw_test_lmb;
+void gw_ui_mouse(float x, float y, bool held)
+{
+	g_gw_test_lmb = held;
+	CUIDialogWnd* wnd = CurrentGameUI() ? CurrentGameUI()->TopInputReceiver() : nullptr;
+	UI().GetUICursor().SetUICursorPosition(Fvector2().set(x, y));
+	if (wnd)
+		wnd->OnMouseAction(x, y, WINDOW_MOUSE_MOVE);
+}
+
 bool gw_is_move_state(const char* StateName)
 {
 	CActor* A = Actor();
@@ -158,7 +173,7 @@ bool gw_is_move_state(const char* StateName)
 	static const Entry Table[] =
 	{
 		{"mcFwd", mcFwd}, {"mcBack", mcBack}, {"mcLStrafe", mcLStrafe}, {"mcRStrafe", mcRStrafe},
-		{"mcCrouch", mcCrouch}, {"mcAccel", mcAccel}, {"mcTurn", mcTurn}, {"mcJump", mcJump},
+		{"mcCrouch", mcCrouch}, {"mcProne", mcProne}, {"mcAccel", mcAccel}, {"mcTurn", mcTurn}, {"mcJump", mcJump},
 		{"mcFall", mcFall}, {"mcLanding", mcLanding}, {"mcLanding2", mcLanding2}, {"mcClimb", mcClimb},
 		{"mcSprint", mcSprint}, {"mcLLookout", mcLLookout}, {"mcRLookout", mcRLookout},
 		{"mcAnyMove", mcAnyMove}, {"mcAnyAction", mcAnyAction}, {"mcAnyState", mcAnyState},
@@ -191,6 +206,48 @@ const char* gw_rank_as_text(CScriptGameObject* self)
 	Rank.set(Owner->Rank());
 	Result = Rank.id();
 	return Result.c_str() ? Result.c_str() : "";
+}
+
+// weapon:gw_mod_attach(item): module, sight, silencer or grenade launcher; the item is used up
+bool gw_mod_attach(CScriptGameObject* self, CScriptGameObject* item)
+{
+	CInventoryItem* Gun = smart_cast<CInventoryItem*>(&self->object());
+	CInventoryItem* Addon = item ? smart_cast<CInventoryItem*>(&item->object()) : nullptr;
+	return Gun && Addon && Gun->CanAttach(Addon) && Gun->Attach(Addon, true);
+}
+
+// weapon:gw_mod_detach(section): the part goes back to the owner's bag
+bool gw_mod_detach(CScriptGameObject* self, const char* Section)
+{
+	CInventoryItem* Gun = smart_cast<CInventoryItem*>(&self->object());
+	return Gun && Section && Gun->CanDetach(Section) && Gun->Detach(Section, true);
+}
+
+// weapon:gw_zoomed()
+bool gw_zoomed(CScriptGameObject* self)
+{
+	CWeapon* Gun = smart_cast<CWeapon*>(&self->object());
+	return Gun && Gun->IsZoomed();
+}
+
+// weapon:gw_mod_state() -> text for logs: modules, magazine, sight/launcher/silencer flags, multipliers
+const char* gw_mod_state(CScriptGameObject* self)
+{
+	static string512 Result;
+	CWeaponMagazined* Gun = smart_cast<CWeaponMagazined*>(&self->object());
+	if (!Gun)
+		return "";
+	xr_sprintf(Result, "mag %d/%d addons %u vert %.2f horz %.2f aim %.2f reload %.2f spread %.2f :", Gun->GetAmmoElapsed(), Gun->GetAmmoMagSize(),
+		u32(Gun->GetAddonsState()), Gun->m_gw_mods.Vert, Gun->m_gw_mods.Horz, Gun->m_gw_mods.AimTime, Gun->m_gw_mods.Reload, Gun->m_gw_mods.Spread);
+	for (int i = 0; i < eGwModCount; ++i)
+	{
+		if (Gun->GwModule(i).size())
+		{
+			xr_strcat(Result, " ");
+			xr_strcat(Result, Gun->GwModule(i).c_str());
+		}
+	}
+	return Result;
 }
 
 // npc:is_builded_path_failed() -> the detail path builder couldn't reach the destination

@@ -1,0 +1,80 @@
+-- What the "Contacts" and "Relations" pages of the PDA share: short names, hints, colours, texts.
+
+GREEN = GetARGB(255, 1, 255, 1)
+RED = GetARGB(255, 255, 1, 1)
+YELLOW = GetARGB(255, 255, 255, 1)
+
+local SHORT = {
+	{ "Junior", "Jr." }, { "Senior", "Sr." }, { "Master ", "M." }, { "Private", "Pvt." }, { "Sergeant", "Sgt." },
+	{ "Lieutenant", "Lt." }, { "Captain", "Cpt." }
+}
+
+function short_name(name)
+	for i = 1, #SHORT do name = name:gsub(SHORT[i][1], SHORT[i][2]) end
+	return utils.utf8_len(name) <= 22 and name or utils.utf8_truncate(name, 19) .. "..."
+end
+
+function icon(name)
+	return name and name ~= "" and name or "ui\\ui_noise"
+end
+
+-- line of a hint: grey caption, value
+function row(caption, value)
+	return "%c[255,160,160,160]" .. GetString(caption) .. ":%c[default] " .. tostring(value) .. " \\n"
+end
+
+function header(caption, value)
+	return "\\n%c[255,215,215,215]" .. GetString(caption) .. ":%c[default] " .. (value or "") .. " \\n"
+end
+
+function init_hint(wnd, xml)
+	wnd.hint_wnd = xml:InitFrame("hint_wnd:background", wnd)
+	wnd.hint_wnd:SetAutoDelete(false)
+	wnd.hint_wnd_text = xml:InitTextWnd("hint_wnd:text", wnd.hint_wnd)
+	wnd.hint_wnd:Show(false)
+end
+
+-- cells: { icon, hint }. Shows the hint of the cell under the cursor and returns its number
+local rect = Frect()
+function update_hint(wnd, cells)
+	local pos = GetCursorPosition()
+	for i = 1, #cells do
+		local cell = cells[i]
+		if cell.hint and cell.icon:IsShown() then
+			cell.icon:GetAbsoluteRect(rect)
+			if utils.pos_in_rect(pos, rect) then
+				if wnd.hint_shown ~= cell.hint then
+					wnd.hint_shown = cell.hint
+					wnd.hint_wnd_text:SetText(cell.hint)
+					wnd.hint_wnd_text:AdjustHeightToText()
+					wnd.hint_wnd:SetWndSize(vector2():set(wnd.hint_wnd:GetWidth(), wnd.hint_wnd_text:GetHeight() + 44))
+				end
+				pos.x = pos.x - wnd.hint_wnd:GetWidth()
+				pos.y = pos.y - wnd.hint_wnd:GetHeight()
+				wnd.hint_wnd:SetWndPos(pos)
+				FitInRect(wnd.hint_wnd, Frect():set(0, 0, 1024, 768), 0, 100)
+				wnd.hint_wnd:Show(true)
+				return i
+			end
+		end
+	end
+	wnd.hint_shown = nil
+	wnd.hint_wnd:Show(false)
+end
+
+function text(item, font, x, y, w, h)
+	local t = item:AddTextField("", 1)
+	t:SetFont(font)
+	t:SetWndSize(vector2():set(w or 120, h or 20))
+	t:SetWndPos(vector2():set(x, y))
+	return t
+end
+
+function picture(item, texture, x, y, w, h)
+	local p = item:AddIconField(1)
+	p:InitTexture(texture)
+	p:SetStretchTexture(true)
+	p:SetWndSize(vector2():set(w, h))
+	p:SetWndPos(vector2():set(x, y))
+	return p
+end

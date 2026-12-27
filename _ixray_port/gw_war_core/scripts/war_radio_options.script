@@ -1,0 +1,148 @@
+-- Window with the settings of the PDA radio, opened from the main menu by its own key (Tab by default).
+
+local gs = GetString
+local SECTION = "mm_radio_plyr_options"
+local NONE = "-None-"
+
+local KEYS = { "Tab", 15, "Caps_Lock", 58, "Left_Control", 29, "Left_Shift", 42, "Left_Alt", 56, "Left_Win", 219, "Num1", 79, "Num2", 80,
+	"Num3", 81, "Num4", 75, "Num5", 76, "Num6", 77, "Num7", 71, "Num8", 72, "Num9", 73, "Num/", 181, "Num*", 55, "Num-", 74,
+	"Num+", 78, "Num_Del", 83, "NumEnter", 156, "Page_Up", 201, "F1", 59, "F2", 60, "F3", 61, "F4", 62, "F5", 63, "F6", 64,
+	"F7", 65, "F8", 66, "F9", 67, "F10", 68, "F11", 87, "F12", 88 }
+local code = { Application = 221 }
+for i = 1, #KEYS, 2 do code[KEYS[i]] = KEYS[i + 1] end
+
+-- kind, key in the config, text, default
+local ROWS = {
+	{ "list", "radio_plyr_options", "ui_mm_radio_access", "Tab" },
+	{ "text", nil, "ui_mm_radio_spacing_1" },
+	{ "list", "radio_plyr_1_on", "ui_mm_radio_1_play", NONE },
+	{ "list", "radio_plyr_2_on", "ui_mm_radio_2_play", NONE },
+	{ "list", "radio_plyr_vol_up", "ui_mm_radio_vol_up", NONE },
+	{ "list", "radio_plyr_vol_down", "ui_mm_radio_vol_down", NONE },
+	{ "list", "radio_plyr_next", "ui_mm_radio_next", NONE },
+	{ "list", "radio_plyr_previous", "ui_mm_radio_previous", NONE },
+	{ "list", "radio_plyr_playlist", "ui_mm_radio_playlist", NONE },
+	{ "text", nil, "ui_mm_radio_spacing_2" },
+	{ "check", "enable_radio_plyr_lost_emission", "ui_mm_radio_lost_emission", true },
+	{ "check", "enable_radio_plyr_lost_lab", "ui_mm_radio_lost_lab", true },
+	{ "check", "enable_radio_plyr_display_names", "ui_mm_radio_display_names", false },
+	{ "text", nil, "ui_mm_radio_spacing_3" },
+}
+local LIST_NAMES = { "OST", "TRX_Special" }
+
+function key_code(name) return code[name] end
+
+local all_rows
+local function rows()
+	if not all_rows then
+		all_rows = {}
+		for _, r in ipairs(ROWS) do all_rows[#all_rows + 1] = r end
+		for i = 1, radio_player.playlists() do
+			all_rows[#all_rows + 1] = { "edit", "radio_plyr_playlist_name_" .. i, "ui_mm_radio_playlist_name", LIST_NAMES[i] or "Playlist_" .. i, i }
+		end
+	end
+	return all_rows
+end
+
+local function value(r)
+	local v = axr_main.config:r_value(SECTION, r[2], r[1] == "check" and 1 or 0, r[4])
+	if v == nil or v == "" then return r[4] end
+	return v
+end
+
+class "war_radio_options" (CUIScriptWnd)
+
+function war_radio_options:__init(menu) super()
+	self.menu, self.ctrl = menu, {}
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:SetAutoDelete(true)
+	self:Enable(true)
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_mm_opt_radio.xml")
+	xml:InitStatic("background", self)
+	local dialog = xml:InitStatic("main_dialog:dialog", self)
+	xml:InitStatic("main_dialog:cap_news_opt", dialog)
+	local wnd = CUIWindow()
+	wnd:SetAutoDelete(true)
+	xml:InitWindow("tab_size", 0, wnd)
+	dialog:AttachChild(wnd)
+	local scroll = xml:InitScrollView("tab_gameplay:scroll_v", wnd)
+
+	for id, action in pairs({ btn_accept = self.Accept, btn_cancel = self.Close, btn_default = self.Defaults }) do
+		self:Register(xml:Init3tButton("main_dialog:" .. id, dialog), id)
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, action, self)
+	end
+	for i, r in ipairs(rows()) do
+		local line = xml:InitStatic("tab_gameplay:templ_item", nil)
+		local kind = r[1]
+		xml:InitStatic("tab_gameplay:cap_" .. kind .. "_axr", line):TextControl():SetText(gs(r[3]) .. (r[5] and " " .. r[5] or ""))
+		local c
+		if kind == "check" then
+			c = xml:InitCheck("tab_gameplay:check_axr", line)
+		elseif kind == "edit" then
+			c = xml:InitEditBox("tab_gameplay:edit_axr", line)
+		elseif kind == "list" then
+			c = xml:InitComboBox("tab_gameplay:list_axr", line)
+			if r[4] == NONE then c:AddItem(NONE, 0) end
+			for k = 1, #KEYS, 2 do c:AddItem(KEYS[k], (k + 1) / 2) end
+		end
+		if c then
+			self:Register(c, "row_" .. i)
+			self.ctrl[i] = c
+		end
+		scroll:AddWindow(line, true)
+		line:SetAutoDelete(false)
+	end
+	self:Fill(value)
+end
+
+function war_radio_options:Fill(get)
+	for i, c in pairs(self.ctrl) do
+		local r = rows()[i]
+		if r[1] == "check" then c:SetCheck(get(r)) else c:SetText(get(r)) end
+	end
+end
+
+function war_radio_options:Defaults() self:Fill(function(r) return r[4] end) end
+
+function war_radio_options:Accept()
+	for i, c in pairs(self.ctrl) do
+		local r = rows()[i]
+		local v
+		if r[1] == "check" then v = c:GetCheck() else v = c:GetText() end
+		if v == nil or v == "" then v = r[4] end
+		axr_main.config:w_value(SECTION, r[2], v)
+	end
+	axr_main.config:save()
+	radio_player.read_options()
+	self:Close()
+end
+
+function war_radio_options:Close()
+	self:HideDialog()
+	self.menu:ShowDialog(true)
+	self.menu:Show(true)
+end
+
+function war_radio_options:OnKeyboard(dik, action)
+	if CUIScriptWnd.OnKeyboard(self, dik, action) then return true end
+	if action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self:Close()
+		return true
+	end
+	return false
+end
+
+function open(menu)
+	local dialog = this.war_radio_options(menu)
+	menu:HideDialog()
+	menu:Show(false)
+	dialog:ShowDialog(true)
+	return dialog
+end
+
+function on_game_start()
+	RegisterScriptCallback("main_menu_on_keyboard", function(dik, action, menu)
+		if action == ui_events.WINDOW_KEY_RELEASED and dik == key_code(value(ROWS[1])) then open(menu) end
+	end)
+end

@@ -1,0 +1,269 @@
+--[[
+	War utilities: the functions the war adds to IX's utils and alun_utils (same names, so
+	"utils.news(...)" works anywhere). Loaded by war_base.
+]]
+
+local U, A = utils, alun_utils
+
+-------------------------------------------------------------------------------
+-- log
+-------------------------------------------------------------------------------
+function U.debug(msg, ...) if DEV_DEBUG then printf(msg, ...) end end
+U.debug_stack = U.debug
+function U.warn(msg, ...) printf("WARNING! " .. msg, ...) end
+function U.error(msg, ...)
+	printf("ERROR! " .. msg, ...)
+	callstack()
+end
+U.lua_err = U.error
+function U.printAllIds()
+	for id = 0, 65534 do
+		local o = alife_object(id)
+		if o then U.debug("id %s: %s parent=%s online=%s", id, o:name(), o.parent_id, o.online) end
+	end
+end
+function U.calcEmptyEngineIdCount()
+	local n = 0
+	for id = 0, 65534 do if not alife_object(id) then n = n + 1 end end
+	U.debug("free ids: %s, the engine says %s", n, alife():get_available_count())
+	return n
+end
+
+-------------------------------------------------------------------------------
+-- tables and lists
+-------------------------------------------------------------------------------
+function U.table_has_item(t, v)
+	for _, x in pairs(t or {}) do if x == v then return true end end
+	return false
+end
+function U.table_remove_item_by_value(t, v)
+	for i = 1, #t do
+		if t[i] == v then return table.remove(t, i) end
+	end
+end
+function U.merge_indexed_tables(t, add)
+	local n = #t
+	for i = 1, #add do t[n + i] = add[i] end
+	return t
+end
+function U.deep_copy(t)
+	if type(t) ~= "table" then return t end
+	local r = {}
+	for k, v in pairs(t) do r[k] = U.deep_copy(v) end
+	return r
+end
+function U.copy_relation_table(t)
+	local r = {}
+	for k, row in pairs(t) do
+		r[k] = {}
+		for k2, v in pairs(row) do r[k][k2] = v end
+	end
+	return r
+end
+
+-- sep: a set of characters
+function A.split(str, sep)
+	local t = {}
+	for s in string.gmatch(str or "", "([^" .. (sep or "%s") .. "]+)") do t[#t + 1] = s end
+	return t
+end
+-- "a, 1, b, 2" -> {key = a, value = 1}, {key = b, value = 2}
+local function pairs_of(str)
+	local t, r, skip = A.split(str, ", "), {}, nil
+	for i = 1, #t - 1 do
+		if t[i] ~= skip then
+			r[#r + 1] = { key = t[i], value = t[i + 1] }
+			skip = t[i + 1]
+		end
+	end
+	return r, t
+end
+function A.parse_list_str(str)
+	local r = pairs_of(str)		-- one value, not two
+	return r
+end
+function A.parse_list_str_only_keys(str)
+	local r, t = pairs_of(str)
+	if #t == 1 then return t end
+	for i = 1, #r do r[i] = r[i].key end
+	return r
+end
+function U.find_ap_ammo(t)
+	for _, v in pairs(t) do if string.find(v, "_ap", 1, true) then return v end end
+end
+
+-------------------------------------------------------------------------------
+-- saved timers of the points: smart id -> CTime
+-------------------------------------------------------------------------------
+function U.serialize_timer_map(timers)
+	local r = {}
+	for id, t in pairs(timers or {}) do
+		if type(t) == "userdata" then
+			r[tostring(id)] = U.CTime_to_table(t)
+		elseif type(t) == "table" and t.Y and t.ms then
+			r[tostring(id)] = t
+		end
+	end
+	return r
+end
+
+-------------------------------------------------------------------------------
+-- news
+-------------------------------------------------------------------------------
+local function sms_on() return db.actor ~= nil and war_base.option("enable_enable_sms", true) end
+
+function U.news_faction(caption, msg, icon, faction, timeout, showtime)
+	if sms_on() then db.actor:give_game_news(caption, msg, icon, faction, timeout, showtime) end
+end
+function U.news_params(caption, msg, icon, timeout, showtime)
+	if sms_on() then db.actor:give_game_news(caption, msg, icon, timeout, showtime) end
+end
+function U.news_icon(icon, caption, msg, ...)
+	if not sms_on() then return end
+	db.actor:give_game_news(caption, sprintf(msg, ...), getSenderSmsIcon(icon), 0, 15000)
+	xr_sound.set_sound_play(db.actor:id(), "pda_tips")
+end
+function U.news(caption, msg, ...)
+	if not sms_on() then return end
+	local f = sim_brain.actor_faction or "stalker"
+	db.actor:give_game_news(caption, sprintf(msg, ...), getSenderSmsIcon(f), f, 0, 15000)
+	xr_sound.set_sound_play(db.actor:id(), "pda_tips")
+end
+function U.smart_capture_news(caption, msg, ...)
+	if war_base.option("enable_smart_capture_sms", true) then U.news(caption, msg, ...) end
+end
+
+-------------------------------------------------------------------------------
+-- factions, squads, points
+-------------------------------------------------------------------------------
+function U.isValidFactionName(f) return U.table_has_item(sim_tables.factions, f) end
+function U.iterFactionMatx(fn)
+	for _, a in ipairs(sim_tables.factions) do
+		for _, b in ipairs(sim_tables.factions) do
+			if a ~= b and a ~= "monster" and b ~= "monster" then fn(a, b) end
+		end
+	end
+end
+function U.isSameFactionSquad(squad) return IsSquad(squad) and squad:get_squad_community() == sim_brain.actor_faction end
+function U.canControlMonsters(squad)
+	return sim_brain.actor_faction == "osoznanie" and IsSquad(squad) and squad:get_squad_community() == "monster"
+end
+function U.addSquadToActorCompanion(squad)
+	if not IsSquad(squad) then return end
+	for k in squad:squad_members() do
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		if npc and npc:alive() then axr_companions.add_to_actor_squad(npc) end
+	end
+end
+-- the faction the player started in, whatever armour they wear
+function U.actor_base_faction()
+	local a = alife() and alife():actor()
+	local c = a and a:community()
+	return c and #c >= 7 and c:sub(7) or sim_brain.actor_faction
+end
+
+function U.get_smart_type_name(smart)
+	if smart and smart.props then
+		if sim_smart.isBase(smart) then return "base" end
+		if sim_smart.isResource(smart) then return "resource" end
+		if sim_smart.isTerritory(smart) then return "territory" end
+		if sim_smart.isLair(smart) then return "lair" end
+		if sim_smart.isCamp(smart) then return "camp" end
+		if sim_smart.isPoint(smart) then return "point" end
+	end
+	U.error("get_smart_type_name: %s has no type", smart and smart:name())
+end
+
+-- squared
+function U.get_dist_actor_to_smart(smart)
+	local a = alife():actor()
+	if not a then return 0 end
+	local gg = game_graph()
+	local lvl = gg:vertex(a.m_game_vertex_id):level_id()
+	if lvl == gg:vertex(smart.m_game_vertex_id):level_id() then return a.position:distance_to_sqr(smart.position) end
+	if not smart.global_position then return 0 end
+	local o, p = sim_tables.level_offsets[lvl] or { 0, 0, 0 }, a.position
+	return vector():set(p.x + o[1], p.y + o[2], p.z + o[3]):distance_to_sqr(smart.global_position)
+end
+
+function U.spawn_item(section, npc)
+	if not system_ini():section_exist(section) then
+		U.error("spawn_item: no section '%s'", section)
+	elseif alife():has_enough_ids(2) then
+		alife():create(section, npc:position(), npc:level_vertex_id(), npc:game_vertex_id(), npc:id())
+	end
+end
+
+-------------------------------------------------------------------------------
+-- level
+-------------------------------------------------------------------------------
+function U.level_patrol_path_exists(path) return level.patrol_path_exists(path) end
+function U.level_vertex_position(id)
+	if not isValidVertex(id) then U.error("level_vertex_position: %s", id) end
+	return level.vertex_position(id)
+end
+function U.valid_vertex(id) return id ~= nil and id < 4294967295 end
+
+-- an npc in a place without ai nodes has nowhere to go: keep the wish instead of sending it to a bad vertex
+
+function U.send_to_nearest_accessible_vertex(npc, id, caller)
+	if isValidVertex(id) and npc:accessible(id) then
+		npc:set_dest_level_vertex_id(id)
+		return id
+	end
+	local v = npc:accessible_nearest(isValidVertex(id) and level.vertex_position(id) or npc:position(), vector())
+	if not isValidVertex(v) then return id end
+	npc:set_dest_level_vertex_id(v)
+	return v
+end
+
+U.game_difficulty_by_num = { [0] = "gd_novice", [1] = "gd_stalker", [2] = "gd_veteran", [3] = "gd_master" }
+
+-------------------------------------------------------------------------------
+-- files, language
+-------------------------------------------------------------------------------
+function U.recurse_subdirectories_and_execute(node, ext, fn, ...)
+	local stack = { node }
+	while #stack > 0 do
+		local dir = table.remove(stack)
+		for file in lfs.dir(dir) do
+			local path = dir .. "\\" .. file
+			local mode = lfs.attributes(path, "mode")
+			if mode == "file" then
+				local e = file:match("([^.]*)$")
+				for i = 1, #ext do if e == ext[i] then fn(dir, file, ...) end end
+			elseif mode == "directory" and file ~= "." and file ~= ".." then
+				stack[#stack + 1] = path
+			end
+		end
+	end
+end
+function U.get_locale_suffix(ini)
+	return string.lower(tostring(ini:r_value("string_table", "language", 0, "rus"))) == "eng" and "eng" or "rus"
+end
+
+-------------------------------------------------------------------------------
+-- UTF-8. Text that is not UTF-8 (cp1251) is taken byte by byte
+-------------------------------------------------------------------------------
+local function char_len(s, i)
+	local a, b, c = s:byte(i, i + 2)
+	if a >= 0xC2 and a < 0xE0 and b and b >= 0x80 and b < 0xC0 then return 2 end
+	if a >= 0xE0 and a < 0xF0 and b and b >= 0x80 and b < 0xC0 and c and c >= 0x80 and c < 0xC0 then return 3 end
+	return 1
+end
+function U.utf8_explode(s)
+	local r, i = {}, 1
+	s = s or ""
+	while i <= #s do
+		local n = char_len(s, i)
+		r[#r + 1] = s:sub(i, i + n - 1)
+		i = i + n
+	end
+	return r
+end
+function U.utf8_len(s) return #U.utf8_explode(s) end
+function U.utf8_truncate(s, max)
+	local t = U.utf8_explode(s)
+	return #t <= max and (s or "") or table.concat(t, "", 1, max)
+end
+loaded = true

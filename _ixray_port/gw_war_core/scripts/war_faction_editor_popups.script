@@ -1,0 +1,521 @@
+-- Small windows of the faction editor: pictures, weapons, names, voices; and the lists of files they choose from.
+
+local gs = GetString
+local function at(x, y) return vector2():set(x, y) end
+local function text_of(w, s) w:TextControl():SetText(s or "") end
+
+-------------------------------------------------------------------------------
+-- files
+-------------------------------------------------------------------------------
+local SOURCES = {
+	icons = { root = "$game_textures$", path = "ui\\icons\\patches\\", ext = "%.dds$", mask = "*.dds" },
+	papers = { root = "$game_textures$", path = "ui\\icons\\sms\\", ext = "%.dds$", mask = "*.dds" },
+	models = { root = "$game_meshes$", path = "actors\\", mask = "*.ogf" },
+}
+local HIDDEN_MODELS = { stalker_trader_1 = true, barman = true, stalker_lesnik_1 = true }
+
+-- { all = files, <folder> = files }, folders in order
+local function files_of(kind)
+	local s = SOURCES[kind]
+	if s.files then return s.files, s.folders end
+	s.files, s.folders = { all = {} }, { "all" }
+	local list = getFS():file_list_open_ex(getFS():update_path(s.root, s.path), FS.FS_ListFiles, s.mask)
+	for i = 0, (list and list:Size() or 0) - 1 do
+		local name = list:GetAt(i):NameFull():gsub("/", "\\")
+		local base = name:match("([^\\]+)%.%w+$") or name
+		if not (kind == "models" and (name:lower():find("_lod%.ogf$") or HIDDEN_MODELS[base])) then
+			if s.ext then name = name:gsub(s.ext, "") end
+			local folder = name:match("^([^\\]+)\\")
+			table.insert(s.files.all, s.path .. name)
+			if folder then
+				if not s.files[folder] then
+					s.files[folder] = {}
+					table.insert(s.folders, folder)
+				end
+				table.insert(s.files[folder], s.path .. name)
+			end
+		end
+	end
+	for _, t in pairs(s.files) do table.sort(t) end
+	table.sort(s.folders, function(a, b) return a == "all" and b ~= "all" or a ~= "all" and b ~= "all" and a < b end)
+	return s.files, s.folders
+end
+
+function models(folder) return files_of("models")[folder] or {} end
+
+function model_folders()
+	local _, folders = files_of("models")
+	local t = {}
+	for i, f in ipairs(folders) do
+		local id = f == "stalker_ecologist" and "st_faction_ecolog" or "ui_mm_fe_visual_folder_" .. f
+		local s = gs(id)
+		if s == id then
+			id = "st_faction_" .. f:gsub("^stalker_", "")
+			s = gs(id)
+		end
+		t[i] = { f, s ~= id and s or f }
+	end
+	return t
+end
+
+function random_picture(kind)
+	local all = files_of(kind).all
+	return #all > 0 and all[math.random(#all)] or nil
+end
+
+-------------------------------------------------------------------------------
+-- base of the windows
+-------------------------------------------------------------------------------
+local shown		-- the engine keeps only a pointer, the window has to live while it is open
+
+local function open(w)
+	shown = w
+	w:ShowDialog(true)
+	return w
+end
+
+local function frame(w, caption)
+	w:SetWndRect(Frect():set(0, 0, 1024, 768))
+	w:Enable(true)
+	w.kit = war_faction_editor.editor_kit(w)
+	w.kit.xml:InitStatic("shade", w)
+	w.kit.xml:InitStatic("dialog", w)
+	w.kit:Text("title", w, 180, 62, 660, gs(caption))
+end
+
+local function escape(w, dik, action)
+	if action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		w:HideDialog()
+		return true
+	end
+	return false
+end
+
+-------------------------------------------------------------------------------
+-- pictures
+-------------------------------------------------------------------------------
+class "picture_window" (CUIScriptWnd)
+
+function picture_window:__init(kind, on_pick) super()
+	local COLUMNS, LINES, SIZE = 6, 5, 100
+	frame(self, kind == "icons" and "ui_mm_fe_select_icon" or "ui_mm_fe_select_sms_bg")
+	local kit = self.kit
+	self.files, self.folders = files_of(kind)
+	self.folder, self.first, self.cells = "all", 0, {}
+	self.box = kit:Box(self, 80, 118, 180, 540, function(i)
+		if not self.folders[i] then return end
+		self.folder, self.first = self.folders[i], 0
+		self:Fill()
+	end)
+	for _, f in ipairs(self.folders) do self.box:AddTextItem(f == "all" and gs("ui_mm_fe_icon_folder_all") or f) end
+	for i = 0, COLUMNS * LINES - 1 do
+		local b = kit.xml:Init3tButton("point", self)
+		b:SetWndPos(at(280 + (i % COLUMNS) * (SIZE + 4), 118 + math.floor(i / COLUMNS) * (SIZE + 4)))
+		b:SetWndSize(at(SIZE, SIZE))
+		local cell = { button = b, picture = kit:Picture(b, 0, 0, SIZE, SIZE) }
+		kit:On(b, ui_events.BUTTON_CLICKED, function()
+			self:HideDialog()
+			on_pick(cell.file)
+		end)
+		self.cells[i + 1] = cell
+	end
+	self.page = kit:Text("title", self, 520, 648, 160, "")
+	self.back = kit:Button(self, 400, 648, 110, "<", function() self:Turn(-1) end)
+	self.next = kit:Button(self, 690, 648, 110, ">", function() self:Turn(1) end)
+	kit:Button(self, 463, 677, 130, gs("ui_mm_fe_cancel_2"), function() self:HideDialog() end)
+	self:Fill()
+end
+
+function picture_window:Turn(way)
+	self.first = self.first + way * #self.cells
+	self:Fill()
+end
+
+function picture_window:Fill()
+	local files = self.files[self.folder]
+	for i, c in ipairs(self.cells) do
+		c.file = files[self.first + i]
+		c.button:Show(c.file ~= nil)
+		if c.file then c.picture:InitTexture(c.file) end
+	end
+	local pages = math.max(1, math.ceil(#files / #self.cells))
+	text_of(self.page, string.format("%d / %d", self.first / #self.cells + 1, pages))
+	self.back:Enable(self.first > 0)
+	self.next:Enable(self.first + #self.cells < #files)
+end
+
+function picture_window:Update()
+	CUIScriptWnd.Update(self)
+	self.kit:Run()
+end
+
+function picture_window:OnKeyboard(dik, action) return CUIScriptWnd.OnKeyboard(self, dik, action) or escape(self, dik, action) end
+
+function pictures(kind, on_pick) return open(picture_window(kind, on_pick)) end
+
+-------------------------------------------------------------------------------
+-- weapons
+-------------------------------------------------------------------------------
+local function known(section) return system_ini():section_exist((section:match("^[^|]+"))) end
+
+function show_kit(list, kit)
+	list:ClearList()
+	if not kit then return end
+	for _, w in ipairs(kit.weapons) do if known(w) then list:AddItem(w) end end
+	for _, t in ipairs(kit.things) do
+		if known(t.id) then for _ = 1, math.min(t.count, 99) do list:AddItem(t.id) end end
+	end
+end
+
+local CATEGORIES = { { "icon1", "sctypPistol" }, { "icon2", "sctypAutoPistol" }, { "icon3", "sctypShotgun" }, { "icon4", "sctypRifle" },
+	{ "icon5", "sctypSniperRifle" }, { "icon7", "sctypHeavyRifle", "sctypExplosive" }, { "icon6", "sctypItemConsumable" } }
+
+class "weapon_window" (CUIScriptWnd)
+
+function weapon_window:__init(kit_now, on_done) super()
+	frame(self, "ui_mm_fe_cap_armament")
+	local kit = self.kit
+	self.weapons, self.things, self.addons, self.tabs = {}, {}, {}, {}
+	for _, w in ipairs(kit_now and kit_now.weapons or {}) do self.weapons[#self.weapons + 1] = w end
+	for _, t in ipairs(kit_now and kit_now.things or {}) do self.things[#self.things + 1] = { id = t.id, count = t.count, chance = t.chance } end
+
+	local function goods(node, x, y, click, double)
+		local l = kit.xml:InitDragDropListEx(node, self)
+		l:SetWndPos(at(x, y))
+		l:SetDraggingEnabled(false)
+		if click then l:AddItemSelectedCallback(function(_, item) kit.queue[#kit.queue + 1] = function() click(item) end end, self) end
+		if double then l:AddItemDbClickCallback(function(_, item) kit.queue[#kit.queue + 1] = function() double(item) end end, self) end
+		return l
+	end
+	kit:Text("head", self, 84, 116, 180, gs("st_gw_fe_kit"))
+	self.chosen = goods("chosen", 80, 142, function(item) self:Look(item) end, function(item) self:Remove(item) end)
+	self.goods = goods("goods", 280, 168, function(item) self:Pick(item) end, function(item)
+		self:Pick(item)
+		self:Add()
+	end)
+	self.extras = goods("addons", 280, 546, function(item)
+		self.addons[item] = not self.addons[item] or nil
+		self.extras:ResetAllSelected()
+		for a in pairs(self.addons) do self.extras:SelectMultiple(a) end
+	end)
+	kit:Text("head", self, 280, 518, 500, gs("st_gw_fe_addons"))
+	for i, c in ipairs(CATEGORIES) do
+		self.tabs[i] = kit:IconButton(self, 280 + (i - 1) * 44, 122, 40, "ui\\icons\\" .. c[1], function() self:Category(i) end)
+	end
+	self.name = kit:Text("head", self, 610, 130, 320, "")
+	self.chance_label = kit:Text("head", self, 84, 524, 112, gs("st_gw_fe_chance"))
+	self.chance = kit:Input("number", self, 192, 524, 70)
+	kit:Button(self, 84, 566, 186, gs("ui_mm_fe_names_add"), function() self:Add() end)
+	kit:Button(self, 84, 594, 186, gs("ui_mm_fe_names_del"), function() if self.looked then self:Remove(self.looked) end end)
+	kit:Button(self, 463, 677, 130, gs("ui_mm_fe_btn_ok"), function()
+		self:Chance()
+		self:HideDialog()
+		on_done(self.weapons, self.things)
+	end)
+	kit:Button(self, 597, 677, 130, gs("ui_mm_fe_cancel_2"), function() self:HideDialog() end)
+	self:Category(1)
+	self:Fill()
+	self:Pick(nil)
+end
+
+local function is_weapon(section) return section:find("^wpn_") ~= nil end
+
+function weapon_window:Category(i)
+	local list, seen = {}, {}
+	for n = 2, #CATEGORIES[i] do
+		for _, s in ipairs(sections_registry.get_sections(sections_registry.section_type[CATEGORIES[i][n]])) do
+			if not seen[s] then
+				seen[s] = true
+				list[#list + 1] = s
+			end
+		end
+	end
+	table.sort(list)
+	self.goods:ClearList()
+	for _, s in ipairs(list) do self.goods:AddItem(s) end
+	for n, b in ipairs(self.tabs) do b:Enable(n ~= i) end
+end
+
+function weapon_window:Fill() show_kit(self.chosen, { weapons = self.weapons, things = self.things }) end
+
+function weapon_window:Title(item)
+	local section = item and item:match("^[^|]+")
+	text_of(self.name, section and gs(system_ini():r_string_ex(section, "inv_name") or section) or "")
+	local thing = section ~= nil and not is_weapon(section)
+	self.chance:Show(thing)
+	self.chance_label:Show(thing)
+end
+
+-- the chance typed for the thing shown now; an empty field or 100 is "always"
+function weapon_window:Chance()
+	local n = tonumber(self.chance:GetText())
+	n = n and n > 0 and n < 100 and n / 100 or nil
+	for _, t in ipairs(self.things) do if t.id == self.looked then t.chance = n end end
+	return n
+end
+
+function weapon_window:Pick(item)
+	self:Chance()
+	self.picked, self.looked, self.addons = item, nil, {}
+	self.extras:ClearList()
+	self:Title(item)
+	self.chance:SetText("")
+	if not item then return end
+	self.goods:SelectOne(item)
+	if is_weapon(item) then self.extras:AddWeaponAttachments(item) end
+end
+
+-- a click on what the kit already has
+function weapon_window:Look(item)
+	self:Chance()
+	self.looked, self.picked = item, nil
+	self.chosen:SelectOne(item)
+	self:Title(item)
+	self.chance:SetText("")
+	for _, t in ipairs(self.things) do
+		if t.id == item and t.chance then self.chance:SetText(tostring(math.floor(t.chance * 100 + 0.5))) end
+	end
+	self.extras:ClearList()
+	self.addons = {}
+	local first = true
+	for part in item:gmatch("[^|]+") do
+		if not first then self.extras:AddItem(part) end
+		first = false
+	end
+end
+
+function weapon_window:Add()
+	local item = self.picked
+	if not item then return end
+	if is_weapon(item) then
+		local addons = {}
+		for a in pairs(self.addons) do addons[#addons + 1] = a end
+		table.sort(addons)
+		table.insert(addons, 1, item)
+		self.weapons[#self.weapons + 1] = table.concat(addons, "|")
+	else
+		local n, found = tonumber(self.chance:GetText()), nil
+		for _, t in ipairs(self.things) do if t.id == item then found = t end end
+		if found then
+			found.count = found.count + 1
+		else
+			found = { id = item, count = 1 }
+			self.things[#self.things + 1] = found
+		end
+		found.chance = n and n > 0 and n < 100 and n / 100 or found.chance
+	end
+	self:Fill()
+end
+
+function weapon_window:Remove(item)
+	local function drop()
+		for i, w in ipairs(self.weapons) do if w == item then return table.remove(self.weapons, i) end end
+		for i, t in ipairs(self.things) do
+			if t.id == item then
+				t.count = t.count - 1
+				if t.count < 1 then table.remove(self.things, i) end
+				return
+			end
+		end
+	end
+	drop()
+	self.looked = nil
+	self.extras:ClearList()
+	self:Title(nil)
+	self:Fill()
+end
+
+function weapon_window:Update()
+	CUIScriptWnd.Update(self)
+	self.kit:Run()
+end
+
+function weapon_window:OnKeyboard(dik, action) return CUIScriptWnd.OnKeyboard(self, dik, action) or escape(self, dik, action) end
+
+function weapons(kit_now, on_done) return open(weapon_window(kit_now, on_done)) end
+
+-------------------------------------------------------------------------------
+-- names
+-------------------------------------------------------------------------------
+class "name_window" (CUIScriptWnd)
+
+function name_window:__init(model) super()
+	frame(self, "ui_mm_fe_names_caption")
+	local kit = self.kit
+	self.model, self.sets, self.main = model, utils.deep_copy(model.names), model.default_name_alias
+	kit:Text("head", self, 80, 116, 180, gs("ui_mm_fe_names_alias"))
+	self.box = kit:Box(self, 80, 142, 180, 358, function(i)
+		self.set = self.order[i]
+		self:Lists()
+	end)
+	self.new = kit:Input("input", self, 80, 508, 180)
+	kit:Button(self, 80, 536, 180, gs("ui_mm_fe_names_create_alias"), function()
+		local s = self.new:GetText():lower():gsub("%s+", "_"):gsub("[^a-z0-9_]", "")
+		if s == "" then s = "set_" .. (#self.order + 1) end
+		self.sets[s] = self.sets[s] or { first = {}, last = {} }
+		self.set = s
+		self.new:SetText("")
+		self:Fill()
+	end)
+	kit:Button(self, 80, 564, 180, gs("ui_mm_fe_names_del_alias"), function()
+		if not self.set then return end
+		self.sets[self.set] = nil
+		if self.main == self.set then self.main = "" end
+		self.set = nil
+		self:Fill()
+	end)
+	kit:Button(self, 80, 592, 180, gs("ui_mm_fe_names_set_default"), function()
+		self.main = self.set or ""
+		self:Fill()
+	end)
+	self.main_label = kit:Text("head", self, 80, 620, 300, "")
+	self.columns = {}
+	for i, key in ipairs({ "first", "last" }) do
+		local x, c = 290 + (i - 1) * 320, { key = key }
+		kit:Text("head", self, x, 116, 200, gs("ui_mm_fe_names_" .. key))
+		c.box = kit:Box(self, x, 142, 300, 358, function() end)
+		c.input = kit:Input("input", self, x, 508, 300)
+		kit:Button(self, x, 536, 148, gs("ui_mm_fe_names_add"), function()
+			local s = c.input:GetText()
+			if s == "" or not self.set then return end
+			table.insert(self.sets[self.set][key], s)
+			c.input:SetText("")
+			self:Lists()
+		end)
+		kit:Button(self, x + 152, 536, 148, gs("ui_mm_fe_names_del"), function()
+			local at_line = c.box:GetSelectedIndex() + 1
+			if self.set and self.sets[self.set][key][at_line] then
+				table.remove(self.sets[self.set][key], at_line)
+				self:Lists()
+			end
+		end)
+		self.columns[i] = c
+	end
+	kit:Text("note", self, 290, 574, 620, gs("st_gw_fe_names_note"))
+	kit:Button(self, 463, 677, 130, gs("ui_mm_fe_btn_ok"), function()
+		for s, n in pairs(self.sets) do if #n.first == 0 and #n.last == 0 then self.sets[s] = nil end end
+		self.model.names, self.model.default_name_alias = self.sets, self.sets[self.main] and self.main or ""
+		self:HideDialog()
+	end)
+	kit:Button(self, 597, 677, 130, gs("ui_mm_fe_cancel_2"), function() self:HideDialog() end)
+	self:Fill()
+end
+
+function name_window:Fill()
+	self.order = {}
+	for s in pairs(self.sets) do self.order[#self.order + 1] = s end
+	table.sort(self.order)
+	self.set = self.set or self.order[1]
+	self.box:RemoveAll()
+	for _, s in ipairs(self.order) do self.box:AddTextItem(s) end
+	for i, s in ipairs(self.order) do if s == self.set then self.box:SetSelectedIndex(i - 1) end end
+	text_of(self.main_label, self.main ~= "" and gs("ui_mm_fe_names_default_prefix") .. " " .. self.main or gs("ui_mm_fe_names_default_none"))
+	self:Lists()
+end
+
+function name_window:Lists()
+	for _, c in ipairs(self.columns) do
+		c.box:RemoveAll()
+		for _, n in ipairs(self.set and self.sets[self.set][c.key] or {}) do c.box:AddTextItem(n) end
+	end
+end
+
+function name_window:Update()
+	CUIScriptWnd.Update(self)
+	self.kit:Run()
+end
+
+function name_window:OnKeyboard(dik, action) return CUIScriptWnd.OnKeyboard(self, dik, action) or escape(self, dik, action) end
+
+function names(model) return open(name_window(model)) end
+
+-------------------------------------------------------------------------------
+-- voices
+-------------------------------------------------------------------------------
+local VOICES = "characters_voice\\"
+local voice_folders
+
+local function voices_there()
+	if voice_folders then return voice_folders end
+	voice_folders = {}
+	for i = 1, 3 do
+		local root = VOICES .. "human_0" .. i .. "\\"
+		local list = getFS():file_list_open_ex(getFS():update_path("$game_sounds$", root), bit_or(FS.FS_ListFolders, FS.FS_RootOnly), "*")
+		for n = 0, (list and list:Size() or 0) - 1 do
+			local name = list:GetAt(n):NameFull():gsub("[\\/]", "")
+			if name ~= "" then voice_folders[#voice_folders + 1] = { path = root .. name .. "\\", name = name, set = i } end
+		end
+	end
+	return voice_folders
+end
+
+local function voice_label(v)
+	local s = gs(v.name)
+	return s .. (v.set > 1 and " " .. v.set or "")
+end
+
+local function parse_voices(s)
+	local t = {}
+	for v in tostring(s or ""):gmatch("[^,%s]+") do t[v] = true end
+	return t
+end
+
+class "voice_window" (CUIScriptWnd)
+
+function voice_window:__init(model) super()
+	frame(self, "ui_mm_fe_cap_snd_paths")
+	local kit, all = self.kit, voices_there()
+	local ON, OFF = GetARGB(255, 230, 180, 80), GetARGB(255, 180, 180, 180)
+	self.columns = {}
+	for i, key in ipairs({ "snd_config", "snd_config_leader" }) do
+		local x, c = 284 + (i - 1) * 328, { key = key, on = parse_voices(model[key]) }
+		kit:Text("head", self, x, 116, 312, gs("ui_mm_fe_cap_snd_list_" .. i .. "_cap"))
+		local function toggle(n)
+			local v = all[n]
+			if not v then return end
+			c.on[v.path] = not c.on[v.path] or nil
+			c.box:GetItemByIndex(n - 1):SetTextColor(c.on[v.path] and ON or OFF)
+		end
+		c.box = kit:Box(self, x, 142, 312, 418, function() end, toggle)
+		for _, v in ipairs(all) do
+			local item = c.box:AddTextItem(voice_label(v))
+			if item then item:SetTextColor(c.on[v.path] and ON or OFF) end
+		end
+		kit:Button(self, x, 568, 156, gs("st_gw_fe_toggle"), function() toggle(c.box:GetSelectedIndex() + 1) end)
+		kit:Button(self, x + 160, 568, 156, gs("st_gw_fe_listen"), function() self:Play(all[c.box:GetSelectedIndex() + 1]) end)
+		self.columns[i] = c
+	end
+	kit:Text("note", self, 284, 606, 620, gs("st_gw_fe_voices_note"))
+	kit:Button(self, 463, 677, 130, gs("ui_mm_fe_btn_ok"), function()
+		for _, c in ipairs(self.columns) do
+			local t = {}
+			for _, v in ipairs(all) do if c.on[v.path] then t[#t + 1] = v.path end end
+			local now, was = parse_voices(table.concat(t, ",")), parse_voices(model[c.key])
+			local same = true
+			for v in pairs(now) do same = same and was[v] end
+			for v in pairs(was) do same = same and now[v] end
+			if not same and #t > 0 then model[c.key] = table.concat(t, ", ") end
+		end
+		self:HideDialog()
+	end)
+	kit:Button(self, 597, 677, 130, gs("ui_mm_fe_cancel_2"), function() self:HideDialog() end)
+end
+
+function voice_window:Play(v)
+	if not v then return end
+	local list = getFS():file_list_open_ex(getFS():update_path("$game_sounds$", v.path), FS.FS_ListFiles, "*.ogg")
+	local n = list and list:Size() or 0
+	if n == 0 then return end
+	if self.sound then self.sound:stop() end
+	self.sound = sound_object(v.path .. list:GetAt(math.random(n) - 1):NameFull():gsub("%.ogg$", ""))
+	self.sound:play(nil, 0, sound_object.s2d)
+end
+
+function voice_window:Update()
+	CUIScriptWnd.Update(self)
+	self.kit:Run()
+end
+
+function voice_window:OnKeyboard(dik, action) return CUIScriptWnd.OnKeyboard(self, dik, action) or escape(self, dik, action) end
+
+function voices(model) return open(voice_window(model)) end

@@ -1,0 +1,84 @@
+-- Global War IX: every held base gets a trader, a mechanic, a medic and a guide.
+--
+-- The list of points with staff (sim_tables.uniqueSmarts) has names that are not on the maps, so the Bar, the
+-- Wild Territory, the Garbage and other bases had only guides. Here every point of the type "base" gets staff,
+-- whatever its name is. Works on old saves too: people come when the player is near a base that is not hostile.
+
+-- bases that need no staff of their own: point_name = true
+local SKIP = {
+	-- bar_hq_yard = true,
+}
+
+-- the barmen of the points whose names were wrong
+local BARMEN = { bar_bar = true, gar_smart_terrain_depo = true, gar_smart_terrain_baraholka = true }
+
+local TRADER, MECHANIC, BARMAN, MEDIC = 1, 2, 3, 4 -- places in sim_smart.uniqueSmarts
+
+local function add_staff(smart)
+	local name = smart:name()
+	if SKIP[name] then return end
+	local list = sim_smart.uniqueSmarts -- comes from the save, so it is asked for every time
+	local t = list[name]
+	if not t then
+		t = { 0, 0, 0, 0, 0 }
+		list[name] = t
+	end
+	t[TRADER], t[MECHANIC], t[MEDIC] = 1, 1, 1
+	if BARMEN[name] then t[BARMAN] = 1 end
+end
+
+local function is_staff(section)
+	local kind = war_util.section_kind(section)
+	return kind.uniq and not kind.leader
+end
+
+-- staff of a faction on a point: squads and people
+local function staff_of(smart, faction)
+	local squads, people = 0, 0
+	for _, squad in war_util.squads_of(smart.id) do
+		if squad.registered_in_simultaion and squad.current_action == 1 and squad:get_squad_community() == faction
+			and is_staff(squad:section_name()) then
+			squads, people = squads + 1, people + squad:npc_count()
+		end
+	end
+	for _, e in ipairs(sim_garrison_pack.get_meta_entries(smart.id)) do
+		if e.faction == faction and is_staff(e.section) then
+			squads, people = squads + 1, people + (e.npc_count or 0)
+		end
+	end
+	return squads, people
+end
+
+local applied = false
+
+function on_game_start()
+	if applied then return end
+	applied = true
+
+	local check_npc = sim_smart.check_npc
+	sim_smart.check_npc = function(smart, info)
+		if info and info.base then add_staff(smart) end
+		return check_npc(smart, info)
+	end
+
+	-- Staff must not take the places of fighters: a base holds 5 squads and 5 people, and with a full staff
+	-- the garrison was sent away and never came back.
+	local squad_count, npc_count = sim_smart.squad_count, sim_smart.npc_count
+	sim_smart.squad_count = function(smart, faction)
+		local n = squad_count(smart, faction)
+		if n == 0 or not faction then return n end
+		return n - (staff_of(smart, faction))
+	end
+	sim_smart.npc_count = function(smart, faction)
+		local n = npc_count(smart, faction)
+		if n == 0 or not faction then return n end
+		local _, people = staff_of(smart, faction)
+		return n - people
+	end
+
+	-- medics are "_medik" in the squads' names; the core looked for "_medic" and took them for fighters
+	local is_service_section = sim_garrison_pack.is_service_section
+	sim_garrison_pack.is_service_section = function(section)
+		return is_service_section(section) or type(section) == "string" and string.find(section, "_sim_squad_medik", 1, true) ~= nil
+	end
+end

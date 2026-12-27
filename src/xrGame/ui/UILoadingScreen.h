@@ -14,6 +14,7 @@ class UILoadingScreen final :
     CUIStatic* loadingProgressBackground;
     CUILoadingScreenProgress* loadingProgress;
     CUIStatic* loadingLogo;
+    CUIStatic* loadingLevel;
     CUIStatic* loadingProgressPercent;
 
     CUIStatic* loadingStage;

@@ -1,0 +1,181 @@
+-- War core: shared helpers. Everything here is a cache of something the engine answers slowly
+-- or of something that never changes while a game is loaded.
+
+local vertex_level = {}
+local level_names = {}
+local frame_time, frame_now = -1, nil
+local options, options_until = {}, 0
+local smarts = {}
+local kinds = {}
+local pda_time, pda_shown = -1, false
+
+local OPTIONS_TTL_MS = 2000
+
+-- game time of the current frame (get_game_time() makes a new object on every call)
+function now()
+	local t = time_global()
+	if t ~= frame_time or not frame_now then
+		frame_time, frame_now = t, game.get_game_time()
+	end
+	return frame_now
+end
+
+-- level of a server object; the game graph is static, so the answer is kept per vertex
+function level_id(obj)
+	local v = obj.m_game_vertex_id
+	local lvl = vertex_level[v]
+	if lvl == nil then
+		local gg = game_graph()
+		lvl = gg:valid_vertex_id(v) and gg:vertex(v):level_id() or false
+		vertex_level[v] = lvl
+	end
+	return lvl or nil
+end
+
+function level_name(lvl)
+	local n = level_names[lvl]
+	if not n then
+		n = alife():level_name(lvl)
+		level_names[lvl] = n
+	end
+	return n
+end
+
+-- mm_options value, re-read at most every 2 s
+function opt(key, typ, def)
+	local t = time_global()
+	if t > options_until or t < options_until - OPTIONS_TTL_MS then
+		options, options_until = {}, t + OPTIONS_TTL_MS
+	end
+	local v = options[key]
+	if v == nil then
+		v = axr_main.config:r_value("mm_options", key, typ, def)
+		if v == nil then return nil end
+		options[key] = v
+	end
+	return v
+end
+
+function is_night()
+	local h = level.get_time_hours()
+	return h < 6 or h > 20
+end
+
+-- fixed facts about a smart terrain: kind flags, type name, level, place on the common map
+local TYPE_ORDER = { "base", "resource", "territory", "lair", "camp", "point" }
+function smart_info(smart)
+	local s = smart and smarts[smart.id]
+	if s then return s end
+	if not smart or not IsSmart(smart) or not smart.props then return nil end
+	local props = smart.props
+	s = { id = smart.id, props = props, level = level_id(smart) }
+	for _, k in ipairs(TYPE_ORDER) do
+		if type(props[k]) == "number" and props[k] > 0 then
+			s[k] = true
+			s.type = s.type or k
+		end
+	end
+	local o = sim_tables.level_offsets[s.level]
+	local p = smart.position
+	s.x = p.x + (o and o[1] or 0)
+	s.y = p.y + (o and o[2] or 0)
+	s.z = p.z + (o and o[3] or 0)
+	smarts[smart.id] = s
+	return s
+end
+
+local function has(s, ...)
+	for i = 1, select("#", ...) do
+		if string.find(s, (select(i, ...)), 1, true) then return true end
+	end
+	return false
+end
+
+local RANKS = { "novice", "rybech", "zelen", "zelnov", "novnachun", "nachunaushu", "novadvan", "advanced", "advanvet",
+	"veteran", "sniper", "vetmas", "master", "masleg", "legend" }
+
+-- what a squad section is: role on a base, leader, service staff, rank of its fighters
+function section_kind(section)
+	local k = kinds[section]
+	if k then return k end
+	k = {}
+	if has(section, "mechanic", "tech", "drunk") then k.role = "mechanic"
+	elseif has(section, "trader", "petrenko") then k.role = "trader"
+	elseif has(section, "barmen") then k.role = "barmen"
+	elseif has(section, "medik", "medic", "doctor") then k.role = "medik"
+	elseif has(section, "unik") then k.role = "unik" end
+	k.explorer = has(section, "explorer")
+	k.leader = has(section, "_sim_squad_leader")
+	k.uniq = has(section, "trader", "mechanic", "barmen", "medik", "medic", "unik", "explorer", "leader")
+	for _, r in ipairs(RANKS) do
+		if has(section, r) then k.rank = r break end
+	end
+	if k.explorer then k.spot, k.spot_text = "ui_pda2_scout_location", "st_ui_pda_legend_scout"
+	elseif has(section, "_trader") then k.spot, k.spot_text = "ui_pda2_trader_location", "st_ui_pda_legend_trader"
+	elseif has(section, "_barmen") then k.spot, k.spot_text = "ui_pda2_barmen_location", "st_ui_pda_legend_barmen"
+	elseif has(section, "_mechanic") then k.spot, k.spot_text = "ui_pda2_mechanic_location", "st_ui_pda_legend_mechanic"
+	elseif has(section, "_leader") then k.spot, k.spot_text = "ui_pda2_leader_location", "st_ui_pda_legend_leader" end
+	kinds[section] = k
+	return k
+end
+
+function squad_kind(squad)
+	return section_kind(squad:section_name())
+end
+
+-- the squad with this id, or nil when it is gone (never keep squad objects: ids outlive them)
+function squad_by_id(id)
+	if type(id) ~= "number" or id <= 0 or id >= MAX_COUNT_ID_SIZE then return nil end
+	local o = alife_object(id)
+	return o and IsSquad(o) and o or nil
+end
+
+-- iterates the live squads of a smart terrain, dropping dead entries of the board
+function squads_of(smart_id)
+	local b = SIMBOARD and SIMBOARD.smarts[smart_id]
+	local t = b and b.squads
+	local id
+	return function()
+		if not t then return nil end
+		while true do
+			id = next(t, id)
+			if id == nil then return nil end
+			local sq = squad_by_id(id)
+			if sq then return id, sq end
+			t[id] = nil
+		end
+	end
+end
+
+function relation(a, b)
+	if a == nil or b == nil or a == "none" or b == "none" then return nil end
+	return relation_registry.community_relation(a, b)
+end
+
+-- the map in the PDA is on screen; its texts are only built then
+function map_shown()
+	local t = time_global()
+	if t ~= pda_time then
+		pda_time = t
+		local m = db.actor and ActorMenu.get_pda_menu()
+		pda_shown = m and m:IsShown() or false
+	end
+	return pda_shown
+end
+
+-- CTime maps in a save. While a save is being read the game clock still shows the start of the game,
+-- so the times can't be checked there (GW did, took all of them for wrong ones, and every loading
+-- sent out all attack squads at once): settle_timers does it on the first update.
+function unpack_timers(saved)
+	local r = {}
+	for id, t in pairs(saved or {}) do
+		if type(t) == "table" and t.Y and t.ms and tonumber(id) then r[tonumber(id)] = utils.CTime_from_table(t) end
+	end
+	return r
+end
+
+function settle_timers(timers)
+	for id, t in pairs(timers) do
+		if now():diffSec(t) < 0 then timers[id] = now() end
+	end
+end

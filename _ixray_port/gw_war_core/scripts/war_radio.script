@@ -1,0 +1,197 @@
+-- War: messages from the Zone's network: talk of the factions, sunrise and sunset, blowout and psi-storm forecasts,
+-- and whether there is a signal at all.
+
+local gs = GetString
+local CHANCE = 80
+local FIRST_AFTER_MS, STATUS_EVERY_MS = 40000, 10000
+local PAUSES = { 9, 35, 40, 100, 120, 300, 360, 400 } -- seconds between messages
+
+-- sender, string ids, how many; icon when it isn't the faction's own
+local TALK = {
+	{ "spam", "custom_string_", 203, icon = "ui_inGame2_PD_Tourist" },
+	{ "death", "st_yuriy_semetskiy_death_", 49, icon = "ui_icon_news_stalker" },
+	{ "bandit", "st_bandit_dialog_", 22 }, { "csky", "st_cs_pda_msg_", 9 }, { "army", "st_military_dialog_", 19 },
+	{ "freedom", "st_svoboda_msg_", 40 }, { "dolg", "st_dolg_msg_", 31 }, { "ecolog", "st_yantar_science_", 14 },
+	{ "killer", "st_mercenary_dialog_", 10 }, { "monolith", "st_monolith_msg_", 27 }, { "darkstalker", "st_dark_stalkers_", 6 },
+	{ "renegate", "st_renegade_dialog_", 7 }, { "varyag", "st_varyagi_msg_", 20, from = 11 },
+	{ "osoznanie", "st_osoznanie_msg_", 4 }, { "hunter", "st_hunters_", 3 },
+}
+for i = 1, 10 do TALK[#TALK + 1] = { "faction_" .. i, "st_faction_" .. i .. "_msg_", 2, icon = "ui_icon_news_stalker" } end
+
+-- forecasts: opening words, signature, icon, first "time of day" string and how many variants each of the 6 parts of a day has
+local FORECAST = {
+	stalker = { words = { 18, 19, 20, 21, 22, 23, 24 }, sign = 25, icon = "stalker", hours = 111, variants = 4 },
+	monolith = { words = { 26, 27, 28, 29 }, sign = 30, icon = "monolith", hours = 111, variants = 4 },
+	army = { words = { 31, 32, 33, 34, 35, 36, 37 }, sign = 38, icon = "army", hours = 87, variants = 4 },
+	killer = { words = { 39, 40, 41, 42, 43, 44, 45 }, sign = 46, icon = "killer", hours = 111, variants = 4 },
+	ecolog = { words = { 47, 48, 49, 50, 51, 52, 53 }, sign = 54, icon = "ecolog", hours = 135, variants = 3 },
+	dolg = { words = { 45, 55, 56, 57, 58, 59, 60 }, sign = 61, icon = "dolg", hours = 87, variants = 4 },
+	freedom = { words = { 62, 63, 64, 65, 66, 67, 68 }, sign = 69, icon = "freedom", hours = 111, variants = 4 },
+	bandit = { words = { 70, 71, 72, 73, 74, 75, 76 }, sign = 77, icon = "bandit", hours = 153, variants = 3 },
+	csky = { words = { 47, 48, 49, 50, 83, 84, 53 }, sign = 85, icon = "csky", hours = 135, variants = 3 },
+	darkstalker = { words = { 26, 27, 28, 29 }, sign = 86, icon = "darkstalker", hours = 111, variants = 4 },
+}
+local DAY = 13                                    -- st_surge_text_13 "today" .. 17 "in four days"
+local RUMOUR_FROM = { "dolg", "freedom", "stalker", "killer", "army", "csky", "bandit", "darkstalker", "isg", "renegate", "varyag",
+	false, false, false, false, "osoznanie", false, "hunter" } -- st_blowout_group_1 .. 18, false: not in the war any more
+local RUMOUR_HOURS = { { 11, 4 }, { 14, 5 }, { 18, 6 }, { 22, 7 }, { 30, 8 }, { 34, 9 }, { 38, 10 }, { 42, 11 }, { 46, 12 }, { 52, 13 },
+	{ 72, 14 }, { 96, 15 }, { 120, 16 } }         -- hours since midnight -> st_blowout_when_
+
+local signal                                      -- nil until the first look
+local underground = false
+local next_status, next_news = 0, FIRST_AFTER_MS
+
+---------------------------------------------------------------------------------------- helpers
+local function any(t) return t[math.random(#t)] end
+local function surge(n) return gs("st_surge_text_" .. n) end
+
+local function beep()
+	xr_sound.set_sound_play(db.actor:id(), "pda_tips")
+end
+
+-- somebody of the faction is still there to write
+local function alive(faction)
+	-- only the player's own slots can be missing; asked about the stock factions it says no
+	if faction:find("^faction_%d+$") and not ui_mm_faction_editor.IsFactionCreated(faction) then return false end
+	local i = sim_factions.faction_information[faction]
+	return i ~= nil and ((i.passive_npc or 0) > 0 or (i.active_npc or 0) > 0)
+end
+
+---------------------------------------------------------------------------------------- messages
+function talk()
+	local t = any(TALK)
+	local n = math.random(t.from or 1, t[3])
+	local id = t[2] .. (t[1] == "spam" and n < 10 and "0" .. n or n)
+	local faction = t[1] ~= "spam" and t[1] ~= "death" and t[1] or nil
+	if faction and not alive(faction) then return false end
+	beep()
+	utils.news_faction(gs("st_tip"), gs(id), t.icon or "ui_icon_news_" .. t[1], faction, 0, 10000)
+	return true
+end
+
+function sun()
+	local h, id = level.get_time_hours(), nil
+	if h >= 6 and h < 9 then id = "st_time_morn_" .. math.random(21)
+	elseif h >= 19 and h < 22 then id = "st_time_night_" .. math.random(19) end
+	if not id then return false end
+	beep()
+	utils.news_params(gs("st_msg_txt"), gs(id), "ui_icon_news_stalker", 0, 10000)
+	return true
+end
+
+local function part_of_day(h)
+	if h >= 23 or h < 4 then return 0 end
+	return h < 8 and 1 or h < 12 and 2 or h < 16 and 3 or h < 19 and 4 or 5
+end
+
+local function forecast(hours, what)
+	local at = level.get_time_hours() + hours
+	local day = math.floor(at / 24)
+	local who = {}
+	for f in pairs(FORECAST) do
+		if alive(f) then who[#who + 1] = f end
+	end
+	if day > 4 or #who == 0 then return false end
+	local f = FORECAST[any(who)]
+	local text = surge(any(f.words)) .. surge(what + math.random(0, 3)) .. " " .. surge(DAY + day) .. " "
+		.. surge(f.hours + part_of_day(at % 24) * f.variants + math.random(0, f.variants - 1))
+	utils.news_params(surge(f.sign), "%c[default]" .. text, "ui_icon_news_" .. f.icon, 0, 7000)
+	beep()
+	return true
+end
+
+local function rumour(hours, what)
+	if hours < 1 then return false end
+	local when = hours < 2 and 1 or hours <= 4 and 2 or hours <= 8 and 3
+	if not when then
+		local at = level.get_time_hours() + hours
+		for _, r in ipairs(RUMOUR_HOURS) do
+			if at < r[1] then when = r[2] break end
+		end
+	end
+	local who = {}
+	for i, f in ipairs(RUMOUR_FROM) do
+		if f and alive(f) then who[#who + 1] = i end
+	end
+	if not when or #who == 0 then return false end
+	local text = gs("st_blowout_msg_" .. math.random(15))
+	text = string.gsub(text, "%$when", (string.gsub(gs("st_blowout_when_" .. when), "%%", "%%%%")))
+	text = string.gsub(text, "%$what", gs(what))
+	local i = any(who)
+	utils.news_params(gs("st_blowout_group_" .. i), "%c[default]" .. text, "ui_icon_news_" .. RUMOUR_FROM[i], 0, 7000)
+	beep()
+	return true
+end
+
+local function weather(manager, last, option, what, name)
+	if not manager or not manager._delta or manager.started or not manager[last]
+		or not axr_main.config:r_value("mm_options", option, 1, true) then return false end
+	local left = manager._delta - game.get_game_time():diffSec(manager[last])
+	if left < 0 then return false end
+	local hours = math.floor(left / 3600)
+	if math.random(5) == 1 then return rumour(hours, name) end
+	return forecast(hours, what)
+end
+
+function blowout()
+	return weather(surge_manager.SurgeManager, "last_surge_time", "enable_weather_blowout", 5, "st_gw_blowout")
+end
+
+function psi_storm()
+	return weather(psi_storm_manager.PsiStormManager, "last_psi_storm_time", "enable_weather_psi_storm", 9, "st_gw_psi_storm")
+end
+
+local KINDS = { { 80, talk }, { 10, sun }, { 5, blowout }, { 5, psi_storm } } -- weights, 100 in all
+
+local function greet()
+	utils.news_params(gs("st_sim_pda_message"), "%c[255,160,160,160]" .. gs("st_sim_pda_signal_connectig") .. "\\n%c[255,255,160,0]"
+		.. alife():actor():character_name() .. "%c[255,160,160,160]" .. ", " .. gs("st_sim_pda_greeting"),
+		"ui_icon_news_network_connect", 0, 30000)
+	beep()
+	db.actor:give_info_portion("start_info_news")
+end
+
+local function message()
+	if not signal or not axr_main.config:r_value("mm_options", "enable_fake_news", 1, true) then return end
+	if not has_alife_info("start_info_news") then return greet() end
+	local roll = math.random(100)
+	for _, k in ipairs(KINDS) do
+		roll = roll - k[1]
+		if roll <= 0 then return k[2]() end
+	end
+end
+
+---------------------------------------------------------------------------------------- signal
+local function tell(id)
+	utils.news("st_dyn_news_sender_unified", "%c[default]" .. gs(id))
+end
+
+local function look_at_signal()
+	local now = not (underground or surge_manager.is_started() or psi_storm_manager.is_started())
+	if now == signal then return end
+	signal = now
+	if now then
+		tell("st_sim_pda_signal_establish")
+	else
+		if not underground then tell("st_sim_pda_signal_lost2") end
+		tell("st_sim_pda_signal_lost")
+	end
+end
+
+local function update()
+	if not axr_main.config:r_value("mm_options", "enable_fake_news_option", 1, true) then return end
+	local t = time_global()
+	if t > next_status then
+		next_status = t + STATUS_EVERY_MS
+		look_at_signal()
+	end
+	if t > next_news then
+		if math.random(100) <= CHANCE then message() end
+		next_news = t + any(PAUSES) * 1000
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update_slow", update, 1000)
+	RegisterScriptCallback("on_game_load", function() underground = not level_weathers.valid_levels[level.name()] end)
+end

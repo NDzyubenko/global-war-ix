@@ -1,0 +1,364 @@
+-- The radio in the PDA: two stations and the player's own playlists (sounds\trx\radio).
+-- Nothing is loaded until it is switched on. While the radio is on the stations go on side by side, the other one silent.
+
+local gs = GetString
+local ROOT = "trx\\radio\\"
+local STATIONS = 2
+local VOL_MIN, VOL_MAX, VOL_STEP = 0.1, 1, 0.2
+local UPDATE_MS = 200
+local NOISE_SHIFT_MS = 1500	-- the signal gets better and worse during an emission
+local SESSION_CHANCE = 3	-- one of three: a talk between two tracks
+
+local sounds, dirs = {}, {}
+local radio = { on = false, station = 0, volume = 0.5, loss = 0, shift = 0 }
+local stations = {}		-- number -> { sound = playing now, session = the last one was a talk, left = tracks not heard yet }
+local player = { on = false, list = 1, volume = 0.5, shuffle = false, loop = 0, started = 0 }
+local lists = {}		-- number -> { now = track, left = for the shuffle, heard = for "previous" }
+local opts = {}
+local next_update = 0
+local storm = false
+
+local function sound(path)
+	local s = sounds[path]
+	if not s then
+		s = sound_object(path)
+		sounds[path] = s
+	end
+	return s
+end
+
+local function play(path, volume)
+	local s = sound(path)
+	s:play(db.actor, 0, sound_object.s2d)
+	if volume then s.volume = volume end
+	return s
+end
+
+local function hush(path)
+	local s = sounds[path]
+	if s and s:playing() then s:stop() end
+end
+
+local function files(dir)
+	local t = dirs[dir]
+	if not t then
+		t = {}
+		local found = getFS():file_list_open("$game_sounds$", ROOT .. dir .. "\\", bit_or(FS.FS_ListFiles, FS.FS_RootOnly))
+		for i = 0, (found and found:Size() or 0) - 1 do t[#t + 1] = found:GetAt(i):gsub("%.%w+$", "") end
+		dirs[dir] = t
+	end
+	return t
+end
+
+local function click(name)
+	play(ROOT .. "interact\\click", 1)
+	if name then play(ROOT .. "interact\\" .. name, 1) end
+end
+
+-- a number not heard yet in this round
+local function draw(left, total)
+	if #left == 0 then
+		for i = 1, total do left[i] = i end
+	end
+	return table.remove(left, math.random(#left))
+end
+
+local function louder(volume, step)
+	return math.max(VOL_MIN, math.min(VOL_MAX, volume + step * VOL_STEP))
+end
+
+---------------------------------------- playlists
+
+function playlists()
+	if not opts.lists then opts.lists = math.max(1, ini_file("trx\\trx_radio.ltx"):r_float_ex("trx_radio_plyr", "number_of_playlists") or 2) end
+	return opts.lists
+end
+
+local function list()
+	local l = lists[player.list]
+	if not l then
+		l = { now = 1, left = {}, heard = {}, files = files("_playlist_" .. player.list) }
+		lists[player.list] = l
+	end
+	return l
+end
+
+local function track_path(l)
+	return ROOT .. "_playlist_" .. player.list .. "\\" .. l.files[l.now]
+end
+
+local function track_stop()
+	local l = list()
+	if player.sound and l.files[l.now] then hush(track_path(l)) end
+	player.sound = nil
+end
+
+local function track_start()
+	local l = list()
+	if not l.files[l.now] then
+		player.on = false
+		return
+	end
+	player.sound = play(track_path(l), player.volume)
+	player.started = time_global()
+	if opts.names then SetHudMsg(gs("ui_st_radio_playing") .. ": " .. l.files[l.now]:gsub("_", " "), 4) end
+end
+
+-- the next track as shuffle and loop say; false: the list is over
+local function to_next(l, by_hand)
+	local total = #l.files
+	if total == 0 then return false end
+	l.heard[#l.heard + 1] = l.now
+	if #l.heard > total then table.remove(l.heard, 1) end
+	if player.loop == 2 and not by_hand then return true end
+	if player.shuffle then
+		if l.round and #l.left == 0 and player.loop ~= 1 then
+			l.round = nil
+			return false
+		end
+		l.round = true
+		l.now = draw(l.left, total)
+	elseif l.now < total then
+		l.now = l.now + 1
+	else
+		l.now = 1
+		return player.loop ~= 0
+	end
+	return true
+end
+
+local function step(forward)
+	if not player.on then return end
+	click()
+	track_stop()
+	local l = list()
+	if forward then
+		if not to_next(l, true) then
+			player.on = false
+			return
+		end
+	else
+		l.now = table.remove(l.heard) or (l.now > 1 and l.now - 1 or math.max(1, #l.files))
+	end
+	track_start()
+end
+
+function player_next() step(true) end
+function player_previous() step(false) end
+
+function player_start()
+	if player.on then return end
+	if radio.on then radio_stop() else click() end
+	player.on = true
+	track_start()
+end
+
+function player_stop()
+	if not player.on then return end
+	click()
+	track_stop()
+	player.on = false
+end
+
+function player_list()
+	if not player.on then return end
+	click()
+	track_stop()
+	player.list = player.list % playlists() + 1
+	track_start()
+end
+
+function player_loop()
+	if not player.on then return end
+	click()
+	player.loop = (player.loop + 1) % 3
+end
+
+function player_shuffle()
+	if not player.on then return end
+	click()
+	player.shuffle = not player.shuffle
+end
+
+function player_volume(way)
+	if not player.on then return end
+	click()
+	player.volume = louder(player.volume, way)
+	if player.sound then player.sound.volume = player.volume end
+end
+
+---------------------------------------- stations
+
+local function heard_volume(i)
+	return radio.on and radio.station == i and math.max(0, radio.volume - radio.loss) or 0
+end
+
+local function station_update(i)
+	local s = stations[i]
+	if not s then
+		s = { left = {} }
+		stations[i] = s
+	end
+	if not (s.sound and s.sound:playing()) then
+		local dir = "_channel_" .. i
+		local talks = files(dir .. "_session")
+		if #talks > 0 and not s.session and math.random(SESSION_CHANCE) == 1 then
+			s.session, s.path = true, ROOT .. dir .. "_session\\" .. talks[math.random(#talks)]
+		else
+			local tracks = files(dir)
+			if #tracks == 0 then return end
+			s.session, s.path = false, ROOT .. dir .. "\\" .. tracks[draw(s.left, #tracks)]
+		end
+		s.sound = play(s.path, 0)
+	end
+	s.sound.volume = heard_volume(i)
+end
+
+local function stations_volume()
+	for i, s in pairs(stations) do
+		if s.sound and s.sound:playing() then s.sound.volume = heard_volume(i) end
+	end
+end
+
+function radio_start()
+	if radio.on then return end
+	if player.on then player_stop() end
+	click("radio_on")
+	radio.on = true
+	next_update = 0
+end
+
+function radio_stop()
+	if not radio.on then return end
+	click("radio_off")
+	radio.on = false
+	for _, s in pairs(stations) do
+		if s.sound and s.sound:playing() then s.sound:stop() end
+		s.sound = nil
+	end
+	for path in pairs(sounds) do
+		if path:find("white_noise\\", 1, true) then hush(path) end
+	end
+	storm = false
+end
+
+function radio_station(i)
+	if not radio.on or radio.station == i then return end
+	click("radio_mixdown_" .. math.random(4))
+	radio.station = i
+	hush(ROOT .. "white_noise\\white_noise_light")
+	stations_volume()
+end
+
+function radio_volume(way)
+	if not radio.on then return end
+	click()
+	radio.volume = louder(radio.volume, way)
+	stations_volume()
+end
+
+---------------------------------------- noise of emissions and of the underground
+
+local function noise(name, volume)
+	local path = ROOT .. "white_noise\\" .. name
+	local s = sounds[path]
+	if s and s:playing() then s.volume = volume else play(path, volume) end
+end
+
+local function playing(name)
+	local s = sounds[ROOT .. "white_noise\\" .. name]
+	return s ~= nil and s:playing()
+end
+
+local horror = 1
+local function noise_update()
+	local now = time_global()
+	local bad = opts.lost_emission and (xr_conditions.surge_started() or psi_storm_manager.is_started())
+	local under = opts.lost_lab and radio.indoor
+	if (bad or under) and now > radio.shift then
+		radio.shift = now + NOISE_SHIFT_MS
+		radio.loss = math.random(bad and 2 or 5, 8) / 10
+	elseif not (bad or under) then
+		radio.loss = 0
+	end
+	if bad then
+		if not storm then
+			storm = true
+			noise("white_noise_heavy_fade_in", radio.volume)
+		elseif not playing("white_noise_heavy_fade_in") then
+			if not playing("white_noise_heavy_horror_" .. horror) then horror = math.random(8) end
+			noise("white_noise_heavy_horror_" .. horror, radio.volume)
+		end
+	elseif storm then
+		storm = false
+		hush(ROOT .. "white_noise\\white_noise_heavy_horror_" .. horror)
+		noise("white_noise_heavy_fade_out", radio.volume)
+	end
+	if under then noise("white_noise_heavy", radio.volume) end
+	if radio.station == 0 then noise("white_noise_light", 0.4) end
+end
+
+---------------------------------------- the game
+
+-- for the window: what is on now
+function state()
+	local s = { radio = radio.on, station = radio.station, on = player.on }
+	if player.on then
+		local l = list()
+		s.loop, s.shuffle = player.loop, player.shuffle
+		s.track = (l.files[l.now] or ""):gsub("_", " ")
+		s.list = axr_main.config:r_value("mm_radio_plyr_options", "radio_plyr_playlist_name_" .. player.list, 0, "") or ""
+		s.left = player.sound and math.max(0, math.floor((player.sound:length() - (time_global() - player.started)) / 1000))
+	end
+	return s
+end
+
+local actions = {
+	radio_plyr_1_on = function() if radio.on then radio_stop() else radio_start() end end,
+	radio_plyr_2_on = function() if player.on then player_stop() else player_start() end end,
+	radio_plyr_vol_up = function() radio_volume(1) player_volume(1) end,
+	radio_plyr_vol_down = function() radio_volume(-1) player_volume(-1) end,
+	radio_plyr_next = player_next,
+	radio_plyr_previous = player_previous,
+	radio_plyr_playlist = function()
+		player_list()
+		radio_station(radio.station % STATIONS + 1)
+	end,
+}
+
+function read_options()
+	local cfg, section = axr_main.config, "mm_radio_plyr_options"
+	opts.keys = {}
+	for name, action in pairs(actions) do
+		local key = war_radio_options.key_code(cfg:r_value(section, name, 0, ""))
+		if key then opts.keys[key] = action end
+	end
+	opts.lost_emission = cfg:r_value(section, "enable_radio_plyr_lost_emission", 1, true)
+	opts.lost_lab = cfg:r_value(section, "enable_radio_plyr_lost_lab", 1, true)
+	opts.names = cfg:r_value(section, "enable_radio_plyr_display_names", 1, false)
+end
+
+local function on_update()
+	if not (radio.on or player.on) then return end
+	local now = time_global()
+	if now < next_update then return end
+	next_update = now + UPDATE_MS
+	if radio.on then
+		noise_update()
+		for i = 1, STATIONS do station_update(i) end
+	elseif not (player.sound and player.sound:playing()) then
+		if to_next(list()) then track_start() else player.on = false end
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("on_game_load", function()
+		radio.indoor = game_ini():r_string_ex(level.name(), "weathers") == "indoor"
+		read_options()
+	end)
+	RegisterScriptCallback("on_key_release", function(key)
+		local action = opts.keys and opts.keys[key]
+		if action then action() end
+	end)
+	RegisterScriptCallback("actor_on_update", on_update)
+end

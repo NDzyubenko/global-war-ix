@@ -1762,6 +1762,10 @@ void xrServer::Perform_destroy(CSE_Abstract* object, u32 mode)
 			Perform_reject(child, object, 2 * NET_Latency);
 			Perform_destroy(child, mode);
 		}
+		else
+		{
+			object->children.pop_back(); // [GW] the same endless loop as in Process_event_destroy
+		}
 	}
 
 	u16 object_id = object->ID;
@@ -3110,9 +3114,15 @@ void xrServer::Process_event_destroy(NET_Packet& P, ClientID sender, u32 time, u
 			pEventPack = &P2;
 		}
 
+		// [GW] an id that is not on the server any more never left the list: the game hung here for good
 		while (!e_dest->children.empty())
 		{
-			Process_event_destroy(P, sender, time, *e_dest->children.begin(), pEventPack);
+			const size_t left = e_dest->children.size();
+			Process_event_destroy(P, sender, time, e_dest->children.back(), pEventPack);
+			if (e_dest->children.size() == left)
+			{
+				e_dest->children.pop_back();
+			}
 		}
 	};
 

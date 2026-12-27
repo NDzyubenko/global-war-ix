@@ -60,6 +60,39 @@ void CScriptBinder::Load			(const char* section)
 {
 }
 
+// [GW] these catches used to lose the reason: an object, even the player, stayed without its script and nobody knew why
+static int GWBindFilter(EXCEPTION_POINTERS* ep)
+{
+	const DWORD code = ep->ExceptionRecord->ExceptionCode;
+	if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW)
+	{
+		HMODULE m = nullptr;
+		char name[MAX_PATH] = {};
+		GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &m);
+		if (m) GetModuleFileNameA(m, name, MAX_PATH);
+		Msg("! [bind] native fault %08x at %s+%llx, address %llx", code, name, u64(ep->ExceptionRecord->ExceptionAddress) - u64(m), u64(ep->ExceptionRecord->ExceptionInformation[1]));
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+static void GWBind(luabind::functor<void>* f, CScriptGameObject* o)
+{
+	__try { (*f)(o); }
+	__except (GWBindFilter(GetExceptionInformation())) {}
+}
+static bool GWBindSpawn(CScriptBinderObject* b, CSE_ALifeObject* o)
+{
+	__try { return b->net_Spawn(o); }
+	__except (GWBindFilter(GetExceptionInformation())) { return true; }
+}
+static void GWBindFailed(const char* where, const char* name)
+{
+	const char* why = "unknown exception";
+	try { throw; }
+	catch (const std::exception& E) { why = E.what(); }
+	catch (...) {}
+	Msg("! [bind] %s of [%s] failed, thread %u, frame %u: %s", where, name, GetCurrentThreadId(), Device.dwFrame, why);
+}
+
 void CScriptBinder::reload(const char* section)
 {
 	PROF_EVENT("CScriptBinder::reload");
@@ -79,10 +112,11 @@ void CScriptBinder::reload(const char* section)
 
 	try
 	{
-		lua_function(game_object ? game_object->lua_game_object() : 0);
+		GWBind(&lua_function, game_object ? game_object->lua_game_object() : 0);
 	}
 	catch (...)
 	{
+		GWBindFailed("binding", section);
 		clear();
 		return;
 	}
@@ -95,6 +129,7 @@ void CScriptBinder::reload(const char* section)
 		}
 		catch (...)
 		{
+			GWBindFailed("reload", section);
 			clear();
 		}
 	}
@@ -110,10 +145,11 @@ bool CScriptBinder::net_Spawn(CSE_Abstract* DC)
 	{
 		try
 		{
-			return m_object->net_Spawn(object);
+			return GWBindSpawn(m_object, object);
 		}
 		catch (...)
 		{
+			GWBindFailed("net_spawn", object->name_replace());
 			clear();
 		}
 	}

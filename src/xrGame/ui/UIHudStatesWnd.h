@@ -127,6 +127,7 @@ private:
 	CUIStatic*			m_ui_adaptive_clip = nullptr;
 	CUIStatic*			m_ui_adaptive_total = nullptr;
 	string32			m_adaptive_total_separator = "/";
+	float				m_adaptive_total_gap = -1.f;	// [GW] >= 0: the reserve stands right after the rounds in the gun
 	CUIStatic*			m_ui_fire_mode_icon = nullptr;
 	CUIStatic*			m_ui_caliber_text = nullptr;
 	CUIStatic* GadgetText = nullptr;
@@ -214,6 +215,18 @@ public:
 	Frect				m_ui_weapon_icon_rect;
 	CUIStatic*			m_ui_weapon_sign_ammo = nullptr;
 	CUIStatic*			m_static_armor = nullptr;
+
+	// [GW] numbers next to the bars and the stance of the player
+	CUIStatic*			HealthValue = nullptr;
+	CUIStatic*			ArmorValue = nullptr;
+	CUIStatic*			StanceIcon = nullptr;
+	CUIStatic*			AmmoName = nullptr;	// [GW] the loaded ammo, apart from the name of the weapon
+	bool				IsWeaponNamed = false;	// [GW] static_weapon shows the weapon, not its ammo
+	int					HealthShown = -1;
+	int					ArmorShown = -1;
+	int					StanceShown = -1;
+	shared_str			StanceTextures[3];
+	void				UpdateStance(CActor* actor);
 	CUIStatic*			m_static_health = nullptr;
 	CUIStatic*			m_static_weapon = nullptr;
 

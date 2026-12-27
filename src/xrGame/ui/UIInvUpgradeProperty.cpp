@@ -99,7 +99,8 @@ bool UIProperty::compute_value(ItemUpgrades_type const& item_upgrades)
 	for (; ib_upg != ie_upg; ++ib_upg)
 	{
 		Upgrade_type* upgr = Level().m_upgrade_manager->get_upgrade(*ib_upg);
-		VERIFY(upgr);
+		if (!upgr)		// [GW compat] a weapon module
+			continue;
 		for (u8 i = 0; i < inventory::upgrade::max_properties_count; i++)
 		{
 			if (upgr->get_property_name(i)._get() == m_property_id._get())

@@ -1,0 +1,29 @@
+; [GW compat] counterattacks, tasks from your faction's leader, "Last stand" after the war
+
+[counterattack]
+enabled          = 1
+delay_min_hours  = 2     ; game hours after a point is taken
+delay_max_hours  = 6
+squads           = 2     ; squads sent back at most
+chance           = 70    ; percent of captured points that get a counterattack
+
+[tasks]
+enabled          = 1
+pause_hours      = 6     ; game hours between tasks
+capture_hours    = 24    ; time limit to capture a point
+hold_hours       = 12    ; how long to hold a point
+kill_hours       = 72    ; time limit to kill a leader
+reward_capture   = 25000
+reward_hold      = 15000
+reward_kill      = 60000
+reward_squad     = 1     ; squads of your faction sent to the task point on success
+
+[last_stand]
+enabled          = 1
+start_hours      = 12    ; game hours after the war is won
+waves            = 5
+wave_hours       = 3     ; game hours between waves
+squads_first     = 3     ; squads in the first wave
+squads_step      = 2     ; more squads in every next wave
+factions         = monolith, zombied
+reward           = 200000

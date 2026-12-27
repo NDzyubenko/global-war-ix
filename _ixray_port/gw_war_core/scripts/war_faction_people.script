@@ -1,0 +1,104 @@
+--[[
+	What was changed in the faction editor works on the fighters: looks, names, money and reputation of the new ones,
+	voices and protection of everybody. Only what differs from the default file is applied, so a faction nobody touched
+	is what the configs of the game say.
+]]
+
+local changed = {}		-- [faction .. "&" .. rank] = the differences
+
+function forget() changed = {} end
+
+local function rank_of(obj, section)
+	if section:find("_leader", 1, true) then return "leader" end
+	return ranks.get_obj_rank_name(obj)
+end
+
+local function range(cfg, s, prefix, what)
+	return tonumber(cfg:r_value(s, prefix .. "min_" .. what, 0) or ""), tonumber(cfg:r_value(s, prefix .. "max_" .. what, 0) or "")
+end
+
+local function compute(f, rank)
+	local own, def = war_faction_data.get_config(), war_faction_data.get_defaults()
+	local lead, d = rank == "leader", {}
+	local s, prefix = lead and f or f .. "_" .. rank, lead and "leader_" or ""
+	for _, what in ipairs({ "money", "reputation" }) do
+		local a, b = range(own, s, prefix, what)
+		local x, y = range(def, s, prefix, what)
+		if a and (a ~= x or b ~= y) then d[what] = { a, math.max(a, b or a) } end
+	end
+	for field, typ in pairs({ fire_wound = hit.fire_wound, explosion = hit.explosion }) do
+		local key = field .. "_immunity" .. (lead and "_leader" or "")
+		local a, x = tonumber(own:r_value(s, key, 0) or ""), tonumber(def:r_value(s, key, 0) or "")
+		if a and a ~= (x or 1) then
+			d.hits = d.hits or {}
+			d.hits[typ] = a / math.max(x or 1, 0.01)
+		end
+	end
+	local looks, usual = war_faction_data.models(f, rank), {}
+	for _, v in ipairs(war_faction_data.models(f, rank, true)) do usual[v] = true end
+	local differ = false
+	for _, v in ipairs(looks) do
+		if not usual[v] then differ = true end
+		usual[v] = nil
+	end
+	if #looks > 0 and (differ or next(usual) ~= nil) then d.looks = looks end
+	local key = lead and "snd_config_leader" or "snd_config"
+	local voice = own:r_value(f, key, 0)
+	if voice and voice ~= "" and voice ~= def:r_value(f, key, 0) then
+		d.voices = {}
+		for v in voice:gmatch("[^,%s]+") do table.insert(d.voices, v) end
+	end
+	if lead then
+		local name = own:r_value(f, "name_leader", 0)
+		if name and name ~= "" and name ~= def:r_value(f, "name_leader", 0) then d.name = war_faction_data.value_text(name) end
+	else
+		d.names = war_faction_data.name_pool(f)
+	end
+	return d
+end
+
+local function differences(f, rank)
+	local key = f .. "&" .. (rank or "")
+	if not changed[key] then changed[key] = compute(f, rank) end
+	return changed[key]
+end
+
+local ours = war_faction_data.is_faction
+
+local function pick(t) return t[math.random(#t)] end
+
+-- a man who has just joined a squad
+function dress(obj)
+	local f = obj.community and obj:community()
+	if not ours(f) then return end
+	local d = differences(f, rank_of(obj, obj:section_name()))
+	if d.looks then obj:set_character_visual(pick(d.looks)) end
+	if d.money then obj:set_money(math.random(d.money[1], d.money[2])) end
+	if d.reputation then obj:set_reputation(math.random(d.reputation[1], d.reputation[2])) end
+	if d.name then
+		obj:set_character_name(d.name)
+	elseif d.names then
+		local first, last = d.names.first, d.names.last
+		obj:set_character_name((#first > 0 and pick(first) or "") .. (#first > 0 and #last > 0 and " " or "") .. (#last > 0 and pick(last) or ""))
+	end
+end
+
+-- the engine asks when a man appears near the player: folder of his voice, "" for his own
+function voice(id)
+	local obj = alife_object(id)
+	local f = obj and obj.community and obj:community()
+	if not ours(f) then return "" end
+	local v = differences(f, rank_of(obj, obj:section_name())).voices
+	return v and #v > 0 and v[id % #v + 1] or ""
+end
+
+local function protect(npc)
+	local f = npc:character_community()
+	if not ours(f) then return end
+	for typ, k in pairs(differences(f, rank_of(npc, npc:section())).hits or {}) do npc:set_hit_type_factor(typ, k) end
+end
+
+function on_game_start()
+	forget()
+	RegisterScriptCallback("npc_on_net_spawn", protect)
+end

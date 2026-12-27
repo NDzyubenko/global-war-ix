@@ -179,6 +179,8 @@ enum EGameActions
 	kSAFEMODE,
 	kINV_UNLOAD_RUCK,
 	kQUICK_BOLT,
+	kPRONE, // [GW]
+	kPARKOUR, // [GW]
 
 	kLASTACTION,
 	kNOTBINDED,

@@ -1,0 +1,80 @@
+-- PDA, page "Radio". The radio itself is radio_player.
+
+local gs = GetString
+local ui
+
+-- button -> what it does
+local BUTTONS = {
+	btn_radio_ch_1 = function() radio_player.radio_station(1) end,
+	btn_radio_ch_2 = function() radio_player.radio_station(2) end,
+	btn_radio_v_down = function() radio_player.radio_volume(-1) end,
+	btn_radio_v_up = function() radio_player.radio_volume(1) end,
+	btn_radio_stop = function() radio_player.radio_stop() end,
+	btn_radio_start = function() radio_player.radio_start() end,
+	btn_plyr_playlist = function() radio_player.player_list() end,
+	btn_plyr_loop = function() radio_player.player_loop() end,
+	btn_plyr_shuffle = function() radio_player.player_shuffle() end,
+	btn_plyr_v_down = function() radio_player.player_volume(-1) end,
+	btn_plyr_v_up = function() radio_player.player_volume(1) end,
+	btn_plyr_prev = function() radio_player.player_previous() end,
+	btn_plyr_stop = function() radio_player.player_stop() end,
+	btn_plyr_start = function() radio_player.player_start() end,
+	btn_plyr_next = function() radio_player.player_next() end,
+}
+local LOOP = { [0] = "ui_st_radio_loop_off", "ui_st_radio_loop_all", "ui_st_radio_loop_one" }
+
+function get_ui()
+	ui = ui or pda_radio_tab()
+	return ui
+end
+
+function press(button) BUTTONS[button]() end
+
+class "pda_radio_tab" (CUIScriptWnd)
+
+function pda_radio_tab:__init() super()
+	local xml = CScriptXmlInit()
+	xml:ParseFile("pda_radio.xml")
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	for _, n in ipairs({ "frame1", "frame2", "frame3" }) do xml:InitFrame(n, self) end
+	xml:InitStatic("frame2:caption", self)
+	xml:InitStatic("frame3:caption", self)
+	xml:InitStatic("interface_radio_off", self)
+	self.lamps = {}
+	for i = 1, 2 do
+		self.lamps[i] = xml:InitStatic("interface_radio_ch" .. i, self)
+		self.lamps[i]:Show(false)
+	end
+	xml:InitStatic("interface_plyr", self)
+	self.texts, self.shown = {}, {}
+	for _, n in ipairs({ "playing", "playlist_state", "time_left", "suffle_state", "loop_state" }) do
+		self.texts[n] = xml:InitStatic(n, self):TextControl()
+	end
+	for id, action in pairs(BUTTONS) do
+		self[id] = xml:Init3tButton(id, self)
+		self:Register(self[id], id)
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, action, self)
+	end
+end
+
+function pda_radio_tab:__finalize() ui = nil end
+
+function pda_radio_tab:Text(name, text)
+	if self.shown[name] == text then return end
+	self.shown[name] = text
+	self.texts[name]:SetText(text)
+end
+
+function pda_radio_tab:Update()
+	CUIScriptWnd.Update(self)
+	local s = radio_player.state()
+	if self.station ~= s.station then
+		self.station = s.station
+		for i, lamp in ipairs(self.lamps) do lamp:Show(i == s.station) end
+	end
+	self:Text("playing", s.on and gs("ui_st_radio_playing") .. ": " .. s.track or "")
+	self:Text("playlist_state", s.on and gs("ui_st_radio_playlist") .. ": " .. s.list or "")
+	self:Text("loop_state", s.on and gs(LOOP[s.loop]) or "")
+	self:Text("suffle_state", s.on and gs(s.shuffle and "ui_st_radio_shuffle_on" or "ui_st_radio_shuffle_off") or "")
+	self:Text("time_left", s.left and string.format("%02d:%02d", math.floor(s.left / 60), s.left % 60) or "")
+end

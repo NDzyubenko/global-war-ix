@@ -259,6 +259,11 @@ void CScriptIniFile::remove_line(const char* S, const char* L)
     GetIni().remove_line(S, L);
 }
 
+void CScriptIniFile::truncate()
+{
+    GetIni().sections().clear();
+}
+
 void CScriptIniFile::close()
 {
     inherited::Destroy(this);

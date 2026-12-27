@@ -1,0 +1,330 @@
+-- War: what happens to a faction when its leader dies. The event is chosen for every faction in the settings
+-- and called by its name: function(killer, faction).
+
+local gs = GetString
+local HOSTILE = -5000
+local VENDETTA_MS = 3600 * 60 * 60
+
+-- read by sim_smart; saved, or a loaded game would forget what the leader's death had changed
+sim = { no_attack = {}, defense_legend_only = {}, attack_timer_mult = {} }
+local chosen = {}      -- faction -> what "random_event" turned out to be
+local heirs = {}       -- factions that already got a new leader from their own ranks
+
+local RANDOM = { "vendeta", "punishment", "disbandment", "dominoes", "hegemony", "psydecay", "wolf_ticket", "setup",
+	"vassalitet", "deaf_defense", "aggressive_expansion", "treachery", "immortal_leader" }
+
+local events = {}
+
+---------------------------------------------------------------------------------------- helpers
+local function title(faction)
+	return ui_mm_faction_editor.GetName(faction)
+end
+
+local function news(sender, text, ...)
+	utils.news_icon(sender, gs("st_leader_dead_caption"), (strformat(gs(text), ...)))
+end
+
+local function plain_news(faction)
+	utils.news(gs("st_leader_dead_caption"), gs("st_leader_dead_msg"), title(faction), ui_mm_faction_editor.GetLeaderName(faction))
+end
+
+-- who did it: { actor = true } / { npc = true }, with faction and name; {} when unknown (anomaly, mutant, nobody).
+-- Killers are client objects near the player and server ones away from him.
+local function about(who)
+	if not who then return {} end
+	local id = type(who.id) == "function" and who:id() or who.id
+	if id == 0 then return { actor = true, faction = utils.actor_base_faction(), name = db.actor_binder.actor_name } end
+	local get = who.character_community or who.community
+	local faction = type(get) == "function" and get(who) or nil
+	if not faction or faction == "monster" or faction == sim_tables.HORDE or faction == "none" then return {} end
+	if string.sub(faction, 1, 6) == "actor_" then faction = string.sub(faction, 7) end
+	return { npc = true, faction = faction, name = type(who.character_name) == "function" and who:character_name() or who:name() }
+end
+
+local function each_faction(skip, fn)
+	for _, f in pairs(sim_tables.factions) do
+		if f ~= "monster" and f ~= skip then fn(f) end
+	end
+end
+
+local function make_enemies(a, b)
+	if a and b and a ~= "none" and b ~= "none" and a ~= b then game_relations.change_relation_with_save(a, b, HOSTILE) end
+end
+
+local function squads_of(faction)
+	local r = {}
+	for _, ids in pairs(sim_offline_control.squads_by_level) do
+		for id in pairs(ids) do
+			local squad = war_util.squad_by_id(id)
+			if squad and squad:get_squad_community() == faction then r[#r + 1] = id end
+		end
+	end
+	table.sort(r)
+	return r
+end
+
+local function section_for(section, from, to)
+	local prefix = from .. "_sim_squad_"
+	if string.sub(section, 1, #prefix) == prefix then
+		local s = to .. "_sim_squad_" .. string.sub(section, #prefix + 1)
+		if system_ini():section_exist(s) then return s end
+	end
+	return sim_squad.get_spawn_section_name(to)
+end
+
+-- every squad (or every second one) of a faction goes to another one, or is gone when `to` is nil.
+-- Garrisons kept as numbers count too. Returns how many
+function hand_over(from, to, half)
+	local n, ids = 0, squads_of(from)
+	for i = 1, half and math.floor(#ids / 2) or #ids do
+		local squad = war_util.squad_by_id(ids[i])
+		if squad then
+			n = n + 1
+			if to then
+				squad:set_squad_community(to)
+				local reg = sim_tables.registered_squads
+				if reg[from] and reg[from][ids[i]] then
+					reg[to] = reg[to] or {}
+					reg[to][ids[i]], reg[from][ids[i]] = reg[from][ids[i]], nil
+				end
+			else
+				sim_squad.remove_squad(squad)
+			end
+		end
+	end
+
+	local odd = false
+	for id, b in pairs(SIMBOARD.smarts) do
+		local moved = {}
+		local meta = sim_garrison_pack.get_meta_entries(id)
+		for i = #meta, 1, -1 do
+			if meta[i].faction == from then
+				odd = not odd
+				if not half or odd then moved[#moved + 1] = sim_garrison_pack.remove_meta_entry(b.smrt, i) end
+			end
+		end
+		n = n + #moved
+		if to then
+			for _, e in ipairs(moved) do
+				e.section, e.faction = section_for(e.section, from, to), to
+				sim_garrison_pack.insert_meta_entry(b.smrt, e)
+			end
+		end
+	end
+	return n
+end
+
+local function someone_of(faction)
+	local names = {}
+	for _, id in ipairs(squads_of(faction)) do
+		for k in war_util.squad_by_id(id):squad_members() do
+			local se = alife_object(k.id)
+			if se and type(se.character_name) == "function" then names[#names + 1] = se:character_name() end
+		end
+	end
+	return #names > 0 and names[math.random(#names)] or nil
+end
+
+local function legends(faction, count)
+	for id, owner in pairs(sim_smart.smart_owners) do
+		local smart = owner == faction and alife_object(id)
+		if smart then
+			for _ = 1, count do alun_utils.create_squad(faction .. "_sim_squad_legend", smart:name()) end
+			return
+		end
+	end
+end
+
+-- `dst` thinks of everybody the way `src` does
+local function copy_politics(dst, src)
+	if dst == src then return end
+	local get, set = game_relations.get_factions_community, game_relations.set_factions_community_num_save
+	each_faction(dst, function(f)
+		for _, p in ipairs({ { "", "" }, { "actor_", "" }, { "", "actor_" }, { "actor_", "actor_" } }) do
+			local r = get(p[1] .. src, p[2] .. f)
+			if r then
+				set(p[1] .. dst, p[2] .. f, r)
+				set(p[2] .. f, p[1] .. dst, r)
+			end
+		end
+	end)
+end
+
+local function player_leads(faction)
+	gm_faction_leaders.renameLeader(faction, db.actor_binder.actor_name)
+	give_info("actor_leader_" .. faction)
+	give_info("actor_bought_leader")
+end
+
+---------------------------------------------------------------------------------------- the events
+function events.none(killer, faction)
+	plain_news(faction)
+end
+
+function events.vendeta(killer, faction)
+	if not killer.actor then return plain_news(faction) end
+	sim_smart.hunt_by_actor_time[faction] = game.time() + VENDETTA_MS
+	news(faction, "st_leader_event_vendeta", title(faction), killer.name)
+end
+
+function events.punishment(killer, faction)
+	if not killer.actor then return plain_news(faction) end
+	sim_smart.hunt_by_actor_infinity[faction] = true
+	news(faction, "st_leader_event_punishment", title(faction), killer.name)
+end
+
+function events.disbandment(killer, faction)
+	local mine = utils.actor_base_faction()
+	local to = sim_factions.get_rand_live_faction(mine, faction, "monster")
+	if not to then return plain_news(faction) end
+	hand_over(faction, to)
+	news(to, "st_leader_event_disbandment", title(faction), db.actor_binder.actor_name)
+end
+
+function events.hegemony(killer, faction)
+	if not killer.faction or killer.faction == faction then return plain_news(faction) end
+	hand_over(faction, killer.faction)
+	news(killer.faction, "st_leader_event_hegemony", title(faction))
+end
+
+function events.psydecay(killer, faction)
+	-- its people become zombied and leave for the lairs; without mutants in the game there are no zombied either
+	hand_over(faction, war_util.opt("enable_spawn_mutants", 1, true) and sim_tables.HORDE or nil)
+	for id, b in pairs(SIMBOARD.smarts) do
+		local meta = sim_garrison_pack.get_meta_entries(id)
+		for i = #meta, 1, -1 do
+			if meta[i].faction == sim_tables.HORDE and not sim_smart.isLair(b.smrt) then sim_garrison_pack.remove_meta_entry(b.smrt, i) end
+		end
+	end
+	news("deth", "st_leader_event_psydecay", title(faction))
+end
+
+function events.dominoes(killer, faction)
+	hand_over(faction, nil)
+	news("deth", "st_leader_event_dominoes", title(faction))
+end
+
+function events.wolf_ticket(killer, faction)
+	if killer.actor then
+		local all = true
+		each_faction(killer.faction, function(f)
+			if (game_relations.get_factions_community(killer.faction, f) or 0) > -500 then all = false end
+		end)
+		each_faction(killer.faction, function(f) make_enemies(killer.faction, f) end)
+		if all then legends(faction, 5) end
+		news(faction, "st_leader_event_wolf_ticket_actor", title(faction), killer.name)
+	elseif killer.npc then
+		each_faction(faction, function(f) make_enemies(faction, f) end)
+		each_faction(killer.faction, function(f) make_enemies(killer.faction, f) end)
+		news(faction, "st_leader_event_wolf_ticket_npc", title(faction))
+	else
+		plain_news(faction)
+	end
+end
+
+function events.setup(killer, faction)
+	if killer.actor then
+		db.actor:set_character_community("actor_" .. faction, 0, 0)
+		player_leads(faction)
+		make_enemies(killer.faction, faction)
+		news(faction, "st_leader_event_setup_actor", title(faction), title(killer.faction))
+	elseif killer.npc then
+		gm_faction_leaders.renameLeader(faction, killer.name)
+		make_enemies(killer.faction, faction)
+		news(faction, "st_leader_event_setup_npc", title(faction), killer.name)
+	else
+		local name = not heirs[faction] and someone_of(faction)
+		if not name then return plain_news(faction) end
+		heirs[faction] = true
+		gm_faction_leaders.renameLeader(faction, name)
+		news(faction, "st_leader_event_setup_unknown", title(faction), name)
+	end
+end
+
+function events.vassalitet(killer, faction)
+	if killer.actor then
+		player_leads(faction)
+		copy_politics(faction, killer.faction)
+		news(faction, "st_leader_event_vassalitet_actor", title(faction))
+	elseif killer.npc then
+		gm_faction_leaders.renameLeader(faction, killer.name)
+		copy_politics(faction, killer.faction)
+		news(faction, "st_leader_event_vassalitet_npc", title(faction), killer.name)
+	else
+		local lord = sim_factions.get_rand_live_faction(utils.actor_base_faction(), faction, "monster")
+		if not lord then return plain_news(faction) end
+		local name = someone_of(lord)
+		if name then gm_faction_leaders.renameLeader(faction, name) end
+		copy_politics(faction, lord)
+		news(faction, "st_leader_event_vassalitet_unknown", title(faction), title(lord))
+	end
+end
+
+function events.deaf_defense(killer, faction)
+	sim.no_attack[faction], sim.defense_legend_only[faction] = true, true
+	news(faction, "st_leader_event_deaf_defense", title(faction))
+end
+
+function events.aggressive_expansion(killer, faction)
+	sim.attack_timer_mult[faction] = 0.5
+	news(faction, "st_leader_event_aggressive_expansion", title(faction))
+end
+
+function events.treachery(killer, faction)
+	if killer.faction then
+		if killer.faction == faction then return plain_news(faction) end
+		hand_over(killer.faction, faction, true)
+		news(faction, "st_leader_event_treachery", title(killer.faction), title(faction))
+	else
+		local victim = sim_factions.get_rand_live_faction("monster")
+		if not victim then return plain_news(faction) end
+		hand_over(victim, nil, true)
+		news(victim, "st_leader_event_treachery_unknown", title(victim))
+	end
+end
+
+function events.immortal_leader(killer, faction)
+	news(faction, "st_leader_event_immortal_leader", title(faction))
+end
+
+function events.random_event(killer, faction)
+	chosen[faction] = chosen[faction] or RANDOM[math.random(#RANDOM)]
+	events[chosen[faction]](killer, faction)
+end
+
+----------------------------------------------------------------------------------------
+function run(name, killer, faction)
+	if not events[name] then
+		utils.warn("Event [%s] after leader kill is not exist!", name)
+		name = "none"
+	end
+	events[name](about(killer), faction)
+end
+
+function startEvent(npc, who)
+	if not npc then return end
+	local id = type(npc.id) == "function" and npc:id() or npc.id
+	local get = npc.character_community or npc.community
+	local faction = id == 0 and utils.actor_base_faction() or type(get) == "function" and get(npc) or "none"
+	local binder = db.actor_binder
+	local name = binder and binder.leader_events and binder.leader_events[faction]
+		or axr_main.config:r_value("mm_options", string.format("leaders_faction_%s_bahavior", faction), 0, "none")
+	run(name, who, faction)
+end
+
+local function save_state(m_data)
+	m_data.gw_leader_events = { sim = sim, chosen = chosen, heirs = heirs }
+end
+
+local function load_state(m_data)
+	local s = m_data.gw_leader_events
+	if not s then return end
+	for k in pairs(sim) do sim[k] = s.sim and s.sim[k] or {} end
+	chosen, heirs = s.chosen or {}, s.heirs or {}
+	m_data.gw_leader_events = nil
+end
+
+function on_game_start()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

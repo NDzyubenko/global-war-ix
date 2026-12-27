@@ -1,0 +1,113 @@
+--[[
+	Points (smart terrains) on top of IX's se_smart_terrain, see also tools/gen_smart_terrain.py.
+	A broken job or a lost man must not stop the whole point: its capture is counted there.
+]]
+
+local CHECK_NEAR, NEAR = 500, 1500		-- points around the player think twice a second
+local CLEAN_JOBS = 10000
+
+local function gone(id)
+	local se = alife_object(id)
+	return not se or se.health and se:health() <= 0
+end
+
+-- jobs of the dead
+local function clean_jobs(smart)
+	for sec, id in pairs(smart.npc_by_job_section) do
+		if gone(id) then smart.npc_by_job_section[sec] = nil end
+	end
+	smart.npc_info[0], smart.arriving_npc[0] = nil, nil
+end
+
+local function regroup(se)
+	if se and (se.group_id == nil or se.group_id == 0) then SIMBOARD:setup_squad_and_group(se) end
+end
+
+local reported = {}
+local function safely(c, name)
+	local old = c[name]
+	c[name] = function(self, ...)
+		local ok, err = pcall(old, self, ...)
+		if ok then return err end
+		local key = name .. tostring(err)
+		if not reported[key] then
+			reported[key] = true
+			war_events.log_error("war_points " .. name .. " " .. self:name(), err)
+		end
+	end
+end
+
+function install()
+	local m = smart_terrain
+	local c = m.se_smart_terrain
+
+	-- the simulation knows the points before their squads come
+	local before = c.on_before_register
+	c.on_before_register = function(self)
+		before(self)
+		simulation_objects.get_sim_obj_registry():register(self)
+	end
+
+	local params = c.read_params
+	c.read_params = function(self)
+		params(self)
+		if not self.ini then return end
+		self.arrive_dist = self.ini:r_float_ex("smart_terrain", "arrive_dist") or 26
+		self.death_idle_time = self.ini:r_float_ex("smart_terrain", "death_idle_time") or 10
+	end
+
+	-- the player is nobody's garrison
+	local register, switch = c.register_npc, c.switch_to_desired_job
+	c.register_npc = function(self, obj) if obj.id ~= 0 then return register(self, obj) end end
+	c.switch_to_desired_job = function(self, npc) if npc:id() ~= 0 then return switch(self, npc) end end
+
+	c.clear_job = function(self, id, rem)
+		for sec, owner in pairs(self.npc_by_job_section) do
+			if owner == id then self.npc_by_job_section[sec] = nil end
+		end
+		local info = self.npc_info[id]
+		if rem then self.npc_info[id] = nil elseif info then info.job, info.begin_job = nil, false end
+	end
+
+	local init = c.init_npc_after_load
+	c.init_npc_after_load = function(self)
+		init(self)
+		for _, info in pairs(self.npc_info) do regroup(info.se_obj) end
+	end
+
+	local stayed = c.stayed_squad_count
+	c.stayed_squad_count = function(self) return stayed(self) + sim_garrison_pack.get_meta_count(self.id) end
+
+	safely(c, "update_jobs")
+	safely(c, "try_respawn")
+	safely(c, "check_smart_faction")
+
+	local update = c.update
+	c.update = function(self)
+		local tg = time_global()
+		if tg >= (self.__check_time or 0) and not self.disabled and tg >= (self.clean_time or 0) then
+			self.clean_time = tg + CLEAN_JOBS
+			clean_jobs(self)
+		end
+		update(self)
+		if self.dist_to_actor and self.dist_to_actor < NEAR and self.__check_time and self.__check_time > tg + CHECK_NEAR then
+			self.__check_time = tg + CHECK_NEAR
+		end
+	end
+
+	-- as many monsters and people as the point says: the war has its own numbers
+	m.GetRegistryValue = function(key, name, def)
+		if name == "coc_alife_stalker_pop" or name == "coc_alife_mutant_pop" then return 1 end
+		return GetRegistryValue(key, name, def)
+	end
+
+	m.smart_terrain_squad_count = function(squads)
+		local n = 0
+		for id in pairs(squads) do
+			local squad = alife_object(id)
+			if not IsSquad(squad) then squads[id] = nil
+			elseif squad:get_script_target() == nil then n = n + 1 end
+		end
+		return n
+	end
+end

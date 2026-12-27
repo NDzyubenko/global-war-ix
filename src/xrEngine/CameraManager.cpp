@@ -350,9 +350,13 @@ void CCameraManager::UpdateFromCamera(const CCameraBase* C)
 	Update(C->vPosition,C->vDirection,C->vNormal, C->f_fov, C->f_aspect, g_pGamePersistent->Environment().CurrentEnv->far_plane, C->m_Flags.flags); 
 }
 
+// [GW compat] quick aiming: the zoom of the view keeps up with the weapon
+ENGINE_API bool g_gw_fast_fov = false;
+
 float CCameraManager::ApplyFovInertia(float Current, float Target)
 {
-	return _inertion(Current, Target, powf(psCamFovInert, Device.fTimeDelta * 144.f));
+	const float inert = g_gw_fast_fov ? std::min(psCamFovInert, 0.75f) : psCamFovInert;
+	return _inertion(Current, Target, powf(inert, Device.fTimeDelta * 144.f));
 }
 
 void CCameraManager::Update(const Fvector& P, const Fvector& D, const Fvector& N, float fFOV_Dest, float fASPECT_Dest, float fFAR_Dest, u32 flags)

@@ -308,6 +308,7 @@ void CUIActorMenu::Update()
 	case mmInventory:
 		{
 			UpdateConditionProgressBars();
+			GwUpdateCards();
 
 			if (m_clock_value)
 			{

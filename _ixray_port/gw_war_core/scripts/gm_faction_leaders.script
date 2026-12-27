@@ -1,0 +1,142 @@
+-- War: faction leaders: their names, their deaths, and their spot on the map while they fight the player's side.
+
+local gs = GetString
+local INTEL_SPOT = "ui_pda2_leader_location"
+local INTEL_EVERY_MS = 1000
+
+local spots = {}       -- squad id -> faction, shown now
+local next_look = {}
+
+---------------------------------------------------------------------------------------- names
+local function entry(faction)
+	for _, e in ipairs(db.actor_binder.leaders_tbl or {}) do
+		if e.faction == faction then return e end
+	end
+end
+
+function renameLeader(faction, new_name)
+	local e = entry(faction)
+	if e then e.leader_name = new_name return end
+	local t = db.actor_binder.leaders_tbl
+	t[#t + 1] = { faction = faction, leader_name = new_name }
+end
+
+function getLeaderName(faction)
+	local e = entry(faction)
+	return e and e.leader_name or ui_mm_faction_editor.GetLeaderName(faction)
+end
+
+function is_dead(faction)
+	local t = ui_pda_factions_tab.leaders[faction]
+	return t ~= nil and t.dead == true
+end
+
+---------------------------------------------------------------------------------------- the spot on the map
+local function hide_spot(id)
+	if not spots[id] then return end
+	spots[id] = nil
+	if level.map_has_object_spot(id, INTEL_SPOT) ~= 0 then level.map_remove_object_spot(id, INTEL_SPOT) end
+end
+
+local function hide_spots(faction)
+	local ids = {}
+	for id, f in pairs(spots) do
+		if not faction or f == faction then ids[#ids + 1] = id end
+	end
+	for _, id in ipairs(ids) do hide_spot(id) end
+end
+
+local function fights_offline(squad, side)
+	if not squad.sim_combat_manager or squad.sim_combat_manager.disbanded then return false end
+	local enemy = war_util.squad_by_id(squad.assigned_target_id)
+	return enemy ~= nil and enemy:get_squad_community() == side
+end
+
+local function fights_online(squad, side)
+	if not squad.online or not (db.actor and db.actor:alive()) then return false end
+	for k in squad:squad_members() do
+		if xr_combat_ignore.fighting_with_actor_npcs[k.id] then return true end
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		local enemy = npc and IsStalker(npc) and npc:alive() and npc:best_enemy()
+		if enemy and IsStalker(enemy) and enemy:alive()
+			and (enemy:id() == 0 or enemy:character_community() == side) then return true end
+	end
+	return false
+end
+
+function update_spot(squad)
+	if not sim_brain.initialized or not war_util.squad_kind(squad).leader then return end
+	local id, t = squad.id, time_global()
+	if t < (next_look[id] or 0) then return end
+	next_look[id] = t + INTEL_EVERY_MS
+
+	local faction, side = squad:get_squad_community(), sim_brain.actor_faction
+	if not faction or not side or not game_relations.is_factions_enemies(side, faction) or is_dead(faction)
+		or not (fights_offline(squad, side) or fights_online(squad, side)) then
+		hide_spot(id)
+		return
+	end
+	if not spots[id] then
+		spots[id] = faction
+		level.map_add_object_spot(id, INTEL_SPOT, strformat(gs("st_ui_pda_legend_leader"), ui_mm_faction_editor.GetName(faction)))
+	end
+end
+
+---------------------------------------------------------------------------------------- death
+local function died(victim, faction, killer)
+	gm_faction_leaders_events_after_dead.startEvent(victim, killer)
+	local t = ui_pda_factions_tab.leaders[faction]
+	if t then t.dead = true end
+	hide_spots(faction)
+end
+
+-- a victim is a client object here, or a server one when another script reports the death
+local function ask(obj, ...)
+	for _, m in ipairs({ ... }) do
+		if type(obj[m]) == "function" then return obj[m](obj) end
+	end
+end
+
+local function npc_on_death(npc, who)
+	local section = ask(npc, "section_name", "section")
+	if not section or not string.find(section, "_leader", 1, true) then return end
+	local faction = ask(npc, "character_community", "community")
+	local name = ask(npc, "character_name")
+	if not name or name ~= ui_mm_faction_editor.GetLeaderName(faction) then return end
+	died(npc, faction, who)
+	local id = who and (type(who.id) == "function" and who:id() or who.id)
+	if id == 0 then xr_statistic.inc_killed_leaders() end
+end
+
+-- a leader's squad was destroyed away from the player: nobody is left to be the victim, so a stand-in is
+local function stand_in(faction)
+	local section = "offline_leader_stub_" .. faction .. "_leader"
+	local name = getLeaderName(faction)
+	local function const(v) return function() return v end end
+	return { id = const(65534), name = const("offline_leader_stub"), character_community = const(faction), community = const(faction),
+		character_name = const(name), section = const(section), section_name = const(section) }
+end
+
+function notify_leader_dead_offline_empty_squad(dead, killer)
+	if not dead or not IsSquad(dead) or not IsLeaderSquad(dead) then return end
+	local faction = dead:get_squad_community()
+	if not faction or faction == "none" then return end
+
+	local side, commander = "none", nil
+	if killer and IsSquad(killer) then
+		side = killer:get_squad_community() or "none"
+		local id = killer:commander_id()
+		commander = id and id ~= MAX_COUNT_ID_SIZE and alife_object(id) or nil
+	end
+	died(stand_in(faction), faction, commander)
+
+	local F = ui_mm_faction_editor
+	utils.news(gs("st_leader_dead_caption"), strformat(gs("st_leader_offline_sim_attribution_msg"), F.GetName(faction),
+		(string.gsub(F.GetLeaderName(faction) or "", "_", " ")), F.GetName(side)))
+end
+
+function on_game_start()
+	RegisterScriptCallback("npc_on_death_callback", npc_on_death)
+	RegisterScriptCallback("squad_on_update", update_spot)
+	RegisterScriptCallback("on_level_changing", function() hide_spots() end)
+end

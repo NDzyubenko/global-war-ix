@@ -1,0 +1,162 @@
+--[[
+	Cleanup of the zone: corpses, dropped things, squads the war removes, fighters left without a squad.
+	Takes the place of IX's module (its scripts call release / execute_destroy_callback): the war fights
+	everywhere at once, so nothing is removed near the player and never all in one frame.
+]]
+
+local NONE = 65535
+local PER_TICK = 32
+
+local queue = {}		-- id -> name, the name tells whether the id was given to another object since
+local kept				-- sections a corpse is never removed with
+local last_run			-- game time
+local scan_id, scan_at = 1, 0
+local opt				-- options, read again before every run
+
+local function read_options()
+	local o = war_base.option
+	opt = {
+		bodies = o("enable_releaser_body", true),
+		items = o("enable_releaser_item", true),
+		orphans = o("enable_orphan_squadless_release", true),
+		radius2 = (tonumber(war_util.opt("releaser_radius", 2, 20)) or 20) ^ 2,
+		every_s = math.max(1, (tonumber(war_util.opt("releaser_timefactor", 2, 600)) or 600) * 0.1),
+		orphan_ms = tonumber(war_util.opt("orphan_squadless_scan_interval_ms", 2, 400)) or 400,
+		orphan_ids = math.max(32, tonumber(war_util.opt("orphan_squadless_scan_chunk", 2, 320)) or 320),
+		orphan_max = tonumber(war_util.opt("orphan_squadless_max_hard_release_per_tick", 2, 6)) or 6,
+	}
+end
+
+local function being(se) return IsStalker(se) or IsMonster(se) end
+local function forget(id)
+	queue[id] = nil
+	db.del_stalker_by_id(id)
+	if db.storage[id] then db.storage[id].object = nil end
+end
+
+-- a server or a game object
+function release(obj)
+	if not obj then return end
+	queue[type(obj.id) == "function" and obj:id() or obj.id] = obj:name()
+end
+
+-- somebody the story knows: his logic has a list of info portions
+local function has_known_info(obj)
+	local own, st = obj:spawn_ini(), db.storage[obj:id()]
+	local cfg = own and own:r_string_ex("logic", "cfg")
+	local ini = cfg and ini_file(cfg) or st and st.ini
+	local sec = ini and st and st.section_logic and ini:r_string_ex(st.section_logic, "known_info") or "known_info"
+	return ini and ini:section_exist(sec) or own and own:section_exist(sec) or false
+end
+
+-- a corpse; one that somebody may still need stays
+function release_corpse(obj)
+	if not IsMonster(obj) then
+		if has_known_info(obj) or get_object_story_id(obj:id()) then return end
+		if not kept then kept = alun_utils.collect_section(ini_file("misc\\death_generic.ltx"), "keep_items") end
+		for _, sec in ipairs(kept) do if obj:object(sec) then return end end
+	end
+	release(obj)
+end
+
+-- first offline, so that the binder is destroyed, then away; true when there is nothing more to do
+local function drop(sim, id, name)
+	local se = alife_object(id)
+	if not se or se:name() ~= name then queue[id] = nil return end
+	local alive_kind = being(se)
+	if not (alive_kind or IsSquad(se)) then
+		if not opt.items then return end
+	elseif not opt.bodies then return end
+	if se.parent_id ~= NONE then return end
+	if sim:actor().position:distance_to_sqr(se.position) < opt.radius2 then return end
+	if se.online then
+		sim:set_switch_online(id, false)
+		sim:set_switch_offline(id, true)
+		se:switch_offline()
+		return
+	end
+	if IsSquad(se) then sim_squad.remove_squad(se)
+	else alife_release(se, alive_kind) end
+	forget(id)
+end
+
+function run_releaser(limit)
+	if not opt then read_options() end
+	local sim = alife()
+	if not sim then return false end
+	local ids = {}
+	for id in pairs(queue) do ids[#ids + 1] = id end
+	for i = 1, math.min(#ids, limit or PER_TICK) do
+		-- a random one: with many left near the player the far ones still get their turn
+		local k = math.random(i, #ids)
+		ids[i], ids[k] = ids[k], ids[i]
+		drop(sim, ids[i], queue[ids[i]])
+	end
+	return next(queue) ~= nil
+end
+
+-- the squad is gone but its fighter stayed in the simulation
+local function is_orphan(sim, id, se)
+	if id == 0 or not being(se) or se.parent_id ~= NONE or se.group_id ~= NONE then return false end
+	if not se:alive() or get_object_story_id(id) then return false end
+	if IsStalker(se) and IsUniqNpc(se) then return false end
+	if axr_companions.non_task_companions and axr_companions.non_task_companions[id] then return false end
+	if xrs_kill_wounded.hostage_list and xrs_kill_wounded.hostage_list[id] then return false end
+	return sim:actor().position:distance_to_sqr(se.position) >= opt.radius2
+end
+
+local function scan_orphans(sim)
+	local now = time_global()
+	if now >= scan_at and now - scan_at < opt.orphan_ms then return end
+	scan_at = now
+	local released = 0
+	for _ = 1, opt.orphan_ids do
+		local id = scan_id
+		scan_id = scan_id >= NONE - 1 and 1 or scan_id + 1
+		local se = alife_object(id)
+		if se and is_orphan(sim, id, se) then
+			if se.online then
+				sim:set_switch_online(id, false)
+				sim:set_switch_offline(id, true)
+				se:switch_offline()
+			end
+			alife_release(se, true)
+			forget(id)
+			released = released + 1
+			if released >= opt.orphan_max then return end
+		end
+	end
+end
+
+function execute_destroy_callback()
+	local sim = alife()
+	if not (sim and db.actor) then return false end
+	local now = game.get_game_time()
+	if not opt then read_options() end
+	local due = not last_run or now:diffSec(last_run) >= opt.every_s
+	if opt.orphans then scan_orphans(sim) end
+	if due and (opt.bodies or opt.items) then
+		read_options()
+		last_run = now
+		run_releaser()
+	end
+	return false
+end
+
+local function dropped(item)
+	local se = item and alife_object(item:id())
+	if se and se.parent_id == NONE then release(se) end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_reinit", function() AddUniqueCall(execute_destroy_callback) end)
+	RegisterScriptCallback("npc_on_item_drop", function(npc, item) if not npc:alive() then dropped(item) end end)
+	RegisterScriptCallback("actor_on_item_drop", dropped)
+	RegisterScriptCallback("save_state", function(m)
+		m.objects_to_release, m.orphan_scan_cursor = queue, scan_id
+	end)
+	RegisterScriptCallback("load_state", function(m)
+		queue, scan_id = m.objects_to_release or queue, m.orphan_scan_cursor or scan_id
+		m.objects_to_release, m.orphan_scan_cursor = nil, nil
+	end)
+end

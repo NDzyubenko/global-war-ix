@@ -1,0 +1,34 @@
+-- Binder of an armour plate (script_binding in plastin.ltx): keeps its condition in the save.
+-- The name and the format are those of the old saves. The wear itself is in war_items.
+
+function init(obj)
+	obj:bind_object(plastin_binder(obj))
+end
+
+class "plastin_binder" (object_binder)
+
+function plastin_binder:__init(obj) super(obj) end
+
+function plastin_binder:update(delta)
+	object_binder.update(self, delta)
+	if self.saved then
+		self.object:set_condition(self.saved)
+		self.saved = nil
+	end
+end
+
+function plastin_binder:save_relevant() return true end
+
+function plastin_binder:save(packet)
+	set_save_marker(packet, "save", false, "plastin_binder")
+	object_binder.save(self, packet)
+	packet:w_float(self.saved or self.object:condition())
+	set_save_marker(packet, "save", true, "plastin_binder")
+end
+
+function plastin_binder:load(reader)
+	set_save_marker(reader, "load", false, "plastin_binder")
+	object_binder.load(self, reader)
+	self.saved = reader:r_float()
+	set_save_marker(reader, "load", true, "plastin_binder")
+end

@@ -1,0 +1,345 @@
+--[[
+	What the war needs from IX's own scripts, added from outside: the scripts themselves stay IX's.
+	install() runs once, before any object is created and before the scripts subscribe to events.
+]]
+
+local G = _G
+
+-- calls f after the function m[name], with the same arguments
+local function after(m, name, f)
+	local old = m[name]
+	m[name] = function(...)
+		local r = old(...)
+		f(...)
+		return r
+	end
+end
+
+-- a scheme evaluator that may answer from memory for ms milliseconds
+local function cached(cls, ms)
+	local old = cls.evaluate
+	cls.evaluate = function(self)
+		local now = time_global()
+		local t = self.war_until
+		if t and now < t and t - now <= ms then return self.war_answer end
+		local r = old(self)
+		self.war_until, self.war_answer = now + ms, r
+		return r
+	end
+end
+
+-------------------------------------------------------------------------------
+-- people and squads
+-------------------------------------------------------------------------------
+local SPOTS = {
+	trader = { "ui_pda2_trader_location", "st_ui_pda_legend_trader" },
+	mechanic = { "ui_pda2_mechanic_location", "st_ui_pda_legend_mechanic" },
+	guider = { "ui_pda2_scout_location", "st_ui_pda_legend_scout" },
+	quest_npc = { "ui_pda2_quest_npc_location", "st_ui_pda_legend_vip" },
+	medic = { "ui_pda2_medic_location", "st_ui_pda_legend_medic" },
+	barmen = { "ui_pda2_barmen_location", "st_ui_pda_legend_barmen" },
+	leader = { "ui_pda2_leader_location", "st_ui_pda_legend_leader" },
+}
+
+local function clear_spots(id)
+	for _, s in pairs(SPOTS) do
+		while level.map_has_object_spot(id, s[1]) ~= 0 do level.map_remove_object_spot(id, s[1]) end
+	end
+end
+
+local function condition(npc, st, section, key, own_first)
+	local v = own_first and st.ini:r_string_ex(section, key) or st.ini:r_string_ex(st.section_logic, key)
+		or st.ini:r_string_ex(section, key)
+	return v and xr_logic.pick_section_from_condlist(db.actor, npc, xr_logic.parse_condlist(npc, section, key, v))
+end
+
+-- service people of friendly factions and all their leaders on the map
+local function map_spots()
+	local m = stalker_generic
+	m.reset_show_spot = function(npc, scheme, st, section)
+		local se = alife_object(npc:id())
+		if not (se and se.online) then return end
+		local active = section or st.section_logic
+		local own = scheme ~= nil and scheme ~= "nil"
+		local show
+		if own then
+			local v = st.ini:r_string_ex(active, "show_spot")
+			show = v and xr_logic.pick_section_from_condlist(db.actor, npc, xr_logic.parse_condlist(npc, active, "show_spot", v))
+		else
+			local v = st.ini:r_string_ex(st.section_logic, "show_spot")
+			show = v and xr_logic.pick_section_from_condlist(db.actor, npc, xr_logic.parse_condlist(npc, active, "show_spot", v))
+		end
+		se:visible_for_map(show ~= "false")
+
+		local id = npc:id()
+		clear_spots(id)
+		local kind = condition(npc, st, active, "level_spot")
+		local spot = SPOTS[kind]
+		if not (spot and db.actor) then return end
+		local faction = character_community(npc)
+		if faction ~= sim_brain.actor_faction and not game_relations.is_faction_not_enemy_to_actor(faction) then return end
+		local hint = spot[2]
+		if kind == "leader" then hint = strformat(GetString(hint), ui_mm_faction_editor.GetName(faction)) end
+		level.map_add_object_spot(id, spot[1], hint)
+	end
+	m.remove_level_spot = function(npc) clear_spots(npc:id()) end
+end
+
+local function squad_fighters()
+	local c = se_stalker.se_stalker
+	-- IX brings a squad's fighter online whatever its own switch says; the cleanup relies on that switch
+	c.can_switch_online = function(self) return cse_alife_human_stalker.can_switch_online(self) end
+	after(c, "switch_online", function(self) SendScriptCallback("npc_on_switched_to_online", self) end)
+	after(c, "switch_offline", function(self) SendScriptCallback("npc_on_switched_to_offline", self) end)
+	-- the engine's rating list: thousands of fighters come and go, the war has its own statistics
+	actor_stats.add_to_ranking, actor_stats.remove_from_ranking = nil, nil
+end
+
+-- the Monolith stands in a trance instead of sitting by the fire
+local function in_trance(id)
+	local npc = db.storage[id] and db.storage[id].object
+	local f = npc and npc:character_community()
+	return f == "monolith"
+end
+local function camps()
+	local c = sr_camp.CCampManager
+	local function trance(self, id)
+		local n = self.npc[id]
+		if n and in_trance(id) then
+			n.trans_0, n.trans_1 = 1, 1		-- listeners
+			n.state = "trans_" .. math.random(0, 1)
+		end
+	end
+	after(c, "register_npc", trance)
+	after(c, "set_next_state", function(self) for id in pairs(self.npc) do trance(self, id) end end)
+end
+
+-------------------------------------------------------------------------------
+-- points
+-------------------------------------------------------------------------------
+local own_props
+local function read_own_props()
+	local f = "misc\\simulation_objects_props_custom.ltx"
+	own_props = config_file_exists(f) and ini_file(f) or false
+end
+
+-- types of points changed in the faction editor
+local function point_types()
+	local m = simulation_objects
+	m.reload_props_custom = read_own_props
+	after(m.simulation_objects_registry, "get_props", function(_, obj)
+		if own_props == nil then read_own_props() end
+		if not (own_props and obj.props and IsSmart(obj) and own_props:section_exist(obj:name())) then return end
+		for i = 0, own_props:line_count(obj:name()) - 1 do
+			local _, k, v = own_props:r_line_ex(obj:name(), i, "", "")
+			if k and k ~= "" then obj.props[k] = tonumber(v) end
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- corpses
+-------------------------------------------------------------------------------
+local function corpses()
+	-- IX keeps a fixed number of corpses, the war removes all of them that are far away
+	release_body_manager.Crelease_body.moving_dead_body = function(self, obj) safe_release_manager.release_corpse(obj) end
+end
+
+-------------------------------------------------------------------------------
+-- tasks
+-------------------------------------------------------------------------------
+local function tasks()
+	local m = task_status_functor
+	local sent = {}
+	local function target(task_id) return utils.load_var(db.actor, task_id .. "_fetch") end
+
+	m.actor_attacked_smart = function(tsk, task_id)
+		if not db.actor then return end
+		local id = target(task_id)
+		local smart = id and alife_object(id)
+		tsk.stage = 0
+		if not (smart and IsSmart(smart)) then return end
+		local mine, owner = sim_brain.actor_faction, smart.owning_faction
+		if owner == "none" then
+			tsk.stage = 1
+			if not sent[id] then
+				sent[id] = true
+				sim_squad.create_squad(smart, mine, nil, nil, nil, 1)
+			end
+			return
+		end
+		local r = game_relations.get_factions_community(mine, owner)
+		if r and r >= 0 then tsk.stage = 1 end
+	end
+
+	m.actor_delivery_items_smart = function(tsk, task_id)
+		if not db.actor then return end
+		local id = target(task_id)
+		local squad = id and alife_object(id)
+		tsk.stage = squad and IsSquad(squad) and utils.load_var(db.actor, task_id .. "_deliviried") and 1 or 0
+	end
+end
+
+-------------------------------------------------------------------------------
+-- windows and messages
+-------------------------------------------------------------------------------
+-- the icon of an item: its weapon atlas, its own picture or a cell of the common sheet
+function item_icon(sec)
+	local ini = system_ini()
+	local w, h = ini:r_float_ex(sec, "inv_grid_width") or 1, ini:r_float_ex(sec, "inv_grid_height") or 1
+	local x, y = ini:r_float_ex(sec, "inv_grid_x") or 0, ini:r_float_ex(sec, "inv_grid_y") or 0
+	local atlas, own = ini:r_string_ex(sec, "icons_texture"), ini:r_string_ex(sec, "inv_icon")
+	local file, cell = "ui\\ui_icon_equipment", 50
+	if atlas and atlas ~= "" then
+		file, cell = atlas, 50 * (ini:r_float_ex(sec, "inv_scale") or 1)
+	elseif own and own ~= "" then
+		file, cell, x, y = "ui\\" .. own, INV_ICON_GRID_SIZE, 0, 0
+	end
+	return file, Frect():set(x * cell, y * cell, (x + w) * cell, (y + h) * cell), w * 50, h * 50
+end
+
+local function icons()
+	-- after IX has drawn the item from the common sheet
+	local function draw(pic, sec)
+		if not (pic and sec) then return end
+		local file, rect = item_icon(sec)
+		pic:InitTexture(file)
+		pic:SetTextureRect(rect)
+	end
+	local function redraw(list, pic)
+		return function(self)
+			local item = self[list] and self[list]:GetSelectedItem()
+			local se = item and item.item_id and alife_object(item.item_id)
+			draw(self[pic], item and (item.sec or se and se:section_name()))
+		end
+	end
+	after(ui_mutant_loot.loot_ui, "OnListItemClicked", redraw("list_box", "picture"))
+	local r = ui_itm_repair.repair_ui
+	after(r, "InitControls", function(self) draw(self.pic, self.section) end)
+	after(r, "OnListItemClicked", redraw("list_box", "picture"))
+	after(r, "OnPartsListItemClicked", redraw("list_box_parts", "picture_parts"))
+end
+
+-- captions instead of a news message when they are switched on
+local function captions()
+	-- "!" in closecaption.ltx: the sender could not be recognised
+	local show = closecaption.cc_display_radio
+	closecaption.cc_display_radio = function(sender, faction, id, ...)
+		if id == "!" then
+			id = GetString("st_msgfrom_err" .. math.random(3))
+			if math.random(3) == 1 then
+				id = ""
+				for _ = 1, 7 + math.random(7) do id = id .. string.char(math.random(33, 126)) end
+				id = string.gsub(id, "[%%\\]", "?")
+			end
+		end
+		return show(sender, faction, id, ...)
+	end
+	local send = news_manager.send_sound
+	news_manager.send_sound = function(npc, faction, point, snd, snd_st, delay)
+		if snd and closecaption.sound(snd, sound_object(snd):length(), npc or db.actor, faction, point, delay or 0) then return end
+		return send(npc, faction, point, snd, snd_st, delay)
+	end
+end
+
+-- "no messages" in the war options switches off every tip but the ones IX sends with a sound
+local function news()
+	local tip = news_manager.send_tip
+	news_manager.send_tip = function(...)
+		if war_base.option("enable_enable_sms", true) then return tip(...) end
+		return false
+	end
+end
+
+-------------------------------------------------------------------------------
+-- the player
+-------------------------------------------------------------------------------
+local AIM = {
+	[true] = { ai_aim_max_angle = "20.0", ai_aim_min_angle = "17.0", ai_aim_min_speed = "2.00", ai_aim_predict_time = "0.28" },
+	[false] = { ai_aim_max_angle = "0.7854", ai_aim_min_angle = "0.19635", ai_aim_min_speed = "0.24", ai_aim_predict_time = "0.40" },
+}
+-- the engine asks here about every key: a quick save goes through the rules of the hard modes
+local function quick_save_key()
+	local m = _G["___ixr_engine_callbacks"]
+	local ask = m.level_on_key_press
+	m.level_on_key_press = function(dik, bind)
+		if ask(dik, bind) then return true end
+		return bind == key_bindings.kQUICK_SAVE and not war_modes.can_save()
+	end
+end
+
+function set_ai_aim(hard)
+	for k, v in pairs(AIM[hard == true]) do get_console():execute(k .. " " .. v) end
+end
+
+local function fighters_aim() set_ai_aim(war_base.option("hardcore_ai_aim", false)) end
+
+-- the portrait follows the outfit
+local function portrait()
+	if not war_base.option("enable_outfit_portrait", false) then return end
+	local suit = db.actor:item_in_slot(7)
+	local icon = suit and system_ini():r_string_ex(suit:section(), "character_portrait")
+	if not icon or icon == "ui_inGame2_no_data" then icon = db.actor_binder.character_icon end
+	if icon then db.actor:set_character_icon(icon) end
+end
+
+local function player()
+	local m = bind_stalker_ext
+	local spawn = m.actor_on_net_spawn
+	m.actor_on_net_spawn = function(binder)
+		m.binder = binder		-- IX sends it with on_game_load but does not receive it
+		spawn(binder)
+		fighters_aim()
+	end
+	-- the map and the tasks are one page of the war's PDA
+	axr_keybind.action.pda_map = function(p)
+		local pda = p == 1 and ActorMenu.get_pda_menu()
+		if pda and not pda:IsShown() then
+			pda:ShowDialog(true)
+			pda:SetActiveSubdialog("eptMap")
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- saves
+-------------------------------------------------------------------------------
+-- GW's saves have no "remaining uses" byte after food and medicine
+local function save_format()
+	local c, base = se_item.se_eatable, cse_alife_item
+	c.STATE_Read = function(self, p, size) base.STATE_Read(self, p, size) end
+	c.STATE_Write = function(self, p) base.STATE_Write(self, p) end
+end
+
+-- IX asks these several times a frame for every fighter; a tenth of a second changes nothing for them
+local function evaluators()
+	cached(post_combat_idle.evaluator_combat_enemy, 120)
+	cached(xr_gather_items.eva_gather_itm, 80)
+	cached(xr_corpse_detection.evaluator_corpse, 100)
+	cached(axr_radio_in_heli.evaluator_radio_in_heli, 500)
+	cached(axr_npc_vs_heli.evaluator_npc_vs_heli, 500)
+	cached(xr_danger.evaluator_danger, 150)
+	cached(xr_danger.evaluator_check_danger, 150)
+	cached(state_mgr.evaluator_state_mgr_idle, 80)
+end
+
+function install()
+	for _, m in ipairs({ war_saves, war_relations, war_points, war_squads, war_people, war_player, war_logic, war_achievements, war_world, war_pda }) do
+		local ok, err = pcall(m.install)
+		if not ok then war_events.log_error("war_hooks", err) end
+	end
+	for _, f in ipairs({ map_spots, squad_fighters, camps, point_types, corpses, tasks, icons, captions, news, player, save_format, evaluators, quick_save_key }) do
+		local ok, err = pcall(f)
+		if not ok then war_events.log_error("war_hooks", err) end
+	end
+end
+
+function on_game_start()
+	-- the war's two clocks run on the player's update
+	RegisterScriptCallback("actor_on_update", function(binder, delta)
+		SendScriptCallback("actor_on_update_fast", binder, delta)
+		SendScriptCallback("actor_on_update_slow", binder, delta)
+	end)
+	RegisterScriptCallback("actor_item_to_slot", portrait)
+	RegisterScriptCallback("actor_item_to_ruck", function(obj) if IsOutfit(obj) then portrait() end end)
+end

@@ -1,0 +1,203 @@
+-- War: weapons and things fighters get when they appear, from misc\armament\<faction>.ltx or the player's own file
+-- in misc\armament\custom. A file is read when the first fighter of its faction needs it.
+
+FILE_NAME = "misc\\armament\\%s.ltx"
+FILE_CUSTOM_NAME = "misc\\armament\\custom\\%s.ltx"
+
+local FLAGS = { silencer = true, scope = true, grenade_launcher = true, use_ap_ammo = true }
+local NO_WEAPONS = {}
+local kits = {}        -- faction -> rank -> list of kits
+local ignored
+local warned = {}
+
+local function warn(fmt, ...)
+	local text = strformat(fmt, ...)
+	if warned[text] then return end
+	warned[text] = true
+	utils.warn("%s", text)
+end
+
+function getFilePath(faction)
+	local custom = string.format(FILE_CUSTOM_NAME, faction)
+	return config_file_exists(custom) and custom or string.format(FILE_NAME, faction)
+end
+
+---------------------------------------------------------------------------------------- reading
+local function read_kit(ini, section, faction)
+	local kit = { section = section, one = {}, random = {}, items = {} }
+	for i = 0, ini:line_count(section) - 1 do
+		local _, key, value = ini:r_line(section, i, "", "")
+		if key == "rank" then
+			kit.rank = value
+		elseif FLAGS[key] then
+			kit[key] = tonumber(value) == 1
+		elseif string.find(key, "random", 1, true) then
+			local list, sum = {}, 0
+			for _, w in ipairs(alun_utils.parse_list_str(value)) do
+				local chance = tonumber(w.value)
+				if not chance then warn("armament %s [%s] %s: no chance for %s", faction, section, key, w.key) end
+				list[#list + 1] = { section = w.key, chance = chance or 0 }
+				sum = sum + (chance or 0)
+			end
+			if #list > 0 then
+				list.sum = sum
+				kit.random[#kit.random + 1] = list
+			end
+		elseif string.find(key, "one_of", 1, true) then
+			local list = alun_utils.split(value, ", ")
+			if #list > 0 then kit.one[#kit.one + 1] = list end
+		else
+			local p = alun_utils.split(value, ", ")
+			kit.items[#kit.items + 1] = { section = key, count = tonumber(p[1]) or 1, chance = (tonumber(p[2]) or 1) * 100 }
+		end
+	end
+	return kit
+end
+
+local function kits_of(faction)
+	local t = kits[faction]
+	if t then return t end
+	t = {}
+	kits[faction] = t
+	local path = getFilePath(faction)
+	if not config_file_exists(path) then
+		warn("armament: no file %s", path)
+		return t
+	end
+	local ini = ini_file(path)
+	ini:section_for_each(function(section)
+		local kit = read_kit(ini, section, faction)
+		if not kit.rank then
+			warn("armament %s [%s]: no rank", faction, section)
+			return
+		end
+		t[kit.rank] = t[kit.rank] or {}
+		table.insert(t[kit.rank], kit)
+	end)
+	return t
+end
+
+local function ignore_list(name)
+	if not ignored then
+		ignored = {}
+		local ini = ini_file("misc\\armament\\ignore.ltx")
+		ini:section_for_each(function(section)
+			ignored[section] = {}
+			for i = 0, ini:line_count(section) - 1 do
+				local _, key = ini:r_line(section, i, "", "")
+				table.insert(ignored[section], key)
+			end
+		end)
+	end
+	return ignored[name] or NO_WEAPONS
+end
+
+-- the faction editor calls this after it has changed a file
+function initializeSpawnProps()
+	kits, ignored = {}, nil
+end
+
+---------------------------------------------------------------------------------------- giving
+local function give(section, npc)
+	if system_ini():section_exist(section) then
+		utils.spawn_item(section, npc)
+	else
+		warn("armament: no section [%s]", section)
+	end
+end
+
+local ORDER = { "attachment", "sight", "other", "lsa" }
+local function addon_kind(ini, section)
+	local kind = ini:line_exist(section, "addon_type") and ini:r_string_ex(section, "addon_type")
+	if kind == "attachment" then return "attachment" end
+	if ini:line_exist(section, "scope_texture") then return "sight" end
+	return kind == "lsa" and "lsa" or "other"
+end
+
+-- "weapon" or "weapon|addon|addon"; addons that others are mounted on go first
+local function give_weapon(line, npc, kit)
+	local ini, parts = system_ini(), alun_utils.split(line, "|")
+	local weapon = parts[1]
+	if not weapon or not ini:section_exist(weapon) then
+		warn("armament: no weapon [%s] in [%s]", weapon, kit.section)
+		return
+	end
+	utils.spawn_item(weapon, npc)
+
+	local ammo = alun_utils.parse_list(ini, weapon, "ammo_class")
+	local class = kit.use_ap_ammo and utils.find_ap_ammo(ammo) or ammo[1]
+	if class then give(class, npc) end
+	if kit.silencer and ini:line_exist(weapon, "silencer_status") and ini:line_exist(weapon, "silencer_name")
+		and tonumber(ini:r_string_ex(weapon, "silencer_status")) == 2 then
+		give(alun_utils.parse_list(ini, weapon, "silencer_name")[1], npc)
+	end
+
+	if #parts < 2 then return end
+	local groups = { attachment = {}, sight = {}, other = {}, lsa = {} }
+	for i = 2, #parts do
+		if ini:section_exist(parts[i]) then
+			table.insert(groups[addon_kind(ini, parts[i])], parts[i])
+		else
+			warn("armament: no addon [%s] in [%s]", parts[i], kit.section)
+		end
+	end
+	for _, k in ipairs(ORDER) do
+		for _, section in ipairs(groups[k]) do utils.spawn_item(section, npc) end
+	end
+end
+
+local function pick(list)
+	local roll = math.random(math.max(1, list.sum))
+	for _, w in ipairs(list) do
+		roll = roll - w.chance
+		if roll <= 0 then return w.section end
+	end
+	return list[#list].section
+end
+
+local function arm(faction, npc)
+	local rank = string.find(npc:section(), "_leader", 1, true) and "leader" or npc:rank_as_text()
+	local list = kits_of(faction)[rank]
+	if not list then
+		warn("armament: nothing for rank [%s] of [%s]", rank, faction)
+		return
+	end
+	local kit = list[math.random(#list)]
+	for _, l in ipairs(kit.one) do give_weapon(l[math.random(#l)], npc, kit) end
+	for _, l in ipairs(kit.random) do give_weapon(pick(l), npc, kit) end
+	for _, it in ipairs(kit.items) do
+		if math.random(100) <= it.chance then
+			for _ = 1, it.count do give(it.section, npc) end
+		end
+	end
+end
+
+function armament_actor()
+	arm(sim_brain.actor_faction, db.actor)
+end
+
+local function matches(name, list)
+	for _, mask in ipairs(ignore_list(list)) do
+		if string.match(name, mask) then return true end
+	end
+	return false
+end
+
+local function npc_on_net_spawn(npc)
+	if not npc then return end
+	local id, name = npc:id(), npc:name()
+	if utils.se_obj_load_var(id, name, "is_armament") then return end
+	local faction = npc:character_community()
+	if faction == "trader" or matches(name, "ignore_npc_names") then return end
+	local squad = get_object_squad(npc)
+	if squad and IsSquad(squad) and matches(squad:name(), "ignore_squad_names") then return end
+	arm(faction, npc)
+	utils.se_obj_save_var(id, name, "is_armament", true)
+end
+
+function on_game_start()
+	RegisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
+	RegisterScriptCallback("squad_on_npc_death", function(squad, npc)
+		if npc then utils.se_obj_save_var(npc.id, npc:name(), "is_armament", nil) end
+	end)
+end

@@ -43,6 +43,10 @@ void CLevel::remove_objects	()
 	if (!IsGameTypeSingle()) Msg("CLevel::remove_objects - Start");
 	bool						b_stored = psDeviceFlags.test(rsDisableObjectsAsCrows);
 	
+	// whoever still waits belongs to the game that is ending: left in the queue they would appear in the next one
+	GwSpawnStep					(true);
+	m_gw_removing				= true;
+
 	int loop = 5;
 	while(loop)
 	{
@@ -81,6 +85,9 @@ void CLevel::remove_objects	()
 		}
 
 	}
+
+	m_gw_removing				= false;
+	GwSpawnClear				();
 
 	BulletManager().Clear		();
 	ph_commander().clear		();
@@ -272,6 +279,8 @@ void CLevel::ClientSend()
 
 void CLevel::ClientSave()
 {
+	GwSpawnStep(true);
+
 	u32 Iter = 0;
 	u32 ChunkID = 0;
 

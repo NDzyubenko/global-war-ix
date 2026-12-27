@@ -58,6 +58,10 @@ void			gw_set_use_callback			(CScriptGameObject* self, const luabind::object& Fu
 void			gw_set_character_name		(CScriptGameObject* self, const char* Name);
 const char*		gw_rank_as_text				(CScriptGameObject* self);
 bool			gw_is_builded_path_failed	(CScriptGameObject* self);
+bool			gw_zoomed					(CScriptGameObject* self);
+bool			gw_mod_attach				(CScriptGameObject* self, CScriptGameObject* item);
+bool			gw_mod_detach				(CScriptGameObject* self, const char* Section);
+const char*		gw_mod_state				(CScriptGameObject* self);
 
 class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject> &&instance)
 {
@@ -468,6 +472,10 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		.def("set_character_name",		&gw_set_character_name)
 		.def("rank_as_text",				&gw_rank_as_text)
 		.def("is_builded_path_failed",	&gw_is_builded_path_failed)
+		.def("gw_zoomed",					&gw_zoomed)
+		.def("gw_mod_attach",				&gw_mod_attach)
+		.def("gw_mod_detach",				&gw_mod_detach)
+		.def("gw_mod_state",				&gw_mod_state)
 		.def("bone_visible", 				&CScriptGameObject::IsBoneVisible)
 		.def("set_bone_visible", 			&CScriptGameObject::SetBoneVisible)
 		.def("force_set_position", 			&CScriptGameObject::ForceSetPosition)
@@ -612,6 +620,8 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
         .def("set_health_ex",				&CScriptGameObject::SetHealthEx)
         .def("set_hit_damage_factor",		&CScriptGameObject::SetHitDamageFactor)
         .def("get_hit_damage_factor",		&CScriptGameObject::GetHitDamageFactor)
+        .def("set_hit_type_factor",			&CScriptGameObject::SetHitTypeFactor)
+        .def("get_hit_type_factor",			&CScriptGameObject::GetHitTypeFactor)
 
 		// 2055
 		.def("get_cutscene_visual",			&CScriptGameObject::GetCutsceneVisual)

@@ -20,6 +20,8 @@ class CUITalkDialogWnd final :
 	public CUIWindow, 
 	public CUIWndCallback
 {
+public:
+	void			GwPick				(int n); // [GW compat] tests: lists the answers in the log, clicks the n-th
 private:
 	typedef CUIWindow inherited;
 	CUIXml*			m_uiXml;

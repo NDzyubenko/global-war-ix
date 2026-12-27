@@ -235,6 +235,29 @@ public:
 	bool						game_configured;
 	NET_Queue_Event				*game_events;
 	xr_deque<CSE_Abstract*>		game_spawn_queue;
+
+	// [GW] people and mutants that come online during play wait here with their items: the renderer reads their
+	// models ahead, then they are created one by one, a few milliseconds a frame
+	struct SGwSpawn
+	{
+		CSE_Abstract*	E;			// spawn, or
+		NET_Packet*		P;			// an event that must come after it
+		u16				Id, Type;
+		u32				Time;
+		xr_vector<xr_string> Visuals;	// must be read before it
+		u16				Item = 0xffff;	// the thing an event about ownership is for: its own events must not overtake this one
+	};
+	xr_deque<SGwSpawn>			m_gw_spawns;
+	xr_map<u16, u32>			m_gw_fresh;				// who has come online through the queue, and when
+	CTimer						m_gw_spawn_timer;		// since the last one,
+	float						m_gw_spawn_rest = 0.f;	// ms to wait before the next one
+	bool						m_gw_removing = false;	// remove_objects() is at work: nobody waits
+
+	bool						GwSpawnWaits			(u16 id) const;
+	bool						GwSpawnPostpone			(CSE_Abstract* E);
+	bool						GwEventPostpone			(u16 dest, u16 type, NET_Packet& P);
+	void						GwSpawnStep				(bool all);
+	void						GwSpawnClear			();
 	xrServer*					Server;
 	GlobalFeelTouch				m_feel_deny;
 	

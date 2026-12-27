@@ -54,6 +54,7 @@
 #include "CustomOutfit.h"
 #include "ArmorBase.h"
 #include "ActorBackpack.h"
+#include "InventoryWeaponSlotLayout.h"
 #include "Car.h"
 
 bool CScriptGameObject::GiveInfoPortion(const char* info_id)
@@ -458,7 +459,7 @@ void CScriptGameObject::MakeItemActive(CScriptGameObject* pItem)
 
 	CInventoryOwner* owner = object().cast_inventory_owner();
 	CInventoryItem* item = pItem->object().cast_inventory_item();
-	u16 slot = item->BaseSlot();
+	u16 slot = InventoryResolveSidearmEquipSlot(item);	// [GW compat] the player's pistol has a slot of its own
 
 	NET_Packet P;
 	if (CInventoryItem* item_in_slot = owner->inventory().ItemFromSlot(slot))
@@ -2117,6 +2118,13 @@ void CScriptGameObject::Weapon_AddonAttach(CScriptGameObject* item)
 	if (!pItm)
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CWeaponMagazined : trying to attach non-CInventoryItem!");
+		return;
+	}
+
+	// [GW compat] xr_gather_items puts every addon an NPC takes on his gun: the one pushed off is taken again, and so on forever
+	const CObject* owner = weapon->H_Parent();
+	if (owner && owner != Level().CurrentEntity() && weapon->GwAttachReplaces(pItm))
+	{
 		return;
 	}
 

@@ -1,0 +1,134 @@
+-- War core: fights between squads that are not near the player.
+-- A battle is shared by all squads in it (squad.sim_combat_manager); every update of a squad is one
+-- exchange of fire: one fighter of the weaker or unluckier side dies.
+
+local battle = {}
+battle.__index = battle
+
+local function report_leader(squad, killer)
+	gm_faction_leaders.notify_leader_dead_offline_empty_squad(squad, killer)
+end
+
+local function report_if_leader(npc_id, squad, killer)
+	local npc = alife_object(npc_id)
+	if not npc or not string.find(npc:section_name(), "_leader", 1, true) then return end
+	local faction = squad:get_squad_community()
+	if faction and npc:character_name() == ui_mm_faction_editor.GetLeaderName(faction) then
+		report_leader(squad, killer)
+	end
+end
+
+local function random_member(squad)
+	local n, pick = 0, nil
+	for k in squad:squad_members() do
+		n = n + 1
+		if math.random(n) == 1 then pick = k.id end
+	end
+	return pick
+end
+
+function battle:join(squad, opponent_id)
+	if self.disbanded or self.squads[squad.id] then return end
+	self.squads[squad.id] = true
+	squad.combat_target_id = squad.current_target_id
+	squad.sim_combat_manager = self
+	squad.assigned_target_id = opponent_id
+end
+
+local function release(squad)
+	squad.assigned_target_id = squad.current_target_id or squad.combat_target_id
+	squad.sim_combat_manager = nil
+	squad.combat_target_id = nil
+end
+
+function battle:leave(squad)
+	self.squads[squad.id] = nil
+	release(squad)
+end
+
+function battle:disband()
+	if self.disbanded then return end
+	self.disbanded = true
+	for id in pairs(self.squads) do
+		local squad = war_util.squad_by_id(id)
+		if squad then release(squad) end
+	end
+	self.squads = {}
+end
+
+-- an enemy of this squad in the battle, and whether anybody there still has one
+function battle:find_enemy(squad)
+	local power = sim_offline_control.ocs_power_table
+	local mine, factions, hostile = nil, {}, false
+	local faction = squad:get_squad_community()
+	for id in pairs(self.squads) do
+		local other = war_util.squad_by_id(id)
+		if not other then
+			self.squads[id] = nil
+		else
+			local f = other:get_squad_community()
+			if (power[id] or 0) > 0 then
+				if id ~= squad.id and not mine and (war_util.relation(faction, f) or 0) < 0 then mine = id end
+				factions[f] = true
+			end
+		end
+	end
+	for a in pairs(factions) do
+		for b in pairs(factions) do
+			if a ~= b and (war_util.relation(a, b) or 0) < 0 then hostile = true end
+		end
+	end
+	return mine, hostile
+end
+
+local function finish(self, dead, winner)
+	if war_util.squad_kind(dead).leader then report_leader(dead, winner) end
+	self:leave(dead)
+	sim_squad.remove_squad(dead)
+	sim_offline_control.calculate_squad_power(winner)
+end
+
+function battle:step(squad)
+	local enemy, hostile = self:find_enemy(squad)
+	if not hostile then return self:disband() end
+	local id2 = squad.assigned_target_id
+	if not id2 or not self.squads[id2] then
+		if not enemy then return self:leave(squad) end
+		id2 = enemy
+		squad.assigned_target_id = enemy
+	end
+	local squad2 = war_util.squad_by_id(id2)
+	if not squad2 then return end
+	if squad.online or squad2.online then return self:disband() end
+
+	local p1, p2 = sim_offline_control.ocs_power_table[squad.id], sim_offline_control.ocs_power_table[id2]
+	if not p1 or not p2 then return end
+	local f1, f2 = squad:get_squad_community(), squad2:get_squad_community()
+	if f1 == "monster" and f2 == "hunter" then p2 = p2 + 5 end
+	if f1 == "hunter" and f2 == "monster" then p1 = p1 + 5 end
+
+	if squad:npc_count() <= 0 then return finish(self, squad, squad2) end
+	if squad2:npc_count() <= 0 then return finish(self, squad2, squad) end
+
+	local loser, winner = squad, squad2
+	if math.random(30, 70) + p1 - p2 >= 50 then loser, winner = squad2, squad end
+	local npc_id = random_member(loser)
+	if npc_id then
+		report_if_leader(npc_id, loser, winner)
+		loser:remove_npc(npc_id)
+	end
+end
+
+function start(squad1, squad2)
+	local b1, b2 = squad1.sim_combat_manager, squad2.sim_combat_manager
+	if b1 and b2 then return end
+	if squad1.online or squad2.online then return end
+	if not SIMBOARD.squads[squad1.id] or not SIMBOARD.squads[squad2.id] then return end
+	if squad1:npc_count() == 0 or squad2:npc_count() == 0 then return end
+	if b1 then return b1:join(squad2, squad1.id) end
+	if b2 then return b2:join(squad1, squad2.id) end
+	if math.random() < 0.3 then war_news.under_attack(squad1, squad2) end
+	local b = setmetatable({ squads = {}, disbanded = false }, battle)
+	b:join(squad1, squad2.id)
+	b:join(squad2, squad1.id)
+end

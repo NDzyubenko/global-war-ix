@@ -108,6 +108,8 @@ void key_binding_registrator::script_register(lua_State *L)
 				value("kJUMP",						int(kJUMP)),
 				value("kCROUCH",					int(kCROUCH)),
 				value("kACCEL",						int(kACCEL)),
+				value("kPRONE",						int(kPRONE)),
+				value("kPARKOUR",					int(kPARKOUR)),
 				value("kCAM_1",						int(kCAM_1)),
 				value("kCAM_2",						int(kCAM_2)),
 				value("kCAM_3",						int(kCAM_3)),

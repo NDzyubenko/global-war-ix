@@ -6,6 +6,7 @@
 //	AlexMX		- Alexander Maksimchuk
 //-----------------------------------------------------------------------------
 #include "stdafx.h"
+#include "Autotest.h"
 
 #include "../xrNetServer/NET_AuthCheck.h"
 
@@ -253,7 +254,10 @@ ENGINE_API void EngineLoopAndDestroy()
 {
 	PROF_EVENT("EngineLoopAndDestroy");
 
+	GW_WarmFilesBegin();
 	Device.Run();
+	GW_WarmFilesEnd();
+	Autotest::PlayEnd();
 
 	// Destroy APP
 	xr_delete(g_SpatialSpacePhysic);

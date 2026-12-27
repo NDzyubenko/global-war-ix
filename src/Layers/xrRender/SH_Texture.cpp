@@ -353,6 +353,7 @@ void CTexture::Preload	()
 
 #ifdef USE_DX11
 bool GWAsyncTexture(CTexture* T); // [GW compat] dx11Texture.cpp
+void GWForgetTexture(const char* Name);
 #endif
 
 void CTexture::Load()
@@ -579,6 +580,9 @@ void CTexture::Unload()
 	if (!can_unload) return;
 	flags.bLoaded = false;
 	flags.bLoadedAsStaging = false;
+#ifdef USE_DX11
+	GWForgetTexture(*cName);
+#endif
 
 	if (!seqDATA.empty())
 	{

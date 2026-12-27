@@ -205,6 +205,8 @@ void CRenderDevice::on_idle		()
 
 	if (Autotest::Active())
 		Autotest::FrameBegin();
+	else if (!g_dedicated_server)
+		Autotest::PlayFrame();
 
 	if (!g_loading_events.empty())
 	{

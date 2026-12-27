@@ -1,0 +1,226 @@
+--[[
+	How fighters behave in the war, on top of IX's scripts: whom they fight, who stands at his post without logic
+	of his own, how often those far from the player think. war_hooks calls install().
+]]
+
+local function base_faction(community)
+	return community and community:sub(1, 6) == "actor_" and community:sub(7) or community
+end
+
+local function sqr(a, b) return a:position():distance_to_sqr(b:position()) end
+
+-------------------------------------------------------------------------------
+-- whom to fight
+-------------------------------------------------------------------------------
+local mutant_friends = {}		-- factions allied with mutants in the faction editor
+
+function read_mutant_friends()
+	war_faction_data.each(function(f) mutant_friends[f] = war_faction_data.value(f, "mutant_alliance", 1, false) or nil end)
+end
+
+-- a squad the war keeps out of any fight
+local function peaceful(obj)
+	local squad = obj:id() ~= 0 and get_object_squad(obj)
+	return squad and sim_tables.ignore[squad:section_name()], squad
+end
+
+local function dark() local h = level.get_time_hours() return h < 4 or h > 19 end
+
+local function forgotten(obj, enemy)
+	local t = time_global() - obj:memory_time(enemy)
+	return math.abs(t) > (enemy:id() == 0 and 120000 or 60000)
+end
+
+-- fighters hiding from an emission leave far enemies alone
+local function hides_from(obj, enemy)
+	local smart = xr_gulag.get_npc_smart(obj)
+	local info = smart and smart.npc_info and smart.npc_info[obj:id()]
+	local place = info and info.job and info.job.job_type_id == 2 and info.job.alife_task
+	return place and enemy:position():distance_to_sqr(place:position()) > (enemy:id() == 0 and 10000 or 625)
+end
+
+local function too_far(obj, enemy, squad, enemy_squad)
+	local d = sqr(obj, enemy)
+	if enemy:id() == 0 then return d > 10000 and (dark() or level.rain_factor() >= 0.4) end
+	if IsMonster(enemy) or character_community(enemy) == "zombied" then
+		return d > 4900 or math.abs(obj:position().y - enemy:position().y) > 30
+	end
+	if d > 40000 then return true end
+	if d > 5625 and (dark() or level.rain_factor() > 0) then return true end
+	return d > 3600 and (xr_conditions.surge_started() or level.rain_factor() >= 0.5
+		or get_object_story_id(obj:id()) or get_object_story_id(enemy:id())
+		or squad and get_object_story_id(squad.id) or enemy_squad and get_object_story_id(enemy_squad.id)) and true or false
+end
+
+local function is_enemy(obj, enemy, no_memory)
+	if device().precache_frame > 1 or not (obj:alive() and enemy:alive()) then return false end
+	if IsMonster(enemy) and IsStalker(obj) and mutant_friends[base_faction(obj:character_community())]
+		or IsMonster(obj) and IsStalker(enemy) and mutant_friends[base_faction(enemy:character_community())] then
+		return false
+	end
+	local still, squad = peaceful(obj)
+	if still then return false end
+	local enemy_still, enemy_squad = peaceful(enemy)
+	if enemy_still then return false end
+
+	local m, id, enemy_id = xr_combat_ignore, obj:id(), enemy:id()
+	local st = db.storage[id]
+	if DEV_DEBUG and enemy_id == 0 and xrs_debug_tools.debug_invis then return false end
+	if IsStalker(obj) and not no_memory and forgotten(obj, enemy) then return false end
+
+	-- the player has hit him: no more excuses
+	if enemy_id == 0 and utils.load_var(obj, "xr_combat_ignore_enabled", true) == false then
+		st.enemy_id = enemy_id
+		return true
+	end
+
+	if obj:has_info("npcx_is_companion") or enemy:has_info("npcx_is_companion") then
+		if (obj:has_info("npcx_beh_substate_stealth") or enemy:has_info("npcx_beh_substate_stealth"))
+			and not (m.fighting_with_actor_npcs[id] or m.fighting_with_actor_npcs[enemy_id]) and sqr(obj, enemy) < 900 then
+			return false
+		end
+	elseif hides_from(obj, enemy) or too_far(obj, enemy, squad, enemy_squad) then
+		return false
+	end
+
+	if obj:relation(enemy) >= game_object.enemy then st.enemy_id = enemy_id end
+	return not m.ignore_enemy_by_overrides(obj, enemy)
+end
+
+-- combat_ignore_cond of the active logic; any answer but "false" and "never" means "leave him"
+local NO = { ["false"] = true, never = true, ["nil"] = true, [""] = true }
+local function ignored_by_logic(obj, enemy)
+	if not (obj and enemy and obj:alive() and enemy:alive() and IsStalker(obj)) then return false end
+	if utils.load_var(obj, "xr_combat_ignore_enabled", true) == false then return false end
+	local st = db.storage[obj:id()]
+	local rule = st and st.overrides and st.overrides.combat_ignore
+	if not (rule and rule.condlist) then return false end
+	local answer = xr_logic.pick_section_from_condlist(enemy, obj, rule.condlist)
+	return answer and not NO[answer] or false
+end
+
+local function enemies()
+	local m = xr_combat_ignore
+	m.is_enemy = is_enemy
+	m.ignore_enemy_by_overrides = ignored_by_logic
+	-- a trader or medic who is shot at by an enemy fights back
+	local hit = m.action_process_enemy.hit_callback
+	m.action_process_enemy.hit_callback = function(self, obj, amount, dir, who, bone)
+		hit(self, obj, amount, dir, who, bone)
+		if amount > 0 and who and who:id() ~= 0 and (IsStalker(who) or IsMonster(who)) and who:alive()
+			and obj:relation(who) >= game_object.enemy then
+			utils.save_var(obj, "xr_combat_ignore_enabled", false)
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- people at their posts
+-------------------------------------------------------------------------------
+local AT_POST = { "_mechanic", "_medic", "_medik", "_trader", "_barmen", "_unik", "_leader" }
+
+local function posts()
+	local init = xr_logic.initialize_obj
+	xr_logic.initialize_obj = function(obj, ...)
+		if IsStalker(obj) and not obj:has_info("npcx_is_companion") then
+			local sec = obj:section()
+			for _, k in ipairs(AT_POST) do if sec:find(k, 1, true) then return end end
+		end
+		return init(obj, ...)
+	end
+	-- traders the war puts on points sell their own goods
+	local trade = trade_manager.trade_init
+	trade_manager.trade_init = function(npc, ini, ...)
+		if ini == "misc\\trade\\trade_generic.ltx" and npc:name():find("_trader", 1, true) then
+			ini = "misc\\trade\\trade_spawn_on_smart.ltx"
+		end
+		return trade(npc, ini, ...)
+	end
+	-- a trader does not screw the goods he is given on his own gun
+	xr_gather_items.RegisterScriptCallback = function(name, f)
+		if name ~= "npc_on_item_take" then return RegisterScriptCallback(name, f) end
+		RegisterScriptCallback(name, function(npc, item)
+			if not alun_utils.is_trader(npc) then f(npc, item) end
+		end)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- how often they think
+-------------------------------------------------------------------------------
+local NEAR, MIDDLE = 35 * 35, 80 * 80
+
+-- pause between updates, ms: nobody notices it on a fighter who is far and has no enemy
+local function pause(npc)
+	if not npc:alive() then return 1000 end
+	if npc:best_enemy() or npc:is_talking() then return 0 end
+	local d = sqr(npc, db.actor)
+	if d <= NEAR then return 0 end
+	return (d <= MIDDLE or npc_in_actor_frustrum(npc)) and 200 or 800
+end
+
+local function thinking()
+	local c = xr_motivator.motivator_binder
+	local update = c.update
+	c.update = function(self, delta)
+		local now, npc = time_global(), self.object
+		if self.first_update_done and db.actor and self.war_next and now < self.war_next and self.war_next - now <= 1000 then
+			local alive = npc:alive()
+			if not (alive and npc:best_enemy()) then
+				object_binder.update(self, delta)
+				if alive then xr_sound.update(npc:id()) end
+				return
+			end
+		end
+		update(self, delta)
+		self.first_update_done = true
+		if db.actor and self.object then self.war_next = now + pause(self.object) end
+	end
+
+	local extrapolate = c.extrapolate_callback
+	c.extrapolate_callback = function(self, point)
+		if not self.object or point == 4294967295 then return false end
+		return extrapolate(self, point)
+	end
+	local save = c.save_state
+	c.save_state = function(self, m_data)
+		if self.object and self.object:id() ~= 65535 then save(self, m_data) end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- animations
+-------------------------------------------------------------------------------
+local function states()
+	-- brings the animation to its end at once: a fighter taken over by another logic must not keep his pose
+	state_mgr.state_manager.flush_updates = function(self, times)
+		local ops, last = state_mgr_goap.operators
+		for _ = 1, times or 7 do
+			self:update()
+			if not self.planner:initialized() then return end
+			local id = self.planner:current_action_id()
+			if id == nil or id == ops["end"] or id == ops.locked or id == last then return end
+			last = id
+		end
+	end
+	local set = state_mgr.state_manager.set_state
+	state_mgr.state_manager.set_state = function(self, name, ...)
+		if name ~= nil then return set(self, name, ...) end
+	end
+end
+
+-- a point whose zone is missing on the level: the job is simply not inside it
+local function jobs()
+	gulag_general.xr_gulag = setmetatable({
+		job_in_restrictor = function(...) return xr_gulag.job_in_restrictor_safe(...) end,
+	}, { __index = xr_gulag })
+end
+
+function install()
+	for name, f in pairs({ enemies = enemies, posts = posts, thinking = thinking, states = states, jobs = jobs }) do
+		local ok, err = pcall(f)
+		if not ok then war_events.log_error("war_people " .. name, err) end
+	end
+end
+
+function on_game_start() read_mutant_friends() end

@@ -1,0 +1,94 @@
+-- War core: the engine has 65534 object ids. When few are left, garrisons away from the player are
+-- packed into numbers, then labs and lairs are thinned out.
+
+local EVERY_S = 600 -- game seconds
+local SQUADS_PER_TICK, META_PER_TICK, RELEASE_PER_TICK = 8, 24, 32
+
+local checked
+local doomed, doomed_ids = {}, {}
+
+local function doom(squad)
+	if war_util.squad_kind(squad).uniq or doomed_ids[squad.id] then return end
+	doomed_ids[squad.id] = true
+	doomed[#doomed + 1] = squad.id
+end
+
+local function remove_doomed()
+	for _ = 1, math.min(SQUADS_PER_TICK, #doomed) do
+		local id = table.remove(doomed)
+		doomed_ids[id] = nil
+		local squad = war_util.squad_by_id(id)
+		if squad and not war_util.squad_kind(squad).uniq then sim_squad.remove_squad(squad, true) end
+	end
+end
+
+-- fighters first, service staff only when there is nobody else
+local function drop_meta(smart, limit)
+	local n = 0
+	for pass = 1, 2 do
+		local meta = sim_garrison_pack.get_meta_entries(smart.id)
+		for i = #meta, 1, -1 do
+			if n >= limit then return n end
+			if pass == 2 or sim_garrison_pack.is_combat_meta_entry(meta[i]) then
+				sim_garrison_pack.remove_meta_entry(smart, i)
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
+local function pack_other_levels(here)
+	for _, lvl in ipairs(sim_tables.active_levels) do
+		if lvl ~= here then sim_garrison_pack.pack_level(lvl) end
+	end
+end
+
+local function thin_labs(here, meta_too)
+	local labs, left = {}, META_PER_TICK
+	for _, lvl in ipairs(sim_tables.labs) do
+		labs[lvl] = true
+		for id in pairs(sim_offline_control.squads_by_level[lvl] or {}) do
+			local squad = war_util.squad_by_id(id)
+			if squad and squad.current_action == 1 then doom(squad) end
+		end
+	end
+	if not meta_too then return end
+	for _, b in pairs(SIMBOARD.smarts) do
+		local lvl = war_util.level_id(b.smrt)
+		if left > 0 and labs[lvl] and lvl ~= here then left = left - drop_meta(b.smrt, left) end
+	end
+end
+
+local function thin_lairs(meta_too)
+	local left = META_PER_TICK
+	for id, b in pairs(SIMBOARD.smarts) do
+		local fi = sim_factions.faction_information[b.smrt.owning_faction]
+		if fi and fi.passive_npc > 2000 and b.smrt.owning_faction ~= "monster" and sim_smart.isLair(b.smrt) then
+			for _, squad in war_util.squads_of(id) do doom(squad) end
+			if meta_too and left > 0 then left = left - drop_meta(b.smrt, left) end
+		end
+	end
+end
+
+local function update()
+	if #doomed > 0 then remove_doomed() return false end
+	local now = war_util.now()
+	if checked and now:diffSec(checked) < EVERY_S then return false end
+	checked = now
+	local sim = alife()
+	if sim:has_enough_ids(2000) then return false end
+	local here = sim:level_id()
+	pack_other_levels(here)
+	safe_release_manager.run_releaser(RELEASE_PER_TICK)
+	if not sim:has_enough_ids(1500) then
+		local critical = not sim:has_enough_ids(100)
+		thin_labs(here, critical)
+		thin_lairs(critical)
+	end
+	return false
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_reinit", function() AddUniqueCall(update) end)
+end

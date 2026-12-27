@@ -1,0 +1,100 @@
+-- The main menu of the war on IX's ui_main_menu: tools/gen_main_menu.py puts the calls of this module into IX's script.
+-- It works before any game is loaded, so everything here is a plain function and not an override of war_hooks.
+
+local msg_until
+local faction_ui, editor_ui
+
+-- IX's "IX-Ray options" button and its page of script options are not shown in the war's menu
+function ix_options() return nil end
+
+function version() return "STALKER: " .. tostring(_G.GAME_VERSION) end
+
+function controls(menu)
+	coc_main_menu.on_main_menu_init_controlls(menu) -- frame of the short messages
+	menu.SetMsg = function(self, text, sec) message(self, text, sec) end
+end
+
+function callbacks(menu)
+	math.randomseed(os.time())
+	math.random()
+	menu:AddCallback("btn_faction_editor", ui_events.BUTTON_CLICKED, function() show_editor(menu) end, menu)
+	war_faction_data.tell_names()
+	if not level.present() then xrs_debug_tools.on_game_start() end
+end
+
+function update(menu)
+	if msg_until and time_global() > msg_until then
+		msg_until = nil
+		menu.msg_wnd:Show(false)
+	end
+end
+
+function message(menu, text, sec)
+	if not text or text == "" then return end
+	local wnd, t = menu.msg_wnd, menu.msg_wnd_text
+	t:SetText(text)
+	t:AdjustHeightToText()
+	t:SetWndSize(vector2():set(1024, t:GetHeight() + 10))
+	t:SetWndPos(vector2():set(0, 20))
+	wnd:SetWndSize(vector2():set(1024, t:GetHeight() + 44))
+	wnd:SetWndPos(vector2():set(0, 80))
+	wnd:Show(true)
+	msg_until = time_global() + 1000 * (sec or 5)
+end
+
+local function switch_to(menu, dialog)
+	dialog:ShowDialog(true)
+	dialog:OnShowDialog()
+	menu:HideDialog()
+	menu:Show(false)
+end
+
+-- "New game" of the war: the player chooses the faction, the difficulty is in the same window
+function new_game(menu)
+	get_console():execute("g_game_difficulty gd_stalker")
+	show_factions(menu)
+end
+
+function show_factions(menu)
+	faction_ui = faction_ui or ui_mm_faction_select.faction_ui(menu)
+	switch_to(menu, faction_ui)
+end
+
+function show_editor(menu)
+	editor_ui = war_faction_editor.editor_window(menu)
+	switch_to(menu, editor_ui)
+end
+
+-- "Last save" without a loaded game: the newest file, whoever wrote it. true: done here
+function load_newest()
+	if alife() ~= nil then return false end
+	local list = getFS():file_list_open_ex("$game_saves$", bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*.scop")
+	if list:Size() > 0 then
+		list:Sort(FS.FS_sort_by_modif_down)
+		local name = list:GetAt(0):NameFull():gsub("%.scop$", "")
+		local console = get_console()
+		console:execute("main_menu off")
+		console:execute("start server(" .. name .. "/single/alife/load) client(localhost)")
+	end
+	return true
+end
+
+-- The hard modes of the war allow saving only at a campfire, unhurt or once in a while
+function can_save() return war_modes.can_save() end
+
+-- Keys of the war in the menu; true: IX does not look at the key any more
+function key(menu, dik, bind)
+	if bind == key_bindings.kQUICK_SAVE and level.present() then
+		if can_save() then get_console():execute("save") end
+		return true
+	elseif bind == key_bindings.kQUICK_LOAD and level.present() then
+		get_console():execute("load_last_save")
+		return true
+	elseif dik == DIK_keys.DIK_F4 and db.actor then
+		local pos = db.actor:position()
+		news_manager.send_tip(db.actor, string.format("X = %.3f\\nY = %.3f\\nZ = %.3f\\nlevel_vertex = %s\\ngame_vertex = %s",
+			pos.x, pos.y, pos.z, db.actor:level_vertex_id(), db.actor:game_vertex_id()), nil, nil, 30000)
+		return true
+	end
+	return false
+end

@@ -1,0 +1,235 @@
+-- [GW compat] Leading another faction once the war is won, and the actor's name as a faction leader.
+--
+-- When the actor's faction holds every point (no other faction owns a smart), the PDA factions tab offers to
+-- lead any faction that had a start position in this game's sector: the actor switches to it, it gets its
+-- start points back with fresh squads (no NPC leader: the actor leads it), and the old faction becomes hostile.
+
+local IGNORED = { none = true, trader = true, monster = true, zombied = true, [""] = true }
+
+-- a cp1251 string (as older code paths stored names) shown as UTF-8; valid UTF-8 is returned as is
+local cp1251_hi = {
+	[0x80]="Ђ",[0x81]="Ѓ",[0x82]="‚",[0x83]="ѓ",[0x84]="„",[0x85]="…",[0x86]="†",[0x87]="‡",[0x88]="€",[0x89]="‰",
+	[0x8a]="Љ",[0x8b]="‹",[0x8c]="Њ",[0x8d]="Ќ",[0x8e]="Ћ",[0x8f]="Џ",[0x90]="ђ",[0x91]="‘",[0x92]="’",[0x93]="“",
+	[0x94]="”",[0x95]="•",[0x96]="–",[0x97]="—",[0x99]="™",[0x9a]="љ",[0x9b]="›",[0x9c]="њ",[0x9d]="ќ",[0x9e]="ћ",
+	[0x9f]="џ",[0xa0]=" ",[0xa8]="Ё",[0xb8]="ё",[0xab]="«",[0xbb]="»",[0xb9]="№",
+}
+local function is_utf8(s)
+	local i, n = 1, #s
+	while i <= n do
+		local c = s:byte(i)
+		local len = c < 0x80 and 1 or (c >= 0xc2 and c <= 0xdf) and 2 or (c >= 0xe0 and c <= 0xef) and 3 or (c >= 0xf0 and c <= 0xf4) and 4 or 0
+		if len == 0 or i + len - 1 > n then return false end
+		for k = i + 1, i + len - 1 do
+			local cc = s:byte(k)
+			if cc < 0x80 or cc > 0xbf then return false end
+		end
+		i = i + len
+	end
+	return true
+end
+local function utf8_char(cp)
+	if cp < 0x80 then return string.char(cp) end
+	if cp < 0x800 then return string.char(0xc0 + math.floor(cp / 64), 0x80 + cp % 64) end
+	return string.char(0xe0 + math.floor(cp / 4096), 0x80 + math.floor(cp / 64) % 64, 0x80 + cp % 64)
+end
+function to_utf8(s)
+	if type(s) ~= "string" or s == "" or is_utf8(s) then return s end
+	local out = {}
+	for i = 1, #s do
+		local c = s:byte(i)
+		if c < 0x80 then out[#out + 1] = string.char(c)
+		elseif c >= 0xc0 then out[#out + 1] = utf8_char(0x410 + c - 0xc0) -- А..я
+		else out[#out + 1] = cp1251_hi[c] or "?" end
+	end
+	return table.concat(out)
+end
+
+function actor_display_name()
+	local b = db.actor_binder
+	local n = b and b.actor_name
+	if type(n) ~= "string" or n == "" then
+		n = db.actor and db.actor:character_name() or ""
+	end
+	n = to_utf8(n)
+	if n == "" then n = game.translate_string("st_gw_actor_leader_you") end
+	return n
+end
+
+-- the faction the actor leads, if any
+function actor_leads(faction)
+	return faction ~= nil and faction == sim_brain.actor_faction and has_alife_info("actor_leader_" .. faction)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- war state
+
+function war_over()
+	if not (SIMBOARD and SIMBOARD.smarts and sim_brain.actor_faction) then return false end
+	local af = sim_brain.actor_faction
+	local own = 0
+	for _, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		local f = s and s.owning_faction
+		if f and not IGNORED[f] then
+			if f ~= af then return false end
+			own = own + 1
+		end
+	end
+	return own > 0
+end
+
+local start_cache
+local function sector_ini()
+	local sector = db.actor_binder and db.actor_binder.sector
+	if type(sector) ~= "string" or not sector:match("^[%w_]+$") then sector = "default" end
+	local path = "misc\\simulations\\" .. sector .. ".ltx"
+	if sector == "default" and config_file_exists and config_file_exists("misc\\simulations\\default_custom.ltx") then
+		path = "misc\\simulations\\default_custom.ltx"
+	end
+	return ini_file(path)
+end
+
+-- [faction] = { {smart = name, section = squad section, count = n}, ... } from this game's start positions
+function start_positions()
+	if start_cache then return start_cache end
+	start_cache = {}
+	local ok, ini = pcall(sector_ini)
+	if not (ok and ini) then return start_cache end
+	ini:section_for_each(function(section)
+		local n = ini:line_count(section)
+		for li = 0, n - 1 do
+			local _, squad_section, value = ini:r_line(section, li, "", "")
+			local count, faction = 1, nil
+			if value and value ~= "" then
+				local c, f = value:match("^%s*(%d+)%s*,%s*([%w_]+)")
+				count, faction = tonumber(c) or 1, f
+			end
+			if faction and not IGNORED[faction] then
+				start_cache[faction] = start_cache[faction] or {}
+				table.insert(start_cache[faction], { smart = section, section = squad_section, count = count })
+			end
+		end
+	end)
+	return start_cache
+end
+
+function can_lead(faction)
+	if not faction or IGNORED[faction] or faction == sim_brain.actor_faction then return false end
+	local list = start_positions()[faction]
+	if not list then return false end
+	for _, p in ipairs(list) do
+		if SIMBOARD.smarts_by_names[p.smart] then return true end
+	end
+	return false
+end
+
+-- factions that can be led after the war (shown in the PDA even with no members left)
+function leadable_factions()
+	local t = {}
+	if not war_over() then return t end
+	for faction, _ in pairs(start_positions()) do
+		if can_lead(faction) then t[#t + 1] = faction end
+	end
+	table.sort(t)
+	return t
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- switching
+
+local function make_hostile(fa, fb)
+	if not fa or not fb or fa == fb then return end
+	pcall(game_relations.change_relation_with_save, fa, fb, -5000)
+	pcall(game_relations.change_relation_with_save, fb, fa, -5000)
+	if util_relations and util_relations.full_relation_table then
+		local t = util_relations.full_relation_table
+		if t[fa] then t[fa][fb] = -10000; t[fa]["actor_" .. fb] = -10000 end
+		if t[fb] then t[fb][fa] = -10000; t[fb]["actor_" .. fa] = -10000 end
+	end
+end
+
+function lead_faction(faction)
+	if not can_lead(faction) then return false end
+	local old = sim_brain.actor_faction
+	local name = actor_display_name()
+
+	db.actor:set_character_community("actor_" .. faction, 0, 0)
+	sim_brain.actor_faction = faction
+	if old then disable_info("actor_leader_" .. old) end
+	give_info("actor_leader_" .. faction)
+	give_info("actor_bought_leader")
+	gm_faction_leaders.renameLeader(faction, name)
+	if ui_pda_factions_tab.leaders then
+		ui_pda_factions_tab.leaders[faction] = ui_pda_factions_tab.leaders[faction] or {}
+		ui_pda_factions_tab.leaders[faction].dead = false
+	end
+
+	-- the faction gets its start points back, garrisoned by fresh squads; the actor is its leader
+	local points, squads = 0, 0
+	for _, p in ipairs(start_positions()[faction]) do
+		local smart = SIMBOARD.smarts_by_names[p.smart]
+		if smart and not string.find(p.section, "_leader") and system_ini():section_exist(p.section) then
+			sim_smart.set_owner(smart, faction)
+			smart:show()
+			points = points + 1
+			for _ = 1, p.count do
+				local squad = SIMBOARD:create_squad(smart, p.section)
+				if squad then
+					sim_squad.set_target(squad, smart.id)
+					squads = squads + 1
+				end
+			end
+		end
+	end
+
+	make_hostile(old, faction)
+
+	local fname = ui_mm_faction_editor.GetName(faction)
+	utils.news(game.translate_string("st_gw_lead_faction_title"),
+		string.format(game.translate_string("st_gw_lead_faction_news"), fname, ui_mm_faction_editor.GetName(old)))
+	log1(string.format("[GW compat] actor now leads %s (was %s): %d points, %d squads", faction, tostring(old), points, squads))
+	return true
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- leader name shown for the actor's faction
+
+local function install()
+	if GW_FACTION_SWITCH_INSTALLED then return end
+	GW_FACTION_SWITCH_INSTALLED = true
+	local orig = gm_faction_leaders.getLeaderName
+	gm_faction_leaders.getLeaderName = function(faction)
+		if actor_leads(faction) then
+			return actor_display_name()
+		end
+		return orig(faction)
+	end
+end
+
+-- leader records with no faction (seen in saves) are dropped, and the actor's own record is fixed
+local function actor_on_first_update()
+	local b = db.actor_binder
+	if not (b and b.leaders_tbl) then return end
+	local clean = {}
+	for _, it in ipairs(b.leaders_tbl) do
+		if type(it.faction) == "string" and it.faction ~= "" then clean[#clean + 1] = it end
+	end
+	b.leaders_tbl = clean
+	if type(b.actor_name) == "string" then b.actor_name = to_utf8(b.actor_name) end
+	-- a damaged start mode record breaks start positions and "vs_" logic: fall back to the normal mode
+	if type(b.sector) == "string" and not b.sector:match("^[%w_]*$") then
+		log1("[GW compat] damaged start mode record in the save, using the default mode")
+		b.sector = "default"
+		b.sector_faction = nil
+	end
+	local af = sim_brain.actor_faction
+	if actor_leads(af) then
+		gm_faction_leaders.renameLeader(af, actor_display_name())
+	end
+end
+
+function on_game_start()
+	install()
+	start_cache = nil
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+end

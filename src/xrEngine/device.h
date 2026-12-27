@@ -70,6 +70,7 @@ public:
 		float ScopeAberration = 0.0f;
 
 		bool IsElectronicsProblemsDecreasing = false;
+		Fvector4 GwReticle = { 0.f, 0.f, 0.f, 0.f };	// [GW compat] reflex sight: reticle shape, colour
 		float CurrentElectronicsProblemsCnt = 0.0f;
 		float TargetElectronicsProblemsCnt = 0.0f;
 

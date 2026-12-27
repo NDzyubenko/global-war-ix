@@ -20,13 +20,14 @@
 #include "inventory_upgrade.h"
 #include "Level.h"
 #include "WeaponMagazinedWGrenade.h"
+#include "GwWeaponMods.h"
 
 bool CInventoryItem::has_upgrade_group(const shared_str& upgrade_group_id)
 {
 	for (const shared_str& it : m_upgrades)
 	{
 		inventory::upgrade::Upgrade* upgrade = Level().m_upgrade_manager->get_upgrade(it);
-		if (upgrade->parent_group_id() == upgrade_group_id)
+		if (upgrade && upgrade->parent_group_id() == upgrade_group_id)	// null - a weapon module
 		{
 			return true;
 		}
@@ -59,6 +60,12 @@ void CInventoryItem::add_upgrade(const shared_str& upgrade_id, bool loading)
 			CGameObject::u_EventSend(P);
 		}
 	}
+}
+
+// [GW compat] modules are not upgrades of a technician
+bool CInventoryItem::has_any_upgrades()
+{
+	return std::any_of(m_upgrades.begin(), m_upgrades.end(), [](const shared_str& it) { return !gw_mods::IsModule(it); });
 }
 
 bool CInventoryItem::get_upgrades_str(string2048& res) const
@@ -146,6 +153,12 @@ void CInventoryItem::net_Spawn_install_upgrades(Upgrades_type saved_upgrades) //
 
 	for (const shared_str& it : saved_upgrades)
 	{
+		if (gw_mods::IsModule(it))		// [GW compat] a module dropped from the configs is just forgotten
+		{
+			if (CWeapon* weapon = cast_weapon(); weapon && gw_mods::SlotOf(it.c_str()) >= 0)
+				weapon->GwModInstall(it);
+			continue;
+		}
 		Level().m_upgrade_manager->upgrade_install(*this, it, true);
 	}
 }

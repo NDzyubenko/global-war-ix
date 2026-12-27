@@ -1,0 +1,757 @@
+-- The "New game" window: who the player is, where the game starts and by what rules. What is chosen goes to war_new_game.
+
+local gs = GetString
+local editor = ui_mm_faction_editor
+local ini = system_ini()
+local MAX_CUSTOM = 10
+local OWN = { "stalker", "bandit", "csky", "dolg", "freedom", "killer", "army", "ecolog", "monolith", "isg",
+	"varyag", "darkstalker", "renegate", "hunter", "osoznanie", "greh" }
+local MONEY = { novice = 15000, stalker = 10000, veteran = 5000, master = 0 }
+local RANKS_IN_NAME = { army = true, dolg = true }
+local FRIEND, ENEMY = 1000, -1000
+local CELL, ICON_SCALE = 50, 0.7
+local MODES = {
+	{ id = "default", name = "ui_st_default_mode", icon = "ui\\icons\\game_modes\\default" },
+	{ id = "lastline", name = "ui_st_lastline_mode", icon = "ui\\icons\\game_modes\\lastline", faction = "stalker" },
+	{ id = "empty", name = "ui_st_empty_zone_mode", icon = "ui\\icons\\game_modes\\empty_zone" },
+}
+local CHECKS = { "hardcore", "azazel", "hegemony", "last_stand", "campfire", "conditions" }
+
+local function no_empty_slots(f) return editor.IsFactionCreated(f) and editor.IsFactionActive(f) end
+
+local function factions()
+	local t = {}
+	for _, f in ipairs(OWN) do t[#t + 1] = f end
+	for i = 1, MAX_CUSTOM do
+		if no_empty_slots("faction_" .. i) then t[#t + 1] = "faction_" .. i end
+	end
+	return t
+end
+
+local function any(t) return t[math.random(#t)] end
+local function at(x, y) return vector2():set(x, y) end
+
+-------------------------------------------------------------------------------
+-- the lists of rules: value and text of every line
+-------------------------------------------------------------------------------
+local function named(prefix, ...)
+	local t = {}
+	for i, v in ipairs({ ... }) do t[i] = { v, gs(prefix .. v) } end
+	return t
+end
+
+-- "value, id of the unit" lines of plugins\new_game_options.ltx
+local function from_options(section, off, shown)
+	local opt, t = ini_file("plugins\\new_game_options.ltx"), {}
+	if off then t[1] = { nil, gs("st_off") } end
+	for i = 0, (opt:section_exist(section) and opt:line_count(section) or 0) - 1 do
+		local _, _, v = opt:r_line(section, i, "", "")
+		v = alun_utils.str_explode(v, ",")
+		local n = tonumber(v[1])
+		t[#t + 1] = { n, string.format("%s %s", shown and shown(n) or n, gs(v[2])) }
+	end
+	return t
+end
+
+local function rules()
+	local relations = { "default", "battle_royale", "all_vs_all", "all_vs_actor" }
+	for _, f in ipairs(OWN) do relations[#relations + 1] = "all_vs_" .. f end
+	return {
+		list_difficulty = { by_default = 2, cap = "list_difficulty_cap", items = named("gd_", "novice", "stalker", "veteran", "master") },
+		list_relations = { cap = "list_relations_cap", items = named("relations_", unpack(relations)) },
+		list_rangs = { cap = "list_rangs_cap", items = named("st_rang_", "default", "balance", "random") },
+		list_leader = { cap = "list_leader_cap", items = named("st_leader_", "default", "disabled") },
+		list_hardcore_lives = { cap = "cap_list_hardcore_lives", items = from_options("new_game_hardcore_lives") },
+		list_hardcore_regen = { cap = "cap_list_hardcore_regen", items = from_options("new_game_hardcore_regen", true,
+			function(hours) return utils.round(hours / 24) end) },
+		list_timer = { cap = "cap_list_timer", items = from_options("new_game_timer", true) },
+	}
+end
+
+-------------------------------------------------------------------------------
+-- start points
+-------------------------------------------------------------------------------
+-- the usual mode: bases and camps the faction owns from the start, as the faction editor left them
+local function own_points(faction)
+	local custom = "misc\\simulation_objects_props_custom.ltx"
+	local kinds = { config_file_exists(custom) and ini_file(custom) or false, ini_file("misc\\simulation_objects_props.ltx") }
+	local function is_home(smart)
+		for _, k in ipairs(kinds) do
+			if k and k:section_exist(smart) then
+				return k:line_exist(smart, "base") and k:r_bool(smart, "base") or k:line_exist(smart, "camp") and k:r_bool(smart, "camp")
+			end
+		end
+	end
+	local function collect(file)
+		local t, spawn = {}, ini_file(file)
+		spawn:section_for_each(function(smart)
+			for i = 0, spawn:line_count(smart) - 1 do
+				local _, _, v = spawn:r_line(smart, i, "", "")
+				if v:match("^[^,]+,%s*(.-)%s*$") == faction then
+					if is_home(smart) then t[#t + 1] = { smart = smart, text = gs(smart) } end
+					return
+				end
+			end
+		end)
+		return t
+	end
+	local edited = "misc\\simulations\\default_custom.ltx"
+	local t = config_file_exists(edited) and collect(edited) or {}
+	return #t > 0 and t or collect("misc\\simulations\\default.ltx")
+end
+
+-- the other modes have their own lists
+local function mode_points(sector, faction)
+	local list, t = ini_file("plugins\\new_game_start_locations\\" .. sector .. ".ltx"), {}
+	for i = 0, (list:section_exist(faction) and list:line_count(faction) or 0) - 1 do
+		local _, smart, lvl = list:r_line(faction, i, "", "")
+		t[#t + 1] = { smart = smart, level = lvl, text = string.format("%s (%s)", gs(smart), gs(lvl)) }
+	end
+	if #t == 0 and sector:find("^vs_") then t[1] = { smart = "pre_military_main", text = gs("pre_military_main") } end
+	return t
+end
+
+-------------------------------------------------------------------------------
+-- choice of a faction: a grid of emblems
+-------------------------------------------------------------------------------
+class "faction_grid" (CUIScriptWnd)
+
+function faction_grid:__init(on_pick, on_cancel) super()
+	local COLUMNS, GAP = 5, 16
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_mm_faction_select_wnd.xml")
+	for _, n in ipairs({ "background_black", "background", "caption" }) do xml:InitStatic(n, self) end
+	local function button(node, parent, id, f)
+		local b = xml:Init3tButton(node, parent)
+		self:Register(b, id)
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, function()
+			self:HideDialog()
+			f()
+		end, self)
+		return b
+	end
+	button("close_btn", self, "close_btn", on_cancel or function() end)
+	local scroll = xml:InitScrollView("scroll", self)
+	local page = xml:InitStatic("scroll_view", nil)
+	local n, size = 0, 0
+	for _, f in ipairs(sim_tables.factions) do
+		if f ~= "monster" and editor.IsFactionCreated(f) then
+			local b = button("btn", page, "faction_" .. f, function() on_pick(f) end)
+			size = b:GetWidth()
+			b:SetWndPos(at(GAP + (n % COLUMNS) * (size + GAP), math.floor(n / COLUMNS) * (size + GAP)))
+			xml:InitStatic("btn:icon", b):InitTexture(editor.GetIcon(f))
+			n = n + 1
+		end
+	end
+	page:SetWndSize(at(page:GetWidth(), math.ceil(n / COLUMNS) * (size + GAP)))
+	scroll:AddWindow(page, true)
+	page:SetAutoDelete(false)
+	self.page = page
+end
+
+function faction_grid:__finalize() end
+
+-------------------------------------------------------------------------------
+-- choice of a mode
+-------------------------------------------------------------------------------
+class "mode_list" (CUIScriptWnd)
+
+function mode_list:__init(on_pick) super()
+	local GAP = 10
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_mm_faction_select_mode_wnd.xml")
+	xml:InitStatic("background_black", self)
+	xml:InitStatic("caption", self)
+	local function button(node, parent, id, f)
+		local b = xml:Init3tButton(node, parent)
+		self:Register(b, id)
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, f, self)
+		return b
+	end
+	button("close_btn", self, "close_btn", function() self:HideDialog() end)
+	local scroll, page, y = xml:InitScrollView("scroll", self), xml:InitStatic("scroll_view", nil), 0
+	for _, m in ipairs(MODES) do
+		local item = xml:InitStatic("templ_item", page)
+		local icon = xml:InitStatic("icon", item)
+		icon:InitTexture(m.icon)
+		icon:SetStretchTexture(true)
+		local name, descr, emblem = xml:InitStatic("name", item), xml:InitStatic("description", item), xml:InitStatic("icon_f", item)
+		local function show()
+			local f = m.faction and editor.GetName(m.faction) or ""
+			name:TextControl():SetText(strformat(gs(m.name), f))
+			descr:TextControl():SetText(strformat(gs(m.name .. "_descr"), f))
+			if m.faction then emblem:InitTexture(editor.GetIcon(m.faction)) end
+		end
+		show()
+		emblem:SetStretchTexture(true)
+		descr:AdjustHeightToText()
+		local h = descr:GetHeight()
+		local line = descr:GetWndPos().y + h + 18
+		local function to_line(w, dy) w:SetWndPos(at(w:GetWndPos().x, line + (dy or 0))) end
+		to_line(emblem, -6)
+		to_line(button("choose_btn", item, "mode_" .. m.id, function()
+			self:HideDialog()
+			on_pick(m)
+		end))
+		if m.faction then
+			to_line(button("choose_faction_btn", item, "mode_faction_" .. m.id, function()
+				self.grid = faction_grid(function(f)
+					m.faction = f
+					show()
+				end)
+				self.grid:ShowDialog(true)
+			end))
+		end
+		item:SetWndSize(at(item:GetWidth(), item:GetHeight() + h))
+		item:SetWndPos(at(0, y))
+		y = y + item:GetHeight() + GAP
+	end
+	page:SetWndSize(at(page:GetWidth(), y))
+	scroll:AddWindow(page, true)
+	page:SetAutoDelete(false)
+	self.page = page
+end
+
+function mode_list:__finalize() end
+
+-------------------------------------------------------------------------------
+-- the window
+-------------------------------------------------------------------------------
+class "faction_ui" (CUIScriptWnd)
+
+function faction_ui:__init(owner) super()
+	self.owner = owner
+	self.factions = factions()
+	self.faction, self.sector = self.factions[1], "default"
+	self.rules, self.chosen, self.points = rules(), {}, {}
+	self.prices = ini_file("plugins\\new_game_loadouts.ltx")
+
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:Enable(true)
+	local xml = CScriptXmlInit()
+	self.xml = xml
+	xml:ParseFile("ui_mm_faction_select.xml")
+	xml:InitStatic("background", self)
+	self.dialog = xml:InitStatic("main_dialog:frame_back", self)
+	self:Pictures()
+	self:Texts()
+	self:Buttons()
+	self:Items()
+	self:Rules()
+	self:Portraits()
+	self:Messages()
+	self:Refresh()
+end
+
+function faction_ui:__finalize() end
+
+local MAIN = "main_dialog:"
+function faction_ui:Static(id, parent) return self.xml:InitStatic(MAIN .. id, parent or self.dialog) end
+
+function faction_ui:Pictures()
+	self.box_map = self:Static("box_map")
+	local back = self:Static("box_faction_bg")
+	back:InitTexture("ui\\icons\\patch_bg")
+	self.box_faction = self:Static("box_faction_fg", back)
+	self.box_icon = self:Static("box_icon")
+	self.box_item = self:Static("box_item")
+	local p = self.box_item:GetWndPos()
+	self.item_box = { x = p.x, y = p.y, w = self.box_item:GetWidth(), h = self.box_item:GetHeight() }
+	for _, w in ipairs({ self.box_map, back, self.box_faction, self.box_icon, self.box_item }) do w:SetStretchTexture(true) end
+	self:Static("frame_front")
+end
+
+function faction_ui:Texts()
+	for _, n in ipairs({ "cap_character", "cap_inventory", "cap_loadout", "cap_name", "cap_money", "cap_points_left", "cap_points_used" }) do
+		self:Static(n)
+	end
+	self.text = {}
+	for _, n in ipairs({ "relations", "money", "points_left", "points_used", "item_name", "item_points" }) do
+		self.text[n] = self.xml:InitTextWnd(MAIN .. "text_" .. n, self.dialog)
+	end
+	self.text.relations:SetText("%c[0,250,250,250]" .. gs("st_mm_new_game_relations"))
+	-- texts longer than their place
+	self.long = {}
+	for n, scroll in pairs({ descr = "scroll_desc", item_descr = "scroll_item_desc" }) do
+		self.long[n] = { text = self.xml:InitTextWnd(MAIN .. "text_" .. n, nil), scroll = self.xml:InitScrollView(MAIN .. scroll, self.dialog) }
+		self.long[n].text:SetAutoDelete(false)
+	end
+	self.character_name = self.xml:InitEditBox(MAIN .. "input_name", self.dialog)
+	self:Register(self.character_name, "input_name")
+	self.character_name:SetText(gs("player_name"))
+	self.neighbours = {}
+end
+
+function faction_ui:LongText(name, text)
+	local l = self.long[name]
+	l.scroll:Clear()
+	if not text then return end
+	l.text:SetText(text)
+	l.text:AdjustHeightToText()
+	l.text:SetWndSize(at(l.text:GetWidth(), l.text:GetHeight() + 10))
+	l.scroll:AddWindow(l.text, true)
+	l.text:SetAutoDelete(false)
+end
+
+function faction_ui:Button(node, action)
+	local b = self.xml:Init3tButton(MAIN .. node, self.dialog)
+	local id = node:match("[^:]+$")
+	self:Register(b, id)
+	self:AddCallback(id, ui_events.BUTTON_CLICKED, function()
+		if self.access then action(self) end
+	end, self)
+	return b
+end
+
+function faction_ui:Buttons()
+	self.access = true
+	self:Button("btn_start", self.OnStartGame)
+	self:Button("btn_back", self.OnQuit)
+	self:Button("btn_random", self.OnRandomize)
+	self:Button("btn_faction", function() self:PickFaction() end)
+	self:Button("btn_icon", function() self:ShowPortraits(true) end)
+	self:Button("btn_game_mode", function()
+		self.modes = mode_list(function(m) self:SetMode(m) end)
+		self.modes:ShowDialog(true)
+	end)
+	self:Button("check_reset", self.LoadLoadout)
+	self.mode_text = self:Static("game_mode_text"):TextControl()
+	self.mode_text:SetText(strformat(gs("ui_st_selected_mode"), gs(MODES[1].name)))
+	self.mode_btn = self:Button("game_mode_faction_icon", function()
+		self.grid = faction_grid(function(f)
+			self.mode.faction = f
+			self:SetMode(self.mode)
+		end)
+		self.grid:ShowDialog(true)
+	end)
+	self.mode_icon = self.xml:InitStatic(MAIN .. "game_mode_faction_icon:icon", self.mode_btn)
+	self.mode_icon:SetStretchTexture(true)
+	self.mode_btn:Show(false)
+end
+
+function faction_ui:Items()
+	for name, other in pairs({ inv = "loadout", loadout = "inv" }) do
+		local list = self.xml:InitDragDropListEx(MAIN .. "list_" .. name, self.dialog)
+		list:Show(true)
+		list:SetDraggingEnabled(false)
+		self:Register(list, "list_" .. name)
+		list:AddItemSelectedCallback(function(_, item) self:OnItem(name, other, item) end, self)
+		list:AddItemDbClickCallback(function(_, item) self:OnMoveItem(name, item) end, self)
+		self["list_" .. name] = list
+	end
+end
+
+function faction_ui:Combo(id, on_select)
+	local c = self.xml:InitComboBox(MAIN .. id, self.dialog)
+	c:SetAutoDelete(true)
+	self:Register(c, id)
+	self:AddCallback(id, ui_events.LIST_ITEM_SELECT, on_select, self)
+	self[id] = c
+	return c
+end
+
+function faction_ui:Rules()
+	for id, r in pairs(self.rules) do
+		self:Static(r.cap)
+		local c = self:Combo(id, function() self:Choose(id, self[id]:CurrentID(), true) end)
+		for i, it in ipairs(r.items) do c:AddItem(it[2], i) end
+		self:Choose(id, r.by_default or 1)
+	end
+	self:Combo("list_map", function() self:ShowPoint(self.list_map:CurrentID()) end)
+	self.checks = {}
+	for _, n in ipairs(CHECKS) do
+		self:Static("cap_check_" .. n)
+		local c = self.xml:InitCheck(MAIN .. "check_" .. n, self.dialog)
+		self:Register(c, "check_" .. n)
+		c:SetCheck(false)
+		self["ck_" .. n], self.checks[n] = c, c
+	end
+end
+
+function faction_ui:Choose(id, i, by_hand)
+	local it = self.rules[id].items[i]
+	if not it then return end
+	if not by_hand then self[id]:SetCurrentID(i - 1) end
+	self.chosen[id] = it[1]
+	if id == "list_difficulty" then
+		self.money = MONEY[it[1]]
+		self.text.money:SetText(self.money .. " RU")
+		get_console():execute("g_game_difficulty gd_" .. it[1])
+	end
+end
+
+function faction_ui:Portraits()
+	local P = MAIN .. "popup_icon:"
+	self.shade = self.xml:InitStatic(P .. "frame_black", self.dialog)
+	self.popup = self.xml:InitStatic(P .. "frame", self.dialog)
+	self.xml:InitStatic(P .. "cap_icon", self.popup)
+	self.popup_list = self.xml:InitScrollView(P .. "scroll_icon", self.popup)
+	local b = self.xml:Init3tButton(P .. "btn_close", self.popup)
+	self:Register(b, "btn_icon_close")
+	self:AddCallback("btn_icon_close", ui_events.BUTTON_CLICKED, function() self.close_portraits = true end, self)
+	self.shade:Show(false)
+	self.popup:Show(false)
+end
+
+function faction_ui:Messages()
+	local function frame()
+		local w = self.xml:InitFrame("hint_wnd:background", self)
+		w:SetAutoDelete(false)
+		w:Show(false)
+		return w, self.xml:InitTextWnd("hint_wnd:text", w)
+	end
+	self.hint, self.hint_text = frame()
+	self.msg, self.msg_text = frame()
+	self.msg_text:SetTextAlignment(2)
+	self.msg:SetColor(GetARGB(255, 0, 0, 0))
+end
+
+-------------------------------------------------------------------------------
+-- what is shown
+-------------------------------------------------------------------------------
+function faction_ui:OnShowDialog()
+	self.factions = factions() -- the editor may have made or removed some
+	if not includes(self.faction, unpack(self.factions)) then self.faction = self.factions[1] end
+	self:Refresh()
+end
+
+function faction_ui:OnFactionSelect(faction)
+	self.faction = faction
+	self:Refresh()
+end
+
+function faction_ui:Refresh(random)
+	self.box_faction:InitTexture(editor.GetIcon(self.faction))
+	self:LoadPortraits(random)
+	self:LoadPoints(random)
+	self:LoadLoadout()
+	self:ShowDescription()
+	self:ShowNeighbours()
+end
+
+function faction_ui:ShowDescription()
+	local d = sim_tables.descr_diff[editor.GetDescrDifficulty(self.faction)]
+	self:LongText("descr", string.format("%%c[0,250,250,250]%s\\n%%c[0,245,245,220]%s\\n \\n %%c[%s]%s %s", gs("st_mm_new_game_description"),
+		editor.GetDescr(self.faction), d.color, gs("st_faction_descr_diff"), gs(d.string_id)))
+end
+
+function faction_ui:ShowNeighbours()
+	for i, f in ipairs(self.factions) do
+		local line = self.neighbours[i]
+		if not line then
+			line = self:Static("cap_check_faction_stalker")
+			line:SetWndPos(at(34, 44 + i * 12))
+			self.neighbours[i] = line
+		end
+		local r = war_relations.expected(self.faction, f) or 0
+		local color = r >= FRIEND and "0,50,175,50" or r <= ENEMY and "0,175,50,50" or "0,175,175,50"
+		line:TextControl():SetText(string.format("%%c[0,150,150,150]• %%c[%s] %s", color, editor.GetName(f)))
+		line:Show(true)
+	end
+	for i = #self.factions + 1, #self.neighbours do self.neighbours[i]:Show(false) end
+end
+
+function faction_ui:LoadPortraits(random)
+	local dir, t = "ui\\icons\\portrets\\" .. self.faction .. "\\", {}
+	local files = getFS():file_list_open_ex(getFS():update_path("$game_textures$", dir), FS.FS_ListFiles, "*.dds")
+	for i = 0, (files and files:Size() or 0) - 1 do t[#t + 1] = dir .. files:GetAt(i):NameFull():gsub("%.dds$", "") end
+	self.portraits = t
+	self:SetPortrait(random and #t > 0 and any(t) or "ui_inGame2_no_data")
+end
+
+function faction_ui:SetPortrait(icon)
+	self.icon = icon
+	self.box_icon:InitTexture(icon)
+end
+
+function faction_ui:LoadPoints(random)
+	self.points = self.sector == "default" and own_points(self.faction) or mode_points(self.sector, self.faction)
+	self.list_map:ClearList()
+	for i, p in ipairs(self.points) do self.list_map:AddItem(p.text, i) end
+	if #self.points == 0 then
+		self.list_map:SetText(gs("ui_mm_fe_no_spawn_points"))
+		self:ShowPoint()
+		return
+	end
+	local i = random and math.random(#self.points) or 1
+	self.list_map:SetCurrentID(i - 1)
+	self:ShowPoint(i)
+end
+
+function faction_ui:ShowPoint(i)
+	self.point = i and self.points[i] or nil
+	self.box_map:InitTexture("ui_new_game_map_" .. (self.point and self.point.level or "global"))
+end
+
+function faction_ui:SetMode(m)
+	self.mode = m
+	self.sector = m.faction and "vs_" .. m.faction or m.id
+	self.mode_text:SetText(strformat(gs("ui_st_selected_mode"), gs(m.name)))
+	if m.faction then self.mode_icon:InitTexture(editor.GetIcon(m.faction)) end
+	self.mode_btn:Show(m.faction ~= nil)
+	self:LoadPoints()
+end
+
+-------------------------------------------------------------------------------
+-- outfit for the points
+-------------------------------------------------------------------------------
+function faction_ui:LoadLoadout()
+	self.items, self.outfit = {}, {} -- everything offered; what the player takes along
+	self.list_inv:ClearList()
+	self.list_loadout:ClearList()
+	self:ShowItem()
+	self.points_used = 0
+	self.points_total = self.prices:r_float_ex("points", "total_points") or 1000
+	local section = self.faction .. "_loadout"
+	for i = 0, (self.prices:section_exist(section) and self.prices:line_count(section) or 0) - 1 do
+		local _, id, v = self.prices:r_line(section, i, "", "")
+		if ini:section_exist(id) then
+			v = alun_utils.str_explode(v, ",")
+			local free = v[1] == "true" -- may be left at home, else it is always with the player
+			self.items[id] = { free = free, points = free and tonumber(v[3]) or 0 }
+			for _ = 1, tonumber(v[2]) or 1 do
+				if free then self.list_loadout:AddItem(id) else self:Take(id) end
+			end
+		end
+	end
+	self:ShowPoints()
+end
+
+function faction_ui:Take(id)
+	self.outfit[#self.outfit + 1] = id
+	self.list_inv:AddItem(id)
+end
+
+function faction_ui:PutBack(id)
+	for i, v in ipairs(self.outfit) do
+		if v == id then
+			table.remove(self.outfit, i)
+			break
+		end
+	end
+	self.list_inv:RemoveItem(id)
+	self.list_loadout:AddItem(id)
+end
+
+function faction_ui:ShowPoints()
+	self.text.points_used:SetText(tostring(self.points_used))
+	self.text.points_left:SetText(tostring(self.points_total - self.points_used))
+end
+
+function faction_ui:OnItem(list, other, item)
+	if not self.access or not self.items[item] then return end
+	self["list_" .. other]:ResetAllSelected()
+	self["list_" .. list]:SelectOne(item)
+	self:ShowItem(item)
+end
+
+function faction_ui:OnMoveItem(from, item)
+	local it = self.access and self.items[item]
+	if not it or not it.free then return end
+	local take = from == "loadout"
+	if take and it.points > self.points_total - self.points_used then return end
+	self.points_used = self.points_used + (take and it.points or -it.points)
+	if take then
+		self:Take(item)
+		self.list_loadout:RemoveItem(item)
+	else
+		self:PutBack(item)
+	end
+	self:ShowPoints()
+	self:ShowItem()
+end
+
+function faction_ui:ShowItem(item)
+	local it = self.items[item]
+	self.box_item:Show(it ~= nil)
+	if not it then
+		self.text.item_name:SetText("")
+		self.text.item_points:SetText("")
+		self:LongText("item_descr")
+		return
+	end
+	self:LongText("item_descr", gs(ini:r_string_ex(item, "description") or ""))
+	self.text.item_name:SetText("%c[0,150,150,50]• %c[0,150,150,150]" .. gs(ini:r_string_ex(item, "inv_name") or ""))
+	self.text.item_points:SetText("%c[0,100,50,200]• %c[0,150,150,150]"
+		.. (it.free and gs("st_mm_new_game_points") .. ": " .. it.points or gs("st_mm_new_game_essential")))
+
+	local function num(key, def) return ini:r_float_ex(item, key) or def end
+	local cols, rows = num("inv_grid_width", 1), num("inv_grid_height", 1)
+	local atlas = ini:r_string_ex(item, "icons_texture")
+	local size = atlas and CELL * num("inv_scale", 1) or CELL
+	local x, y = 0, 0
+	if atlas then x, y = num("inv_grid_x", 0) * size, num("inv_grid_y", 0) * size end
+	self.box_item:InitTexture("ui\\" .. (atlas or ini:r_string_ex(item, "inv_icon") or ""):gsub("^ui\\", ""))
+	self.box_item:SetTextureRect(Frect():set(x, y, x + cols * size, y + rows * size))
+	local wide = device().width / device().height > 1024 / 768 + 0.01 and 0.8 or 1
+	local b, w, h = self.item_box, cols * CELL * ICON_SCALE * wide, rows * CELL * ICON_SCALE
+	local k = math.min(1, b.w / w, b.h / h)
+	w, h = w * k, h * k
+	self.box_item:SetWndSize(at(w, h))
+	self.box_item:SetWndPos(at(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2))
+end
+
+-------------------------------------------------------------------------------
+-- pop-ups
+-------------------------------------------------------------------------------
+-- open lists are drawn above everything: they are switched off under a pop-up
+function faction_ui:SetAccess(on)
+	self.access = on
+	for id in pairs(self.rules) do self[id]:Enable(on) end
+	for _, c in pairs(self.checks) do c:Enable(on) end
+	self.list_map:Enable(on)
+end
+
+function faction_ui:PickFaction()
+	self.grid = faction_grid(function(f) self:OnFactionSelect(f) end)
+	self.grid:ShowDialog(true)
+end
+
+function faction_ui:ShowPortraits(on)
+	self.shade:Show(on)
+	self.popup:Show(on)
+	self.popup_list:Clear()
+	self:SetAccess(not on)
+	if not on then return end
+	local COLUMNS, GAP = 6, 10
+	local P = MAIN .. "popup_icon:"
+	local page = self.xml:InitStatic(P .. "templ_icon", nil)
+	local h = 0
+	for i, icon in ipairs(self.portraits) do
+		local picture, b = self.xml:InitStatic(P .. "temp_icon", page), self.xml:Init3tButton(P .. "btn_icon", page)
+		picture:InitTexture(icon)
+		picture:SetStretchTexture(true)
+		local pos = at(20 + (i - 1) % COLUMNS * (picture:GetWidth() + GAP), 10 + math.floor((i - 1) / COLUMNS) * (picture:GetHeight() + GAP))
+		picture:SetWndPos(pos)
+		b:SetWndPos(pos)
+		h = pos.y + picture:GetHeight() + GAP
+		self:Register(b, "portrait_" .. i)
+		if not self.portrait_buttons or i > self.portrait_buttons then
+			self.portrait_buttons = i
+			self:AddCallback("portrait_" .. i, ui_events.BUTTON_CLICKED, function()
+				self:SetPortrait(self.portraits[i])
+				self.close_portraits = true -- the button itself goes away with the list: on the next update
+			end, self)
+		end
+	end
+	page:SetWndSize(at(600, h))
+	self.popup_list:AddWindow(page, true)
+	page:SetAutoDelete(false)
+	self.portrait_page = page
+end
+
+function faction_ui:SetMsg(text, sec)
+	self.msg_text:SetText(text)
+	self.msg_text:AdjustHeightToText()
+	local h = self.msg_text:GetHeight() + 44
+	self.msg_text:SetWndSize(at(820, h))
+	self.msg_text:SetWndPos(at(0, 20))
+	self.msg:SetWndSize(at(820, h + 44))
+	self.msg:SetWndPos(at(0, 80))
+	self.msg:Show(true)
+	self.msg_until = time_global() + 1000 * sec
+end
+
+function faction_ui:Hovered()
+	if not self.access then return end
+	for n, c in pairs(self.checks) do
+		if c:IsCursorOverWindow() then return "ck_" .. n end
+	end
+	for id in pairs(self.rules) do
+		if self[id]:IsCursorOverWindow() then
+			local v = id == "list_relations" and self.chosen[id]
+			return (v == "all_vs_actor" or v == "battle_royale") and "list_relation_" .. v or id
+		end
+	end
+end
+
+function faction_ui:Update()
+	CUIScriptWnd.Update(self)
+	if self.close_portraits then
+		self.close_portraits = nil
+		self:ShowPortraits(false)
+	end
+	if self.msg_until and time_global() > self.msg_until then
+		self.msg_until = nil
+		self.msg:Show(false)
+	end
+	local over = self:Hovered()
+	if over ~= self.over then
+		self.over = over
+		self.hint:Show(over ~= nil)
+		if over then
+			self.hint_text:SetText(gs("st_mm_" .. over .. "_desc"))
+			self.hint_text:AdjustHeightToText()
+			self.hint:SetWndSize(at(self.hint:GetWidth(), self.hint_text:GetHeight() + 66))
+		end
+	end
+	if over then
+		local pos = GetCursorPosition()
+		self.hint:SetWndPos(at(pos.x - self.hint:GetWidth(), pos.y - self.hint:GetHeight()))
+		FitInRect(self.hint, Frect():set(0, 0, 1024, 768), 0, 100)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- buttons
+-------------------------------------------------------------------------------
+function faction_ui:OnQuit()
+	self.owner:ShowDialog(true)
+	self.owner:Show(true)
+	if self:IsShown() then self:HideDialog() end
+	self:Show(false)
+end
+
+function faction_ui:OnRandomize()
+	self.faction = any(self.factions)
+	local set = RANKS_IN_NAME[self.faction] and any({ "private", "sergeant", "senior_sergeant", "lieutenant", "captain" })
+		or any({ "stalker", "bandit", "science" })
+	local function part(prefix, count)
+		return gs(string.format("%s_%s_%d", prefix, set, math.random(0, ini:r_float_ex("stalker_names_" .. set, count) - 1)))
+	end
+	self.character_name:SetText(part("name", "name_cnt") .. " " .. part("lname", "last_name_cnt"))
+	self:Refresh(true)
+	self:Choose("list_difficulty", math.random(#self.rules.list_difficulty.items))
+end
+
+function faction_ui:OnKeyboard(dik, action)
+	if CUIScriptWnd.OnKeyboard(self, dik, action) then return true end
+	if action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		if self.access then self:OnQuit() else self:ShowPortraits(false) end
+		return true
+	end
+	return false
+end
+
+function faction_ui:OnStartGame()
+	local name = self.character_name:GetText()
+	if name == "" then
+		self:SetMsg(gs("st_gw_need_name"), 3)
+		return
+	end
+	if not self.point then
+		self:SetMsg(gs("ui_mm_fe_no_spawn_faction"), 3)
+		return
+	end
+	local w, c = war_new_game.write, self.chosen
+	for n, check in pairs(self.checks) do w(n .. "_mode", check:GetCheck()) end
+	w("hardcore_mode_lives", c.list_hardcore_lives)
+	w("hardcore_mode_regenerate", c.list_hardcore_regen)
+	w("timer_mode", c.list_timer)
+	w("character_name", (name:gsub(" ", "_")))
+	w("faction", self.faction)
+	w("icon", self.icon)
+	w("loadout", table.concat(self.outfit, ","))
+	w("map", self.point.smart)
+	w("money", self.money)
+	w("sector", self.sector)
+	w("relations", c.list_relations)
+	w("rangs", c.list_rangs)
+	w("leader", c.list_leader)
+	axr_main.config:save()
+	set_start_position_from_smart(self.point.smart)
+	util_relations.firstUpdate = true
+	self.owner:StartGame()
+end

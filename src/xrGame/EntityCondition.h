@@ -290,6 +290,7 @@ protected:
 	float				m_fInvulnerableTimeDelta;
 	//для отслеживания времени 
 	u64					m_iLastTimeCalled;
+	u32					m_gw_last_real = 0;		// [GW compat] Device.dwTimeGlobal of the last call
 	float				m_fDeltaTime;
 	//кто нанес последний хит
 	CObject*			m_pWho;

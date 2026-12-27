@@ -379,7 +379,7 @@ void CShootingObject::StartFlameParticle()
 			else return;
 			break;
 		case eDefaultFire:
-			if (*m_sFlameParticles)
+			if (*m_sFlameParticles && !m_gw_hide_flash)
 			{
 				flame_particles.push_back(Particles::Details::Create(*m_sFlameParticles));
 				flame_particles.back().get()->SetLiveUpdate(true);

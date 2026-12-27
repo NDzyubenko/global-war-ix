@@ -104,6 +104,7 @@ void CActor::detach_Vehicle()
 	car->PPhysicsShell()->SplitterHolderActivate();
 	m_holder->detach_Actor();
 
+	mstate_real &= ~(mcCrouch | mcProne); // box 0 is active now
 	character_physics_support()->movement()->SetPosition(m_holder->ExitPosition());
 	character_physics_support()->movement()->SetVelocity(m_holder->ExitVelocity());
 

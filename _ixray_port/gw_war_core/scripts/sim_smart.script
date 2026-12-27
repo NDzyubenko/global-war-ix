@@ -1,0 +1,707 @@
+-- War core: points of the map (smart terrains): owner, garrison, spawning, targets,
+-- and the dialog where the player buys squads.
+
+local gs = GetString
+
+smart_owners = {}
+prioritySmartsTable = {}
+already_captured_smarts = {}  -- points the player has taken while his squad is still on the way
+spawned_leaders_squads = {}
+hunt_by_actor_time, hunt_by_actor_infinity = {}, {}
+uniqueSmarts = sim_tables.uniqueSmarts -- point name -> { trader, mechanic, barmen, medik, unik }
+pda_smart_icons_size_old, pda_smart_icons_size_new, pda_smart_icons_color_old, pda_smart_icons_color_new = nil, nil, nil, nil
+
+defense_timers, defense_next_update = {}, {}   -- next_update: minutes of game time
+attack_timers, attack_next_update = {}, {}
+mutant_timers, mutant_next_update = {}, {}
+respawn_timers, respawn_next_update = {}, {}
+unique_check_timers, unique_check_next_update = {}, {}
+
+local SQUAD_LIMIT = { base = 5, camp = 4, resource = 3, territory = 2, point = 2, lair = 1 }
+local SERVICE = { "trader", "mechanic", "barmen", "medik", "unik" }
+local CROWD = 5               -- fighters after which a garrison is thinned out / not refilled
+local FAR_SQR = 20000
+local MAX_TARGETS = 10
+
+---------------------------------------------------------------------------------------- kinds, owners
+function isBase(s)      s = war_util.smart_info(s) return s and s.base or false end
+function isCamp(s)      s = war_util.smart_info(s) return s and s.camp or false end
+function isPoint(s)     s = war_util.smart_info(s) return s and s.point or false end
+function isTerritory(s) s = war_util.smart_info(s) return s and s.territory or false end
+function isResource(s)  s = war_util.smart_info(s) return s and s.resource or false end
+function isLair(s)      s = war_util.smart_info(s) return s and s.lair or false end
+
+function set_owner(smart, owner)
+	owner = owner or "none"
+	smart_owners[smart.id] = owner
+	smart.owning_faction = owner
+end
+
+function smart_has_live_leader(smart)
+	if not smart.owning_faction or smart.owning_faction == "none" then return false end
+	for _, squad in war_util.squads_of(smart.id) do
+		if war_util.squad_kind(squad).leader then return true end
+	end
+	return false
+end
+
+---------------------------------------------------------------------------------------------- counting
+local function count(smart, faction, any_action, fighters, no_staff)
+	if not smart then return 0 end
+	local n = 0
+	for _, squad in war_util.squads_of(smart.id) do
+		if squad.registered_in_simultaion and (any_action or squad.current_action == 1)
+			and (not faction or squad:get_squad_community() == faction)
+			and not (no_staff and war_util.squad_kind(squad).uniq) then
+			n = n + (fighters and squad:npc_count() or 1)
+		end
+	end
+	return n
+end
+
+function squad_count(smart, faction)
+	return smart and count(smart, faction) + sim_garrison_pack.get_meta_count(smart.id, faction) or 0
+end
+
+function squad_count_passive(smart, faction)
+	return smart and squad_count(smart, faction or smart.owning_faction) or 0
+end
+
+function npc_count(smart, faction)
+	return smart and count(smart, faction, false, true) + sim_garrison_pack.get_meta_npc_count(smart.id, faction) or 0
+end
+
+npc_count_passive = npc_count
+
+function get_squad_count(smart)
+	return smart and count(smart, nil, true) + sim_garrison_pack.get_meta_count(smart.id) or 0
+end
+
+function get_squad_count_without_unique(smart, faction)
+	if not smart then return 0 end
+	local n = count(smart, faction, false, false, true)
+	for _, e in ipairs(sim_garrison_pack.get_meta_entries(smart.id)) do
+		if (not faction or e.faction == faction) and sim_garrison_pack.is_combat_meta_entry(e) then n = n + 1 end
+	end
+	return n
+end
+
+---------------------------------------------------------------------------------------- who holds a point
+local function send_away_extra(smart, info, owner)
+	local extra = squad_count(smart, owner) - (SQUAD_LIMIT[info.type] or 5)
+	if extra <= 0 then return end
+	local meta = sim_garrison_pack.get_meta_entries(smart.id)
+	for i = #meta, 1, -1 do
+		if extra <= 0 then return end
+		if sim_garrison_pack.is_combat_meta_entry(meta[i]) then
+			sim_garrison_pack.remove_meta_entry(smart, i)
+			extra = extra - 1
+		end
+	end
+	local ids = {}
+	for id, squad in war_util.squads_of(smart.id) do
+		if squad.registered_in_simultaion and squad.current_action == 1 and not war_util.squad_kind(squad).uniq then ids[#ids + 1] = id end
+	end
+	for i = 1, math.min(extra, #ids) do
+		sim_squad.remove_squad(war_util.squad_by_id(ids[i]))
+	end
+end
+
+-- the zombied hold lairs only
+function can_hold(smart, faction)
+	return faction ~= sim_tables.HORDE or isLair(smart)
+end
+
+local squads_here, power_here, leaders_here = {}, {}, {}
+local function add(faction, squads, power)
+	if not faction or faction == "" or faction == "trader" then return end
+	squads_here[faction] = (squads_here[faction] or 0) + squads
+	power_here[faction] = (power_here[faction] or 0) + power
+end
+
+-- a leader holds his point; else the owner while anybody of his is there; else the most numerous side
+local function find_owner(current)
+	if leaders_here[current] then return current end
+	local leader = next(leaders_here)
+	if leader then return leader end
+	if squads_here[current] then return current end
+	local best
+	for f, n in pairs(squads_here) do
+		if not best or n > squads_here[best] or n == squads_here[best]
+			and (best == "monster" or f ~= "monster" and power_here[f] > power_here[best]) then best = f end
+	end
+	return best and best ~= "monster" and best or "none"
+end
+
+function check_owner(smart)
+	local info = war_util.smart_info(smart)
+	local b = SIMBOARD.smarts[smart.id]
+	if smart.time_to_capture or not b or not info then return set_owner(smart, "none") end
+	local old = smart.owning_faction or "none"
+	local homeless = not info.lair and sim_tables.HORDE
+	send_away_extra(smart, info, old)
+
+	for k in pairs(squads_here) do squads_here[k], power_here[k], leaders_here[k] = nil, nil, nil end
+	for id, squad in war_util.squads_of(smart.id) do
+		local f, kind = squad:get_squad_community(), war_util.squad_kind(squad)
+		if f == homeless then
+			-- passes by
+		elseif squad.registered_in_simultaion and war_util.level_id(squad) == info.level
+			and (squad.current_action == 1 or squad.position:distance_to_sqr(smart.position) < 800) then
+			add(f, 1, sim_offline_control.ocs_power_table[id] or 0)
+		end
+		if kind.uniq and f ~= homeless then
+			add(f, 1, 0)
+			if kind.leader and f ~= "trader" then leaders_here[f] = true end
+		end
+	end
+	for _, e in ipairs(b.meta or {}) do
+		if e.faction ~= homeless then add(e.faction, 1, e.power or 0) end
+	end
+
+	local owner = find_owner(old)
+	smart.defense_count, smart.defense_power = squads_here[owner] or 0, power_here[owner] or 0
+	set_owner(smart, owner)
+	if owner ~= old then war_news.control(smart, old, owner) end
+	smart.last_owner = owner
+end
+
+---------------------------------------------------------------------------------------- the update of a point
+local function due(timers, wait, id, minutes_to_seconds)
+	return not timers[id] or war_util.now():diffSec(timers[id]) > (wait[id] or 0) * (minutes_to_seconds or 60)
+end
+
+local function wind(timers, wait, id, minutes)
+	timers[id], wait[id] = war_util.now(), minutes
+end
+
+local function tactic(faction)
+	local t = db.actor_binder and db.actor_binder.faction_tactics
+	return t and t[faction]
+end
+
+function set_targets(smart)
+	local t = time_global()
+	if smart.set_targets and t < smart.set_targets then return end
+	smart.set_targets = t + 10000 + math.random(0, 3000) -- spread over frames
+	if tactic(smart.owning_faction) == "passive" then return end
+	local n, targets = 0, smart.target_smarts
+	for id in pairs(targets) do
+		local b = SIMBOARD.smarts[id]
+		local owner = b and b.smrt.owning_faction or "none"
+		if not b or owner ~= "none" and (war_util.relation(smart.owning_faction, owner) or -1) >= 0 then
+			targets[id] = nil
+		else
+			n = n + 1
+		end
+	end
+	if n < MAX_TARGETS then
+		local id = war_targets.pick(smart)
+		if id then targets[id] = true end
+	end
+end
+
+-- neutral visitors leave, a crowd loses a fighter now and then
+local function thin_out(smart)
+	local t = time_global()
+	if smart.last_npc_check and t < smart.last_npc_check then return end
+	smart.last_npc_check = t + 30000 + math.random(0, 5000)
+	local owner, ids = smart.owning_faction, {}
+	for id in war_util.squads_of(smart.id) do ids[#ids + 1] = id end
+	for i = 1, #ids do
+		local squad = war_util.squad_by_id(ids[i])
+		if squad and squad.registered_in_simultaion and squad.current_action == 1 then
+			local f = squad:get_squad_community()
+			if owner ~= "none" and f ~= owner and f ~= sim_brain.actor_faction and squad.scripted_target ~= "actor"
+				and not game_relations.is_factions_enemies(f, owner) then
+				sim_squad.remove_squad(squad)
+			elseif war_util.squad_kind(squad).rank and npc_count(smart, f) > math.min(smart.max_population, CROWD) then
+				local members = {}
+				for k in squad:squad_members() do members[#members + 1] = k.id end
+				if #members > 0 then squad:remove_npc(members[math.random(#members)]) end
+			end
+		end
+	end
+end
+
+local function move_mutants(smart)
+	local t = time_global()
+	if smart.process_mutants and t < smart.process_mutants then return end
+	smart.process_mutants = t + 30000 + math.random(0, 5000)
+	local info = sim_levels.level_information[war_util.level_id(smart)]
+	local list = info and info.smarts or {}
+	for _, squad in war_util.squads_of(smart.id) do
+		if #list > 0 and squad:get_squad_community() == "monster" and squad.arrive_time and squad.wait_time
+			and war_util.now():diffSec(squad.arrive_time) >= squad.wait_time then
+			-- at night half of them go for people, else they look for an empty place; from a random point on
+			local start = math.random(#list)
+			for i = 0, #list - 1 do
+				local other = SIMBOARD.smarts[list[(start + i - 1) % #list + 1]]
+				other = other and other.smrt
+				local free = other and (other.owning_faction or "none") == "none"
+				local fits
+				if war_util.is_night() and math.random(100) > 50 then fits = other and not free
+				else fits = free and squad_count(other, "monster") < 1 end
+				if fits then
+					sim_squad.set_target(squad, other.id)
+					return
+				end
+			end
+		end
+	end
+end
+
+-- the zombied stay in a lair for some hours, then go to another one: empty, of mutants or of a faction
+local function move_horde(smart)
+	local t = time_global()
+	if smart.process_horde and t < smart.process_horde then return end
+	smart.process_horde = t + 30000 + math.random(0, 5000)
+	local info = sim_levels.level_information[war_util.level_id(smart)]
+	local lairs = info and info.lair_smarts or {}
+	local here = isLair(smart)
+	for _, squad in war_util.squads_of(smart.id) do
+		if squad:get_squad_community() == sim_tables.HORDE and squad.current_action == 1 and not squad.sim_combat_manager
+			and (not here or squad.arrive_time and war_util.now():diffSec(squad.arrive_time) >= (squad.wait_time or 0)) then
+			local start = math.random(math.max(1, #lairs))
+			for i = 0, #lairs - 1 do
+				local other = SIMBOARD.smarts[lairs[(start + i - 1) % #lairs + 1]]
+				other = other and other.smrt
+				if other and other.id ~= smart.id and other.owning_faction ~= sim_tables.HORDE then
+					sim_squad.set_target(squad, other.id)
+					return
+				end
+			end
+		end
+	end
+end
+
+local function spawn_leader_guard(smart)
+	if spawned_leaders_squads[smart.id] then return end
+	spawned_leaders_squads[smart.id] = true
+	for _ = 1, math.min(4, level.get_game_difficulty() + 1) do
+		alun_utils.create_squad(smart.owning_faction .. "_sim_squad_legend", smart:name())
+	end
+end
+
+local function leader_event(key, faction)
+	local s = gm_faction_leaders_events_after_dead.sim
+	return s and s[key] and s[key][faction]
+end
+
+function spawn_defense_squad(smart, info)
+	local id, faction = smart.id, smart.owning_faction
+	local fi = sim_factions.faction_information[faction]
+	if not fi or not due(defense_timers, defense_next_update, id) then return end
+	wind(defense_timers, defense_next_update, id, fi.respawn_defend)
+	if squad_count(smart, faction) >= (SQUAD_LIMIT[info.type] or 5) then return end
+	if not info.camp and fi.faction_passive_npc_limit <= fi.passive_npc then return end
+	if npc_count(smart, faction) >= math.min(smart.max_population, CROWD) then return end
+
+	local legend = leader_event("defense_legend_only", faction)
+	local section = legend and faction .. "_sim_squad_legend" or sim_squad.get_spawn_section_name(faction)
+	if info.level ~= alife():level_id() then
+		sim_garrison_pack.insert_meta_entry(smart, { section = section, faction = faction,
+			power = sim_offline_control.estimate_squad_power(section, faction),
+			npc_count = sim_offline_control.estimate_npc_count(section) })
+	elseif alife():has_enough_ids(5000) then
+		if legend then alun_utils.create_squad(section, smart:name()) else sim_squad.create_squad(smart, faction, nil, section) end
+	end
+end
+
+local function attack_target(smart)
+	if smart.owning_faction == sim_brain.actor_faction then
+		local id = popMaxPriority()
+		if id then return SIMBOARD.smarts[id] and SIMBOARD.smarts[id].smrt end
+	end
+	local n, pick = 0, nil
+	for id in pairs(smart.target_smarts) do
+		if SIMBOARD.smarts[id] then
+			n = n + 1
+			if math.random(n) == 1 then pick = SIMBOARD.smarts[id].smrt end
+		end
+	end
+	return pick
+end
+
+function spawn_attack_squad(smart)
+	local id, faction = smart.id, smart.owning_faction
+	local fi = sim_factions.faction_information[faction]
+	if not fi or not due(attack_timers, attack_next_update, id) then return end
+	local wait, mult = fi.respawn_attack, leader_event("attack_timer_mult", faction)
+	if mult then wait = math.max(5, math.floor(wait * mult)) end
+	wind(attack_timers, attack_next_update, id, wait)
+
+	if not alife():has_enough_ids(3000) or leader_event("no_attack", faction) then return end
+	if war_util.is_night() and math.random(100) > 80 then return end
+	local target = attack_target(smart)
+	local forever = hunt_by_actor_infinity[faction]
+	local hunt = forever or (hunt_by_actor_time[faction] or 0) > game.time()
+	if not target and not hunt then return end
+	local squad = sim_squad.create_squad(smart, faction, target)
+	if squad and hunt then gm_actor_hunter.addToHunters(squad) end
+end
+
+-- in: a lair or any point; puts one squad of mutants there
+function spawn_mutant_squad(smart, section)
+	return section and sim_squad.create_squad(smart, nil, nil, section)
+end
+
+-- how many squads of the zombied a level has; in: a lair without mutants
+function spawn_horde_squad(smart, info, lvl_name)
+	local most = math.max(1, math.floor(sim_brain.mutant_limit(lvl_name) / 2))
+	if squad_count(smart, "monster") > 0 then return end
+	local n = 0 -- by the list of all squads: right after the start of a game nobody is counted on his level yet
+	for id in pairs(sim_tables.registered_squads[sim_tables.HORDE]) do
+		local squad = war_util.squad_by_id(id)
+		if squad and war_util.level_id(squad) == info.level then n = n + 1 end
+	end
+	if n >= most then return end
+	return sim_squad.create_squad(smart, sim_tables.HORDE)
+end
+
+local function spawn_mutants(smart, info)
+	if not due(mutant_timers, mutant_next_update, smart.id) or not alife():has_enough_ids(5000) then return end
+	local name = war_util.level_name(info.level)
+	if not sim_brain.mutants_allowed(name) then return end
+	local limit = sim_brain.mutant_limit(name)
+	if math.random(100) > 50 and spawn_horde_squad(smart, info, name) then
+		wind(mutant_timers, mutant_next_update, smart.id, 70)
+		return
+	end
+	if sim_offline_control.get_num_squads_on_level(info.level, "monster") < limit then
+		local list = war_util.opt("mutants_level_" .. name .. "_list", 3, {})
+		if #list > 0 then spawn_mutant_squad(smart, list[math.random(#list)]) end
+		if limit == 20 then spawn_mutant_squad(smart, "simulation_zombie") end
+	end
+	wind(mutant_timers, mutant_next_update, smart.id, 70)
+end
+
+-- traders, mechanics, medics and guides of a point next to the player
+local function staff_missing(smart, info)
+	local want = uniqueSmarts[smart:name()]
+	local have, explorer = {}, false
+	for _, squad in war_util.squads_of(smart.id) do
+		local k = war_util.squad_kind(squad)
+		if k.role then have[k.role] = (have[k.role] or 0) + 1 end
+		if k.explorer then explorer = true end
+	end
+	local missing = {}
+	for i, role in ipairs(SERVICE) do
+		for _ = (have[role] or 0) + 1, want and want[i] or 0 do missing[#missing + 1] = role end
+	end
+	return missing, not explorer and (info.base or info.camp)
+end
+
+function check_npc(smart, info)
+	local id, faction = smart.id, smart.owning_faction
+	if not smart.online or (war_util.relation(faction, sim_brain.actor_faction) or 0) < -100 then return end
+	if smart.staff_checked and time_global() < smart.staff_checked then return end
+	smart.staff_checked = time_global() + 1000
+	local missing, no_explorer = staff_missing(smart, info)
+	local rested = due(unique_check_timers, unique_check_next_update, id)
+	if #missing == 0 and not rested then return end
+	wind(unique_check_timers, unique_check_next_update, id, 10)
+	if no_explorer and war_util.opt("enable_spawn_explorers", 1, true) then missing[#missing + 1] = "explorer" end
+	for _, role in ipairs(missing) do
+		local section = faction .. "_sim_squad_" .. role
+		if not system_ini():section_exist(section) then
+			printf("! [war] no squad section '%s'", section)
+		elseif not sim_squad.create_squad(smart, faction, nil, section) then
+			return
+		end
+	end
+end
+
+local function add_staff(smart, index)
+	local name = smart:name()
+	uniqueSmarts[name] = uniqueSmarts[name] or { 0, 0, 0, 0, 0 }
+	uniqueSmarts[name][index] = 1
+	smart.staff_checked = nil
+	check_npc(smart, war_util.smart_info(smart))
+end
+function spawnTraderOnSmart(smart) add_staff(smart, 1) end
+function spawnMechanicOnSmart(smart) add_staff(smart, 2) end
+
+-- a faction without bases comes back on a free one, if the options let it
+local function return_faction(smart, info)
+	if not due(respawn_timers, respawn_next_update, smart.id, 30) then return end
+	local first = not respawn_timers[smart.id]
+	wind(respawn_timers, respawn_next_update, smart.id, 200)
+	local allowed = db.actor_binder.faction_respawn
+	if first or not allowed or not alife():has_enough_ids(2000) then return end
+	for _, f in pairs(sim_tables.factions) do
+		local fi = sim_factions.faction_information[f]
+		if f ~= "monster" and allowed[f] and fi and fi.base_count < 1
+			and sim_brain.allowed_respawn(war_util.level_name(info.level), f) then
+			fi.base_count = fi.base_count + 1
+			sim_squad.create_squad(smart, f)
+			return
+		end
+	end
+end
+
+local function first_update(smart, info)
+	smart.first_update = true
+	smart.level_id = info.level
+	smart.max_population = info.lair and 8 or info.base and sim_brain.check_individual_smart_pop(smart) or 10
+	smart.global_position = vector():set(info.x, info.y, info.z)
+	smart.target_smarts = smart.target_smarts or {}
+	if smart_owners[smart.id] then smart.owning_faction = smart_owners[smart.id] end
+end
+
+function smart_terrain_on_update(smart)
+	smart.last_respawn_update = war_util.now()
+	local info = war_util.smart_info(smart)
+	if not info then return end
+	if not smart.first_update then first_update(smart, info) end
+	check_owner(smart)
+	if not sim_brain.initialized then return end
+
+	local faction = smart.owning_faction
+	local dist = alife():actor().position:distance_to_sqr(smart.position)
+	if dist < 1000 and faction ~= "none" and (war_util.relation(faction, sim_brain.actor_faction) or 0) < -1200
+		and smart_has_live_leader(smart) then
+		spawn_leader_guard(smart)
+	end
+	if dist > FAR_SQR then thin_out(smart) end
+	move_mutants(smart)
+	move_horde(smart)
+
+	if info.base or info.camp then
+		if info.base then set_targets(smart) end
+		if faction ~= "none" then
+			spawn_defense_squad(smart, info)
+			if info.base and not info.camp and tactic(faction) ~= "passive" and not war_util.opt("enable_disable_spawn_attack", 1, false) then
+				spawn_attack_squad(smart)
+			end
+		elseif info.base and db.actor_binder and db.actor_binder.respawn_factions then
+			return_faction(smart, info)
+		end
+	elseif info.lair and faction == "none" and dist > FAR_SQR and war_util.opt("enable_spawn_mutants", 1, true) then
+		spawn_mutants(smart, info)
+	end
+	if not info.lair and faction ~= "none" then check_npc(smart, info) end
+	sim_smart_capture.smart_terrain_on_update(smart)
+end
+
+------------------------------------------------------------------------------------------ nearest base
+function nearest_base(smart, faction)
+	local from = war_util.smart_info(smart)
+	local best, best_cost
+	for lvl, l in pairs(sim_levels.level_information) do
+		for _, id in ipairs(l.base_smarts) do
+			local other = SIMBOARD.smarts[id] and SIMBOARD.smarts[id].smrt
+			if other and other.owning_faction == faction then
+				local to = war_util.smart_info(other)
+				local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
+				local cost = dx * dx + dy * dy + dz * dz + (lvl == from.level and 0 or 1e12) -- same level first
+				if not best_cost or cost < best_cost then best, best_cost = other, cost end
+			end
+		end
+	end
+	return best
+end
+
+------------------------------------------------------------------------ priorities set on the PDA map
+function priorityUp(id) prioritySmartsTable[id] = (prioritySmartsTable[id] or 0) + 1 end
+function priorityReset(id) prioritySmartsTable[id] = 0 end
+function priorityResetAll() prioritySmartsTable = {} end
+
+function priorityDown(id)
+	if not war_util.opt("enable_priorities", 1, false) then
+		prioritySmartsTable[id] = math.max(0, (prioritySmartsTable[id] or 0) - 1)
+	end
+end
+
+function hasAnyPriority()
+	for _, p in pairs(prioritySmartsTable) do if p > 0 then return true end end
+	return false
+end
+
+function popMaxPriority()
+	local max, id = 0, nil
+	for k, p in pairs(prioritySmartsTable) do if p > max then max, id = p, k end end
+	if id then priorityDown(id) end
+	return id
+end
+
+function rerender_smart_icons()
+	if pda_smart_icons_size_old ~= pda_smart_icons_size_new or pda_smart_icons_color_old ~= pda_smart_icons_color_new then
+		war_map.redraw_smarts()
+	end
+end
+
+-------------------------------------------------------------- dialog: buy a squad, send a companion squad
+local SQUAD_COST, PER_PAGE = 30000, 5
+local items, items_type, page, chosen_level = {}, nil, 0, nil
+
+local function tell(title, text)
+	utils.news_faction(gs(title), text, getSenderSmsIcon(sim_brain.actor_faction), sim_brain.actor_faction, 0, 15000)
+end
+
+local function fill(kind)
+	items, items_type, page = {}, kind, 0
+	if kind == "levels" then
+		for lvl in pairs(sim_levels.level_information) do items[#items + 1] = lvl end
+		table.sort(items, function(a, b) return gs(war_util.level_name(a)) < gs(war_util.level_name(b)) end)
+	else
+		local l = sim_levels.level_information[chosen_level or war_util.level_id(alife():actor())]
+		for _, id in ipairs(l and l.smarts or {}) do
+			if SIMBOARD.smarts[id] then items[#items + 1] = SIMBOARD.smarts[id].smrt end
+		end
+		chosen_level = nil
+	end
+	return #items > 0
+end
+function init_levels_list() return fill("levels") end
+function init_smarts_list() return fill("smarts") end
+function prev_item_page() page = math.max(0, page - PER_PAGE) end
+function next_item_page() if page + PER_PAGE < #items then page = page + PER_PAGE end end
+
+function textinfo()
+	return math.min(page + 1, #items) .. " - " .. math.min(page + PER_PAGE, #items) .. " " .. gs("st_sim_smart_total") .. " " .. #items
+end
+
+local function item_text(a, b, n)
+	local item = items[page + n]
+	if not item then return "" end
+	if items_type == "levels" then return gs(war_util.level_name(item)) end
+	local info, owner = war_util.smart_info(item), item.owning_faction or "none"
+	local rel = war_util.relation(dialogs.who_is_npc(a, b):character_community(), owner)
+	local action = not rel and "capture" or rel >= 0 and "def" or "attack"
+	return string.format("%s %s %s %s", info and info.type and gs(info.type) or "", gs(item:name()),
+		"[" .. ((owner == "none" or owner == "monster") and gs("st_gw_owner_" .. owner) or ui_mm_faction_editor.GetName(owner) or owner) .. "]", gs("st_sim_smart_action_" .. action))
+end
+
+local function pay()
+	if db.actor:money() < SQUAD_COST then
+		tell("st_sim_smart_money_title", strformat(gs("st_sim_smart_no_money_for_capture"), SQUAD_COST))
+		return false
+	end
+	db.actor:give_money(-SQUAD_COST)
+	return true
+end
+
+function spawn_defense(a, b)
+	local smart = xr_gulag.get_npc_smart(dialogs.who_is_npc(a, b))
+	if not smart or not pay() then return end
+	sim_squad.create_squad(smart, smart.owning_faction)
+	tell("st_sim_smart_def_squad_title", strformat(gs("st_sim_smart_buy_def_squad"), SQUAD_COST, gs(smart:name())))
+end
+
+-- the bought squad appears right at the chosen point and fights for it there
+local function spawn_attack(a, b, target)
+	local smart = xr_gulag.get_npc_smart(dialogs.who_is_npc(a, b))
+	if not smart or not target or not pay() then return end
+	sim_squad.create_squad(target, smart.owning_faction, target)
+	tell("st_sim_smart_attack_squad_title", strformat(gs("st_gw_buy_attack_squad_here"), SQUAD_COST, gs(target:name())))
+end
+
+local function take_item(a, b, n)
+	local item = items[page + n]
+	if items_type == "levels" then
+		chosen_level = item
+		fill("smarts")
+	else
+		spawn_attack(a, b, item)
+	end
+end
+
+local function send_squad(a, b, n)
+	local npc, target = dialogs.who_is_npc(a, b), items[page + n]
+	if not target then return end
+	local squad = get_object_squad(npc)
+	alun_utils.execute_script_on_squad(npc, axr_companions.remove_from_actor_squad)
+	sim_squad.set_target(squad, target.id)
+	tell("st_sim_smart_attack_squad_title", gs("st_sim_smart_sent_squad_to") .. " " .. gs(target:name()) .. ".")
+end
+
+-- the dialogs name functions by strings: txt1..5, condition_item_1..5, page_item_1..5, send_squad_1..5
+for n = 1, PER_PAGE do
+	this["txt" .. n] = function(a, b) return item_text(a, b, n) end
+	this["condition_item_" .. n] = function() return items[page + n] ~= nil end
+	this["page_item_" .. n] = function(a, b) take_item(a, b, n) end
+	this["send_squad_" .. n] = function(a, b) send_squad(a, b, n) end
+end
+
+function condition_enough_2000_ids() return alife():has_enough_ids(2000) end
+function condition_not_enough_2000_ids() return not alife():has_enough_ids(2000) end
+
+function spawn_squad_condition(a, b)
+	local npc = sim_brain.initialized and dialogs.who_is_npc(a, b)
+	return npc and xr_gulag.get_npc_smart(npc) ~= nil and npc:character_community() == sim_brain.actor_faction or false
+end
+
+function spawn_squad_dialog_init(dialog)
+	local function phrase(parent, id, text, cond, act, scripted)
+		local p = dialog:AddPhrase(text, tostring(id), tostring(parent), -10000)
+		if not p then return end
+		local s = p:GetPhraseScript()
+		if cond then s:AddPrecondition("sim_smart." .. cond) end
+		if act then s:AddAction("sim_smart." .. act) end
+		if scripted then s:SetScriptText("sim_smart." .. text) end
+	end
+	phrase("", 0, gs("st_sim_smart_dialog_1"))
+	phrase(0, 1, gs("st_sim_smart_dialog_2"), "condition_enough_2000_ids")
+	phrase(0, 11, gs("st_sim_smart_dialog_2_reject"), "condition_not_enough_2000_ids")
+	phrase(1, 2, gs("st_sim_smart_dialog_3"), nil, "init_smarts_list")
+	phrase(1, 22, gs("st_sim_smart_dialog_4"), nil, "init_levels_list")
+	phrase(1, 4, gs("st_sim_smart_dialog_5"))
+	phrase(4, 5, gs("st_sim_smart_dialog_6"))
+	phrase(2, 3, gs("st_sim_smart_dialog_7"))
+	phrase(22, 33, gs("st_sim_smart_dialog_8"))
+	phrase(5, 903, gs("st_sim_smart_dialog_9"), nil, "spawn_defense")
+	phrase(5, 904, gs("st_sim_smart_dialog_10"))
+	-- two lists: levels (33), points (3); an item, a page back and a page forward return to the list
+	for list, first in pairs({ [33] = 3000, [3] = 9000 }) do
+		phrase(list, list == 33 and 300 or 900, "textinfo", nil, nil, true)
+		for n = 1, PER_PAGE do
+			phrase(list, first + n, "txt" .. n, "condition_item_" .. n, "page_item_" .. n, true)
+			phrase(first + n, list, "")
+		end
+		local back, forward = list == 33 and 301 or 901, list == 33 and 302 or 902
+		phrase(list, back, list == 33 and "axr_phrase_sim_smart_start_option_1_phrase_2" or "axr_phrase_sim_smart_start_option_1_phrase_1", nil, "prev_item_page")
+		phrase(list, forward, list == 33 and "axr_phrase_sim_smart_start_option_2_phrase_3" or "axr_phrase_sim_smart_start_option_2_phrase_1", nil, "next_item_page")
+		phrase(back, list, "axr_phrase_sim_smart_start_prev_five")
+		phrase(forward, list, "axr_phrase_sim_smart_start_next_five")
+		phrase(list, list == 33 and 398 or 998, gs("st_sim_smart_dialog_10"))
+	end
+	phrase(1, 999, gs("st_sim_smart_dialog_11"))
+end
+
+------------------------------------------------------------------------------------------- callbacks
+local function squad_on_remove(squad)
+	local id = squad.current_target_id
+	if not id or not already_captured_smarts[id] then return end
+	already_captured_smarts[id] = nil
+	local b = SIMBOARD.smarts[id]
+	if b then utils.news(gs("st_sim_smart_attention"), gs("st_sim_smart_squad_die"), gs(b.smrt:name())) end
+end
+
+local function actor_on_first_update()
+	pda_smart_icons_size_old = axr_main.config:r_value("mm_options", "pda_smart_icons_size", 2, 24)
+end
+
+local SAVED = { "already_captured_smarts", "prioritySmartsTable", "uniqueSmarts", "spawned_leaders_squads",
+	"hunt_by_actor_time", "hunt_by_actor_infinity", "unique_check_next_update" }
+
+local function save_state(m_data)
+	for _, k in ipairs(SAVED) do m_data[k] = this[k] end
+	m_data.unique_check_timers = utils.serialize_timer_map(unique_check_timers)
+end
+
+local function load_state(m_data)
+	for _, k in ipairs(SAVED) do
+		if m_data[k] ~= nil then this[k] = m_data[k] end
+		m_data[k] = nil
+	end
+	unique_check_timers = war_util.unpack_timers(m_data.unique_check_timers)
+	m_data.unique_check_timers, m_data.traderOnSmartTable = nil, nil
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("squad_on_remove", squad_on_remove)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

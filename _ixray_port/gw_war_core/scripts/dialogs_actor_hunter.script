@@ -1,0 +1,61 @@
+-- War: paying a faction to call its hunters off. The engine builds the dialog once, while levels change,
+-- so the texts and prices are worked out when they are shown.
+
+local H = gm_actor_hunter
+
+local function wanted(f)
+	return function() return H.hasFactionLevel(f) end
+end
+
+local function cost(f)
+	local w = H.wantedTable[f]
+	return w and w.level and H.levelCosts[math.min(w.level, #H.levelCosts)] or 0
+end
+
+local function who_hunts()
+	local text = ""
+	for _, f in ipairs(sim_tables.factions) do
+		if H.hasFactionLevel(f) then
+			text = strformat(GetString("st_gw_hunter_line"), text, ui_mm_faction_editor.GetName(f), H.wantedTable[f].level)
+		end
+	end
+	return strformat(GetString("hunter_dialog_start_3"), text)
+end
+
+local function agree(f)
+	return function()
+		local sum = cost(f)
+		if sum == 0 then return end
+		war_dialog.pay(sum)
+		H.wantedTable[f] = {}
+		H.unregisterFaction(f)
+		xr_statistic.resetKillsStatisticsForFaction(f)
+		utils.news("st_gw_hunter_caption", GetString("st_gw_hunter_called_off"), ui_mm_faction_editor.GetName(f))
+	end
+end
+
+function precondition()
+	return H.hasAnyFactionLevel()
+end
+
+function initDialog(dialog)
+	war_dialog.build(dialog, "hunters")
+end
+
+function on_game_start()
+	local list = {}
+	for _, f in ipairs(sim_tables.factions) do
+		if f ~= "monster" then
+			list[#list + 1] = { cond = wanted(f), say = function()
+				return strformat(GetString("hunter_dialog_start_4"), ui_mm_faction_editor.GetName(f))
+			end, next = { { say = function() return strformat(GetString("hunter_dialog_start_5"), cost(f)) end, next = {
+				{ text = "hunter_dialog_start_agree", cond = function() return db.actor:money() >= cost(f) end, act = agree(f),
+					next = { { text = "hunter_dialog_start_agree_answer" } } },
+				{ text = "hunter_dialog_start_cancel", next = { { text = "hunter_dialog_start_cancel_answer" } } } } } } }
+		end
+	end
+	list[#list + 1] = { text = "hunter_dialog_start_21" }
+	war_dialog.register("hunters", { text = "hunter_dialog_start_0", next = { { text = "hunter_dialog_start_1", next = {
+		{ text = "hunter_dialog_start_20", next = { { say = who_hunts, next = list } } },
+		{ text = "hunter_dialog_start_21" } } } } })
+end

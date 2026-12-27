@@ -649,6 +649,52 @@ public:
 	bool					bBlockSprint;
 	u32						m_iKeyFlags = 0;
 	float CurrentHeight; // Alex ADD: for smooth crouch
+	// [GW] stances: camera eases from one height to another in a fixed time
+	// [GW] parkour (GwParkour.cpp)
+public:
+	struct SGwLedge
+	{
+		float	Height = 0.f;			// over the feet
+		Fvector	Wall = { 0.f, 0.f, 0.f };	// the edge in front of the player
+		Fvector	To = { 0.f, 0.f, 0.f };		// where the feet come
+		bool	Vault = false;			// over it, not onto it
+		bool	Crouch = false;			// no room to stand there
+	};
+	bool GwParkourFind(SGwLedge& L, const Fvector& Feet, const Fvector& Fwd, float Eye);
+	bool GwParkourTry(SGwLedge& L, const Fvector& Feet, const Fvector& Fwd, float Y, float Edge, float Top);
+	bool GwParkourActive() const { return m_gw_climb.Active; }
+private:
+	struct SGwClimb
+	{
+		bool	Active = false, Hands = false, Animator = false, HideWas = false;
+		SGwLedge L;
+		Fvector	Way[4], From, Fwd, Cam;
+		float	Eye = 0.f, H = 0.f, P = 0.f, CamH = 0.f, CamP = 0.f, CamB = 0.f;
+		float	t = 0.f, Time = 1.f, Speed = 1.f, Power = 0.f;
+		const char* Grunt = nullptr;
+	};
+	SGwClimb m_gw_climb;
+	u32 m_gw_parkour_try = 0;
+	HUD_SOUND_COLLECTION m_gw_parkour_sounds;
+	bool m_gw_parkour_sounds_loaded = false;
+	void GwParkourPress();
+	bool GwParkourStart();
+	void GwParkourUpdate(float dt);
+	void GwParkourStop();
+	bool GwParkourCamera(Fvector& Point, Fvector& Angle);
+
+public:
+	float m_gw_cam_from = 0.f;
+	float m_gw_cam_to = -1.f;
+	float m_gw_cam_t = 1.f;
+	float m_gw_cam_time = 0.13f;
+	bool m_gw_cam_prone = false;
+	float m_gw_crouch_time = 0.13f;
+	float m_gw_prone_time = 0.4f;
+	float m_gw_prone_camera = 0.34f;
+	float m_fProneFactor = 0.3f;
+	float m_gw_lean_vel = 0.f;
+	float m_gw_lean_last = 0.f;
 	Fvector CamPivot;
 
 public:

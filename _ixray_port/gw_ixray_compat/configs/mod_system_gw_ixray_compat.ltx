@@ -1,0 +1,72 @@
+; [GW compat] DLTX patch for system.ltx under IX-Ray.
+; IX-Ray's own mod_system_ixray.ltx is filtered by assemble.ps1 (its CoP item overrides are dropped),
+; engine-level overrides that GW still needs live here.
+
+; Leftover CS-style list: IX-Ray would parse configs\ui\<name>.xml, but these files live in
+; ui\textures_descr\ and are already loaded from there.
+![texture_desc]
+files =
+
+; GW's [hud_movement_layers] points at anims\movement\*.anm which GW doesn't ship
+; (its engine silently ignored that). Use IX-Ray's layers, layer index = EMovementLayers.
+![hud_movement_layers]
+movement_layer_0             = blend\walk.anm, 1, 1.5
+movement_layer_1             = blend\walk.anm, 0.7, 1.5
+movement_layer_2             = blend\walk.anm, 0.5, 1.5
+movement_layer_3             = blend\walk.anm, 0.3, 1.5
+movement_layer_4             = blend\sprint.anm, 1.55, 2
+!movement_layer_5
+
+; GW content bug: character_desc_general_apocalypse.xml gives the "kloniryushi" profile a wpn_m1000
+; that no GW config defines ("missing spawn section" on every spawn). Give them the .45 pistol GW pairs it with.
+[wpn_m1000]:wpn_colt1911
+
+; Player recoil by weapon (gen_gw_recoil.py, console: gw_recoil 0/1)
+#include "gw_recoil.ltx"
+; Weapons with a reflex sight (gen_gw_sights.py): the wheel changes the reticle
+#include "gw_reflex_sights.ltx"
+#include "gw_scopes.ltx"
+
+; The third card of the inventory: the player keeps a pistol there besides two long guns (slot 16, key wpn_7)
+![inventory]
+slot_active_16               = true
+slot_persistent_16           = false
+
+; Stances: a lower crouch (the camera at 1.07 m, was 1.23) taken at once; lying down has its own key (kPRONE)
+![actor]
+ph_box1_center               = 0.0, 0.58, 0.0
+ph_box1_size                 = 0.27, 0.58, 0.25
+ph_box2_center               = 0.0, 0.35, 0.0
+ph_box2_size                 = 0.27, 0.35, 0.27
+crouch_time                  = 0.13
+prone_time                   = 0.4
+prone_camera_height          = 0.34
+prone_coef                   = 0.3
+
+; climbing a high ledge: hands and sounds (GwParkour.cpp, files by gen_gw_parkour.py)
+[gw_parkour_climb]
+hands_position = 0, 0, -0.1
+hands_position_16x9 = 0, 0, -0.1
+hands_orientation = 0, 0, 0
+hands_orientation_16x9 = 0, 0, 0
+anm_show = climbing_in
+snd_naked = gw_parkour\naked_1, 0.8
+snd_naked1 = gw_parkour\naked_2, 0.8
+snd_light = gw_parkour\light_1, 0.8
+snd_light1 = gw_parkour\light_2, 0.8
+snd_light2 = gw_parkour\light_3, 0.8
+snd_medium = gw_parkour\medium_1, 0.8
+snd_medium1 = gw_parkour\medium_2, 0.8
+snd_medium2 = gw_parkour\medium_3, 0.8
+snd_heavy = gw_parkour\heavy_1, 0.8
+snd_heavy1 = gw_parkour\heavy_2, 0.8
+snd_heavy2 = gw_parkour\heavy_3, 0.8
+snd_exo = gw_parkour\exo_1, 0.8
+snd_exo1 = gw_parkour\exo_2, 0.8
+snd_exo2 = gw_parkour\exo_3, 0.8
+snd_grunt = gw_parkour\grunt_1, 0.8
+snd_grunt1 = gw_parkour\grunt_2, 0.8
+snd_grunt2 = gw_parkour\grunt_3, 0.8
+snd_grunt_mask = gw_parkour\grunt_mask_1, 0.8
+snd_grunt_mask1 = gw_parkour\grunt_mask_2, 0.8
+snd_grunt_mask2 = gw_parkour\grunt_mask_3, 0.8

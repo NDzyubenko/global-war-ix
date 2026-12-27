@@ -1,0 +1,328 @@
+-- film director: scenes for the video (not shipped)
+local DIR = "D:/gw_scratch/video/raw"
+local K, acts, T, i, looks, held = key_bindings, {}, 0, 0, {}, {}
+local num = 0
+function say(s) local f = io.open(DIR .. "/film.log", "a") f:write(string.format("%d %s\n", time_global(), s)) f:close() end
+local function cmd(s) num = num + 1; local f = io.open(DIR .. "/cmd.txt", "w") f:write(s .. "\n") f:close() end
+function at(ms, f) acts[#acts + 1] = {T + ms, f} end
+function skip(ms) T = T + ms end
+function rec(name) at(0, function() cmd("rec " .. name) say("rec " .. name) end) skip(600) end
+function cut(tag) at(0, function() cmd("stop " .. tostring(num)) say("stop") end) skip(500) end
+function con(s) get_console():execute(s) end
+function down(k) return function() level.press_action(bind_to_dik(K[k])) held[k] = true end end
+function up(k) return function() level.release_action(bind_to_dik(K[k])) held[k] = nil end end
+function tap(k) return function() level.press_action(bind_to_dik(K[k])) level.release_action(bind_to_dik(K[k])) end end
+local yaw, pitch = 0, 0
+pull = 0.05
+-- smooth turn of the head to yaw, pitch in ms
+function look(y, p, ms) return function() if ms and ms > 0 then looks = {yaw, pitch, y, p, time_global(), ms} else yaw, pitch, looks = y, p, nil db.actor:set_actor_direction(-y, -p) end end end
+function turn(dy, dp, ms) return function() looks = {yaw, pitch, yaw + dy, pitch + dp, time_global(), ms} end end
+function put(x, y, z) return function() db.actor:set_actor_position(vector():set(x, y, z)) end end
+function give(sec) alife():create(sec, db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), 0) end
+function find(sec) local r; db.actor:iterate_inventory(function(_, o) if o:section() == sec then r = o end end, db.actor) return r end
+function gun(sec, mods)
+	at(0, function() if not find(sec) then give(sec) end for m in (mods or ""):gmatch("[%w_]+") do give("gw_mod_" .. m) end end)
+	at(600, function()
+		local w = find(sec)
+		if not w then say("no " .. sec) return end
+		for m in (mods or ""):gmatch("[%w_]+") do local o = find("gw_mod_" .. m) if o then say(m .. " " .. tostring(w:gw_mod_attach(o))) end end
+		db.actor:make_item_active(w) w:set_ammo_elapsed(30)
+	end)
+	skip(3300)
+end
+function noon(h) at(0, function() level.change_game_time(0, ((h or 12) + 24 - level.get_time_hours()) % 24, 0) end) end
+function run(scene)
+	local okn = pcall(function() game_object.give_game_news = function() end end) say("news off " .. tostring(okn))
+	con("g_god on") con("rs_fps_limit 60") con("rs_fps off") con("rs_fps_show off") con("hud_draw on")
+	T = time_global() + 1500
+	local d = device().cam_dir
+	yaw, pitch, looks = d:getH(), d:getP(), nil
+	local ok, e = xpcall(function() _G.gw_film[scene]() end, debug.traceback)
+	if not ok then say("ERR " .. tostring(e)) end
+	at(300, function() cmd("quit") say("done " .. scene) end)
+	at(1500, function() con("quit") end)
+	local lost = time_global()
+	level.add_call(function()
+		local t = time_global()
+		db.actor.health = 1 db.actor.power = 1
+		for k in pairs(held) do level.hold_action(bind_to_dik(K[k])) end
+		if looks then
+			local a = math.min(1, (t - looks[5]) / looks[6]) local s = looks[7] and a or a * a * (3 - 2 * a)
+			yaw = looks[1] + (looks[3] - looks[1]) * s pitch = looks[2] + (looks[4] - looks[2]) * s
+			db.actor:set_actor_direction(-yaw, -pitch)
+			if a >= 1 then looks = nil end
+		end
+		if pull and not looks then	-- the player's hand holds the gun down
+			local c = device().cam_dir local dp, dy = c:getP() - pitch, c:getH() - yaw
+			if dp > pull then db.actor:set_actor_direction(-(yaw + dy * 0.97), -(pitch + dp - (dp - pull) * 0.12)) end
+		end
+		pcall(function() db.actor.satiety = 1 end)
+		while acts[i + 1] and t >= acts[i + 1][1] do i = i + 1 local good, err = pcall(acts[i][2]) if not good then say("ERR " .. i .. " " .. tostring(err)) end end
+		return i >= #acts
+	end, function() end)
+end
+
+function test()
+	noon(12) skip(2500)
+	at(0, function() local p = db.actor:position() say(string.format("%s %.1f %.1f %.1f dir %.2f", level.name(), p.x, p.y, p.z, yaw)) end)
+	gun("wpn_ak74m_ekp")
+	rec("test")
+	at(0, turn(0.5, 0, 1500))
+	at(1600, down("kWPN_ZOOM")) at(2200, down("kWPN_FIRE")) at(3200, up("kWPN_FIRE")) at(3700, up("kWPN_ZOOM")) skip(4300)
+	cut()
+end
+
+function sky(w, h) at(0, function() level.set_weather(w or "af3_bright_clear_2", true) level.change_game_time(0, ((h or 10) + 24 - level.get_time_hours()) % 24, 0) end) skip(3000) end
+function burst(t0, ms) at(t0, down("kWPN_FIRE")) at(t0 + ms, up("kWPN_FIRE")) end
+function full(sec) at(0, function() local w = find(sec) if w then w:set_ammo_elapsed(30) end end) end
+function reticle(n, d) return function() con("gw_reticle_holo " .. n) con("gw_reticle_dot " .. (d or n)) end end
+
+-- shooting
+-- the yard before the tunnel on Cordon
+local H
+function place()
+	db.actor:set_actor_position(vector():set(-81.2, -2.6, 102.9))
+	if not H then
+		local best = 0
+		for a = 0, 7 do local d = vector():set(math.sin(a * math.pi / 4), 0, math.cos(a * math.pi / 4))
+			for k = 28, 40 do local h = level.gw_parkour_probe(vector():set(-81.2 + d.x * k / 10, -2.6, 102.9 + d.z * k / 10), d) if h < -0.7 and h > -1.6 then H = d:getH() end end end
+		say("heading " .. tostring(H)) H = H or 0
+	end
+	look(H, 0, 0)()
+end
+function guns()
+	sky() at(0, function() place() end) skip(3000)
+	gun("wpn_ak74m_kobra")
+	rec("ak") at(0, turn(0.35, 0.02, 900)) burst(900, 1100) at(2300, down("kWPN_ZOOM")) burst(2750, 1500) at(4600, up("kWPN_ZOOM")) skip(5000) cut()
+	at(0, function() place() end) gun("wpn_scar_eot")
+	rec("scar") at(0, turn(0.3, 0.02, 800)) at(800, down("kWPN_ZOOM")) burst(1200, 1800) at(3400, up("kWPN_ZOOM")) skip(3800) cut()
+	at(0, function() place() end) gun("wpn_ak74m_ekp")
+	rec("fastaim") for k = 0, 4 do at(k * 900 + 100, down("kWPN_ZOOM")) burst(k * 900 + 420, 120) at(k * 900 + 600, up("kWPN_ZOOM")) if k < 4 then at(k * 900 + 610, turn(k % 2 == 0 and 0.5 or -0.35, 0.01, 260)) end end skip(4700) cut()
+	at(0, function() place() end) gun("wpn_ak12_eot")
+	rec("modes") for k = 0, 3 do at(k * 1100, tap("kWPN_FIREMODE_NEXT")) burst(k * 1100 + 450, 350) end skip(4800) cut()
+end
+-- neon reticles at dusk
+function neon()
+	sky("af3_bright_clear_2", 20) at(0, look(2.75, 0, 0)) skip(3000)
+	gun("wpn_ak12_eot")
+	rec("neon") at(200, down("kWPN_ZOOM")) for k, v in ipairs({0, 1, 2, 11, 12, 23, 24, 35, 36, 47}) do at(900 + k * 420, reticle(v)) end at(5400, burst and down("kWPN_FIRE")) at(6100, up("kWPN_FIRE")) at(6500, up("kWPN_ZOOM")) skip(6900) cut()
+	at(0, reticle(0)) gun("wpn_ak74m_ekp")
+	rec("neon2") at(200, down("kWPN_ZOOM")) for k, v in ipairs({0, 1, 2, 11, 12, 23, 24, 35, 36, 47}) do at(900 + k * 420, reticle(v)) end burst(5400, 700) at(6500, up("kWPN_ZOOM")) skip(6900) cut()
+	at(0, reticle(0))
+end
+
+-- see-through scopes, wheel zoom
+function scopes()
+	sky() at(0, function() if H then place() else look(2.75, 0, 0)() end end) skip(2500)
+	at(0, function() con("bind wpn_zoom_inc kF11") con("bind wpn_zoom_dec kF10") end)
+	gun("wpn_ak74m_1p78")
+	rec("x3") at(100, down("kWPN_ZOOM")) burst(900, 500) at(1500, turn(0.1, 0, 500)) at(2300, up("kWPN_ZOOM")) skip(2500) cut()
+	at(0, function() if H then place() else look(2.75, 0, 0)() end end) gun("wpn_scar_acog")
+	rec("x4") at(100, down("kWPN_ZOOM")) burst(900, 500) at(1500, turn(0.1, 0, 500)) at(2300, up("kWPN_ZOOM")) skip(2500) cut()
+	at(0, function() if H then place() else look(2.75, 0, 0)() end end) gun("wpn_sr25")
+	rec("x6") at(100, down("kWPN_ZOOM")) for k = 0, 3 do at(900 + k * 230, tap("kWPN_ZOOM_DEC")) end for k = 0, 5 do at(2100 + k * 230, tap("kWPN_ZOOM_INC")) end burst(3700, 120) burst(4300, 120) at(4800, up("kWPN_ZOOM")) skip(5000) cut()
+	at(0, function() con("unbind wpn_zoom_inc") con("unbind wpn_zoom_dec") con("bind cam_2 kF10") end)
+end
+-- modules
+function mods()
+	sky() at(0, look(2.75, 0.0, 0)) skip(2000)
+	local list = {"comp_ar", "grip_vert", "mag_ext_ar", "stock_tac"}
+	at(0, function() for _, m in ipairs(list) do give("gw_mod_" .. m) end end)
+	gun("wpn_ak74m_ekp")
+	at(0, function() con("gw_hud_turn 60") end) skip(400)
+	rec("mods")
+	for k, m in ipairs(list) do at(k * 700, function() say(m .. " " .. tostring(find("wpn_ak74m_ekp"):gw_mod_attach(find("gw_mod_" .. m)))) end) end
+	skip(3900) cut()
+	at(0, function() con("gw_hud_turn 0") end) skip(300)
+	rec("modfire") burst(400, 1000) at(1500, down("kWPN_ZOOM")) burst(1900, 900) at(3000, up("kWPN_ZOOM")) skip(3300) cut()
+	at(0, function() get_hud():ShowActorMenu() end)
+	at(300, function() pcall(function() local m = ActorMenu.get_actor_menu() m:ToSlot(find("wpn_scar_eot") or find("wpn_ak74m_ekp"), true, 2) end) end) skip(900)
+	rec("inv") for k = 0, 40 do at(200 + k * 60, function() gw_ui_mouse(300 + k * 9, 330 + k * 3, false) end) end skip(3600) cut()
+	at(0, function() get_hud():HideActorMenu() end) skip(500)
+end
+-- stances
+function stances()
+	sky() at(0, look(2.75, 0, 0)) gun("wpn_ak74m_kobra")
+	rec("lean") at(200, down("kR_LOOKOUT")) at(1000, up("kR_LOOKOUT")) at(1500, down("kL_LOOKOUT")) at(2300, up("kL_LOOKOUT")) skip(3000) cut()
+	rec("crouch") for k = 0, 3 do at(200 + k * 550, tap("kCROUCH")) end skip(2600) cut()
+	rec("prone") at(200, down("kFWD")) at(700, up("kFWD")) at(720, tap("kPRONE")) at(1600, down("kFWD")) at(2500, up("kFWD")) at(2600, down("kWPN_ZOOM")) burst(3000, 700) at(4000, up("kWPN_ZOOM")) at(4200, tap("kPRONE")) skip(5000) cut()
+end
+
+-- parkour: a run up, the key, a look around. Takes the best spots of the level, n of each kind
+function parkour(n, from)
+	n = n or 3
+	sky("af3_bright_clear_2", 10)
+	local me, found, seen = db.actor:position(), {high = {}, low = {}, vault = {}}, 0
+	for id = 0, 1000000, 23 do
+		if level.valid_vertex_id(id) then
+			local p = level.vertex_position(id)
+			for a = 0, 7 do
+				local d = vector():set(math.sin(a * math.pi / 4), 0, math.cos(a * math.pi / 4))
+				local h = level.gw_parkour_probe(p, d)
+				local t = h < -0.7 and found.vault or h > 1.6 and found.high or h > 0.8 and h < 1.4 and found.low
+				if h ~= 0 and t then
+					-- three metres of flat ground for the run
+					local v = level.vertex_in_direction(id, vector():set(-d.x, 0, -d.z), 3.5)
+					local q = level.vertex_position(v)
+					if q:distance_to(p) > 2.8 and math.abs(q.y - p.y) < 0.35 then t[#t + 1] = {p = p, q = q, d = d, h = h} end
+				end
+			end
+		end
+	end
+	say("high " .. #found.high .. " low " .. #found.low .. " vault " .. #found.vault)
+	gun("wpn_ak74m_kobra")
+	for _, k in ipairs({"high", "low", "vault"}) do
+		local t = found[k]
+		for j = 1, math.min(n, #t) do
+			local x = t[1 + math.floor((#t - 1) * ((j - 0.5) / n + (from or 0)) % #t)]
+			at(0, function() db.actor:set_actor_position(x.q) look(x.d:getH(), 0, 0)() end) skip(1300)
+			rec(string.format("p_%s%d", k, j))
+			local go, t0 = false, T
+			for m = 0, 90 do at(m * 16, function()
+				if m == 0 then down("kFWD")() end
+				if not go and level.gw_parkour_probe(db.actor:position(), x.d) ~= 0 and db.actor:position():distance_to(x.p) < 0.9 then go = true tap("kPARKOUR")() up("kFWD")() end
+			end) end
+			at(1500, function() up("kFWD")() local p = db.actor:position() say(string.format("%s%d go %s h %.2f at %.1f %.1f %.1f up %.2f", k, j, tostring(go), x.h, x.q.x, x.q.y, x.q.z, p.y - x.q.y)) end)
+			skip(2900) cut()
+		end
+	end
+end
+
+-- windows of the interface, two seconds each
+function ui()
+	sky("af3_bright_clear_2", 10) at(0, function() noname() end)
+	local owner = { ShowDialog = function() end, Show = function() end, StartGame = function() end }
+	local w
+	local function show(name, open, close, ms)
+		at(0, open) skip(700) rec(name) skip(ms or 1800) cut() at(0, close or function() end) skip(500)
+	end
+	local function pda(id) return function()
+		local p = ActorMenu.get_pda_menu() if not p:IsShown() then p:ShowDialog(true) end if p:GetActiveSection() ~= id then p:SetActiveSubdialog(id) end end end
+	gun("wpn_ak74m_kobra")
+	rec("hud") at(0, function() war_capture_hud.show_test(62) end) at(300, turn(0.4, 0, 1500)) skip(2400) cut() at(0, function() war_capture_hud.show_test() end)
+	for _, id in ipairs({"eptMap", "eptFactions", "eptRanking", "eptTasks"}) do show("pda_" .. id, pda(id)) end
+	at(0, function() local p = ActorMenu.get_pda_menu() if p:IsShown() then p:HideDialog() end end) skip(400)
+	local function hide() w:HideDialog() end
+	show("ng", function() w = ui_mm_faction_select.faction_ui(owner) w:ShowDialog(true) end, hide)
+	show("ng_portraits", function() w = ui_mm_faction_select.faction_ui(owner) w:OnShowDialog() w:ShowPortraits(true) w:ShowDialog(true) end, hide)
+	show("ng_factions", function() w = ui_mm_faction_select.faction_ui(owner) w:OnShowDialog() w:PickFaction() _G.gw_g = w.grid w:ShowDialog(true) end, function() pcall(function() _G.gw_g:HideDialog() end) w:HideDialog() end)
+	show("ng_modes", function() w = ui_mm_faction_select.mode_list(function() end) w:ShowDialog(true) end, hide)
+	show("editor", function() w = war_faction_editor.editor_window(owner) w:Open("general") w:ShowDialog(true) end, hide)
+	show("diff", function() gw_ixray_compat.autotest_options("gw") end, function() pcall(function() _G.gw_autotest_opt.gw_war_dlg:HideDialog() end) _G.gw_autotest_opt:HideDialog() end)
+	at(0, function() gw_ixray_compat.autotest_repair_menu() end) skip(4000)
+	show("repair", function() end, function() pcall(function() _G.gw_repair_menu_wnd:HideDialog() end) end)
+	show("mainmenu", function() con("main_menu on") end, function() con("main_menu off") end, 2200)
+end
+function noname() end
+-- a fight: two squads by the nearest point
+function war()
+	sky("af3_bright_clear_2", 10)
+	local here, bd
+	for _, t in pairs(SIMBOARD.smarts) do local s = t.smrt
+		if s and game_graph():vertex(s.m_game_vertex_id):level_id() == game_graph():vertex(alife():actor().m_game_vertex_id):level_id() then
+			local d = s.position:distance_to(db.actor:position()) if d > 20 and (not bd or d < bd) then here, bd = s, d end end end
+	say("point " .. here:name() .. " " .. bd)
+	local enemy, ids
+	at(0, function()
+		db.actor:set_actor_position(level.vertex_position(here.m_level_vertex_id))
+		for _, sq in ipairs({"monolith_sim_squad_advanced", "monolith_sim_squad_novice", "dolg_sim_squad_advanced", "dolg_sim_squad_veteran"}) do local ok, r = pcall(alun_utils.create_squad, sq, here:name()) say(sq .. " " .. tostring(ok)) end
+	end)
+	gun("wpn_ak74m_kobra") skip(2500)
+	rec("war")
+	at(0, function() war_capture_hud.show_test(35) end)
+	for k = 0, 26 do at(k * 450, function()
+		local best, d0
+		for id in pairs(db.storage) do local o = level.object_by_id(id)
+			if o and id ~= 0 and IsStalker(o) and o:alive() and character_community(o) == "monolith" then
+				local d = o:position():distance_to(db.actor:position()) if d < 90 and (db.actor:see(o) or not d0) and (not d0 or d < d0) then best, d0 = o, d end end end
+		if not best then return end
+		best:set_relation(game_object.enemy, db.actor)
+		local c, e = device().cam_pos, best:bone_position("bip01_spine2")
+		local v = vector():sub(e, c) local h = v:getH() while h - yaw > math.pi do h = h - 2 * math.pi end while h - yaw < -math.pi do h = h + 2 * math.pi end
+		looks = {yaw, pitch, h, v:getP(), time_global(), 260}
+	end) if k % 4 == 1 then burst(k * 450 + 280, 400) end if k % 4 == 1 then at(k * 450, down("kWPN_ZOOM")) end if k % 4 == 3 then at(k * 450, up("kWPN_ZOOM")) end if k == 13 then at(k * 450 + 200, function() local w = find("wpn_ak74m_kobra") w:set_ammo_elapsed(30) end) end end
+	skip(12300) at(0, up("kWPN_ZOOM")) cut()
+end
+
+function menu() skip(3000) rec("mainmenu") at(0, function() con("main_menu on") end) skip(500) end
+-- the same turn as in the original, at the same place
+local prof
+function perf_ix()
+	local p = PERF_AT
+	at(0, function() con("rs_fps_limit 0") if p then db.actor:set_actor_position(vector():set(p[1], p[2], p[3])) look(p[4], 0, 0)() end level.change_game_time(0, (10 + 24 - level.get_time_hours()) % 24, 0) end) skip(9000)
+	for _, name in ipairs({"one", "two"}) do
+		at(0, function() prof = {n = 0, last = os.clock(), l = {}} looks = {yaw, pitch, yaw + 6.283, pitch, time_global(), 12000, true}
+			level.add_call(function() if not prof then return true end local c = os.clock() if prof.n > 0 then prof.l[#prof.l + 1] = c - prof.last end prof.n = prof.n + 1 prof.last = c return false end, function() end) end)
+		skip(12000)
+		at(0, function() local l = prof.l prof = nil table.sort(l) local n, s, w = #l, 0, 0 for _, x in ipairs(l) do s = s + x end local k = math.max(1, math.floor(n / 100)) for j = n - k + 1, n do w = w + l[j] end
+			local q = db.actor:position() say(string.format("PERF %s %s %.1f %.1f %.1f frames %d avg %.1f fps, 1%% low %.1f fps, worst %.0f ms", level.name(), name, q.x, q.y, q.z, n, n / s, k / w, l[n] * 1000)) end)
+		skip(400)
+	end
+	if not p then return end
+	at(0, function() con("rs_fps_limit 60") end) skip(500)
+	gun("wpn_ak74m_kobra") at(0, look(p[4], 0, 0)) skip(500)
+	rec("n_pan") at(200, turn(1.2, 0, 3500)) skip(4000) cut()
+end
+
+-- a fight in the open: ours beside, enemies 22-34 m ahead
+function war2()
+	sky("af3_bright_clear_2", 10)
+	local X, D = vector():set(-22.4, 2.4, 93.1), nil
+	for a = 0, 7 do local d = vector():set(math.sin(a * math.pi / 4), 0, math.cos(a * math.pi / 4))
+		for k = 28, 40 do local h = level.gw_parkour_probe(vector():set(X.x + d.x * k / 10, X.y, X.z + d.z * k / 10), d) if h > 0.9 and h < 1.4 then D = d end end end
+	D = D or vector():set(0, 0, 1)
+	local me = war_util and sim_brain.actor_faction or "stalker"
+	local here, bd
+	for _, t in pairs(SIMBOARD.smarts) do local s = t.smrt
+		if s and game_graph():vertex(s.m_game_vertex_id):level_id() == game_graph():vertex(alife():actor().m_game_vertex_id):level_id() then
+			local d = s.position:distance_to(X) if not bd or d < bd then here, bd = s, d end end end
+	say("faction " .. me .. " point " .. here:name() .. " " .. bd)
+	local side = vector():set(D.z, 0, -D.x)
+	local function spot(fwd, right) local v = level.vertex_in_direction(level.vertex_id(X), vector():set(D.x, 0, D.z), fwd)
+		if right ~= 0 then v = level.vertex_in_direction(v, vector():set(side.x * (right > 0 and 1 or -1), 0, side.z * (right > 0 and 1 or -1)), math.abs(right)) end return level.vertex_position(v) end
+	at(0, function() db.actor:set_actor_position(X) look(D:getH(), 0, 0)()
+		for _, sq in ipairs({"monolith_sim_squad_advanced", "monolith_sim_squad_novice", "dolg_sim_squad_advanced"}) do pcall(alun_utils.create_squad, sq, here:name()) end end)
+	gun("wpn_ak74m_kobra") skip(1500)
+	at(0, function() local m, o1 = 0, 0
+		for id in pairs(db.storage) do local o = level.object_by_id(id)
+			if o and id ~= 0 and IsStalker(o) and o:alive() then local c = character_community(o)
+				if c == "monolith" then m = m + 1 o:set_npc_position(spot(20 + (m % 3) * 6, (m - 3.5) * 4)) o:set_relation(game_object.enemy, db.actor) o:enable_memory_object(db.actor, true)
+				elseif c == "dolg" then o1 = o1 + 1 o:set_npc_position(spot(5 + o1, o1 % 2 == 0 and 4 or -4)) o:set_relation(game_object.friend, db.actor) end end end
+		say("monolith " .. m .. " dolg " .. o1) con("g_god on") end) skip(700)
+	rec("war2")
+	at(0, function() war_capture_hud.show_test(35) end)
+	local target
+	for k = 0, 39 do at(k * 300, function()
+		if not (target and target:alive()) then target = nil local d0
+			for id in pairs(db.storage) do local o = level.object_by_id(id)
+				if o and id ~= 0 and IsStalker(o) and o:alive() and character_community(o) == "monolith" then local d = o:position():distance_to(db.actor:position()) + (db.actor:see(o) and 0 or 60) if d < 120 and (not d0 or d < d0) then target, d0 = o, d end end end end
+		if not target then return end
+		local v = vector():sub(target:bone_position("bip01_spine2"), device().cam_pos) local h = v:getH() while h - yaw > math.pi do h = h - 2 * math.pi end while h - yaw < -math.pi do h = h + 2 * math.pi end
+		if math.abs(h - yaw) < 1.6 then looks = {yaw, pitch, h, v:getP(), time_global(), 240} end
+	end) if k % 3 == 1 then burst(k * 300 + 230, 420) end
+		if k % 12 == 1 then at(k * 300, down("kWPN_ZOOM")) end if k % 12 == 9 then at(k * 300, up("kWPN_ZOOM")) end
+		if k % 9 == 8 then at(k * 300 + 100, function() local w = db.actor:active_item() if w then w:set_ammo_elapsed(30) end end) end end
+	skip(12300) at(0, up("kWPN_ZOOM")) cut()
+end
+
+PERF_AT = {0.57, -24.13, 287.41, 0.314}
+function army() sky("af3_dark_cloudy", 10) perf_ix()
+	for i, w in ipairs({"af3_medium_cloudy", "af3_slight_cloudy"}) do
+		sky(w, 10) at(0, function() look(PERF_AT[4], 0, 0)() end) skip(2500) rec("n_pan" .. i) at(200, turn(1.2, 0, 3500)) skip(4000) cut() end
+end
+
+-- a new game at a point whose name starts with pre
+function newgame(pre)
+	local owner = { StartGame = function() con("start server(all/single/alife/new) client(localhost)") con("main_menu off") end, ShowDialog = function() end, HideDialog = function() end, Show = function() end }
+	local ui = ui_mm_faction_select.faction_ui(owner)
+	ui:OnShowDialog()
+	for _, f in ipairs(ui.factions) do
+		ui:OnFactionSelect(f)
+		for k, p in ipairs(ui.points or {}) do
+			if tostring(p.smart):find("^" .. pre) then ui:ShowPoint(k) ui.character_name:SetText("Stalker") say("new game " .. f .. " " .. tostring(p.smart)) ui:OnStartGame() return end
+		end
+	end
+	say("no point")
+end
+function cordon() at(0, function() say("map " .. level.name()) end) skip(6000) guns() parkour(3) at(0, function() con("rs_fps_limit 60") end) war2() end
+function cordon2() skip(4000) at(0, function() place() end) skip(500) scopes() end

@@ -1,0 +1,232 @@
+-- War core: start of the war, the slow common update, saving.
+
+_G.DEACTIVATE_SIM_ON_NON_LINKED_LEVELS = false
+squad_community_by_behaviour["trader"] = "trader"
+
+actor_faction = nil
+initialized = false
+
+local VS_OWN_POINT, VS_ENEMY_POINT = "pre_military_main", "warlab_common_consciousness_smart_terrain"
+local NO_MUTANTS = { l12u_control_monolith = true, l12u_sarcofag = true, l11_hospital = true }
+local POPULATION = {
+	mar_smart_terrain_base = 33, pri_a16 = 33, gar_smart_terrain_3_5 = 33, agr_smart_terrain_1_6_near_2 = 33,
+	mar_smart_terrain_4_5 = 27, agr_smart_terrain_4_4 = 27, agr_smart_terrain_zavod = 27, agr_smart_terrain_4_4_near_1 = 27,
+	val_smart_terrain_7_5 = 27, val_smart_terrain_7_3 = 27, red_smart_terrain_4_2 = 27, jup_b41 = 27, mar_smart_terrain_10_5 = 27,
+	esc_smart_terrain_3_16 = 37, pri_monolith = 37, jup_a6 = 37, katacomb_smart_terrain = 37, agr_smart_terrain_1_6 = 37,
+	bar_visitors = 37, bar_dolg_general = 37,
+	jup_b204 = 9, gar_smart_terrain_2_4 = 9, jup_sim_18 = 9, ds2_lager_st = 9, aes_smart_terran_soldier = 9,
+}
+local TIMERS = { "defense", "attack", "mutant", "respawn" }
+
+local next_update = 0
+local respawn_levels
+
+function check_individual_smart_pop(smart)
+	return POPULATION[smart:name()] or 15
+end
+
+function mutants_allowed(lvl_name)
+	return not NO_MUTANTS[lvl_name] and war_util.opt("enable_spawn_mutants_on_" .. lvl_name, 1, true)
+end
+
+function mutant_limit(lvl_name)
+	if war_util.opt("enable_global_mutants_settings", 1, true) then return war_util.opt("mutants_squad_count", 2, 1) end
+	return war_util.opt("mutants_squad_count_on_" .. lvl_name, 2, 1)
+end
+
+function allowed_respawn(lvl_name, faction)
+	respawn_levels = respawn_levels or ini_file("settings\\allowed_respawn.ltx")
+	local s = respawn_levels:r_string_ex(faction, "level")
+	return s and string.find(s, lvl_name, 1, true) ~= nil or false
+end
+
+local function new_game(key, def)
+	return axr_main.config:r_value("character_creation", key, 0, def)
+end
+
+function sector()
+	return db.actor_binder and db.actor_binder.sector or new_game("new_game_sector", "default")
+end
+
+-- ini with the squads every point starts with
+function start_ini(name)
+	if name == "default" and config_file_exists("misc\\simulations\\default_custom.ltx") then name = "default_custom" end
+	return ini_file("misc\\simulations\\" .. name .. ".ltx")
+end
+
+local function place_leader(squad, smart)
+	if not squad then return end
+	sim_squad.register_leader_home_smart(squad, smart.id)
+	sim_squad.set_leader_home_target(squad, smart.id)
+end
+
+-- "faction against faction" start: two squads on the two ends of the Zone
+local function start_duel(enemy, own, with_leaders)
+	local there, here = SIMBOARD.smarts_by_names[VS_ENEMY_POINT], SIMBOARD.smarts_by_names[VS_OWN_POINT]
+	if not there or not here or not own then return end
+	local lead = with_leaders and "_sim_squad_leader" or "_sim_squad_advanced"
+	place_leader(SIMBOARD:create_squad(there, enemy .. (enemy ~= own and lead or "_sim_squad_advanced")), there)
+	place_leader(SIMBOARD:create_squad(here, own .. lead), here)
+end
+
+local function start_squads(ini, with_leaders)
+	local active = { trader = true }
+	for _, f in ipairs(sim_tables.factions) do active[f] = ui_mm_faction_editor.IsFactionActive(f) end
+	ini:section_for_each(function(section)
+		local smart = SIMBOARD.smarts_by_names[section]
+		if not smart then return end
+		for i = 0, ini:line_count(section) - 1 do
+			local _, squad_section, value = ini:r_line(section, i, "", "")
+			local count, faction = string.match(value or "", "^%s*(%d*)%s*,?%s*([%w_]*)")
+			count = tonumber(count) or 1
+			if not faction or faction == "" then faction = "trader" end
+			if active[faction] and (with_leaders or not string.find(squad_section, "_leader", 1, true)) then
+				if not system_ini():section_exist(squad_section) then
+					printf("! [war] no squad section '%s' (point %s)", squad_section, section)
+				else
+					for _ = 1, count do
+						local squad = SIMBOARD:create_squad(smart, squad_section)
+						if faction ~= "trader" and faction ~= "monster" then
+							sim_smart.set_owner(smart, faction)
+							smart:show()
+						end
+						if squad and not sim_tables.ignore[squad_section] then
+							if war_util.section_kind(squad_section).leader then place_leader(squad, smart)
+							else sim_squad.set_target(squad, smart.id) end
+						end
+					end
+				end
+			end
+		end
+	end)
+end
+
+local function start_mutants()
+	if not war_util.opt("enable_spawn_mutants", 1, true) then return end
+	for lvl, info in pairs(sim_levels.level_information) do
+		local name = war_util.level_name(lvl)
+		local list = mutants_allowed(name) and war_util.opt("mutants_level_" .. name .. "_list", 3, {}) or {}
+		if #list > 0 and #info.lair_smarts > 0 then
+			for _ = 1, mutant_limit(name) do
+				local b = SIMBOARD.smarts[info.lair_smarts[math.random(#info.lair_smarts)]]
+				if b then sim_smart.spawn_mutant_squad(b.smrt, list[math.random(#list)]) end
+			end
+		end
+		if mutants_allowed(name) and #info.lair_smarts > 0 then
+			local start = math.random(#info.lair_smarts)
+			for i = 0, #info.lair_smarts - 1 do	-- a lair the mutants have left free
+				local b = SIMBOARD.smarts[info.lair_smarts[(start + i - 1) % #info.lair_smarts + 1]]
+				if b and (b.smrt.owning_faction or "none") == "none" and sim_smart.spawn_horde_squad(b.smrt, info, name) then break end
+			end
+		end
+	end
+end
+
+function fill_start_position()
+	if SIMBOARD.start_position_filled then return end
+	SIMBOARD.start_position_filled = true
+	sim_levels.build()
+
+	local where, own = new_game("new_game_sector", "default"), new_game("new_game_faction")
+	local with_leaders = new_game("new_game_leader", "default") ~= "disabled"
+	local enemy = string.match(where, "vs_(.*)")
+	if enemy then start_duel(enemy, own, with_leaders) end
+	-- not cached: the faction editor may have rewritten the file in this session
+	start_squads(start_ini(where), with_leaders)
+
+	if not string.find(where, "empty", 1, true) then
+		local smart = SIMBOARD.smarts_by_names[new_game("new_game_map") or ""]
+		if smart then sim_squad.create_squad(smart, own) end
+	end
+	start_mutants()
+end
+
+local function actor_on_update()
+	local t = time_global()
+	if t < next_update then return end
+	local every = get_console():get_integer("npc_perf_sim_brain_actor_update_interval")
+	next_update = t + (every and every > 0 and every or 10000)
+	actor_faction = string.sub(alife():actor():community(), 7)
+
+	local first = not initialized
+	if first then
+		for _, k in ipairs(TIMERS) do war_util.settle_timers(sim_smart[k .. "_timers"]) end
+		war_util.settle_timers(sim_smart.unique_check_timers)
+		-- points get their owners back one by one as they update; the first count needs them all
+		for id, owner in pairs(sim_smart.smart_owners) do
+			if SIMBOARD.smarts[id] then SIMBOARD.smarts[id].smrt.owning_faction = owner end
+		end
+		sim_levels.build()
+		initialized = true
+	end
+	sim_levels.update(first)
+	sim_factions.update()
+	if first then SendScriptCallback("sim_initialized") end
+end
+
+-- everybody is an enemy of the zombied, whatever the relations of the factions are
+local function horde_relations()
+	local set, z = relation_registry.set_community_relation, sim_tables.HORDE
+	for _, f in ipairs(sim_tables.factions) do
+		set(z, f, -4000)
+		set(f, z, -4000)
+		if f ~= "monster" then
+			set(z, "actor_" .. f, -4000)
+			set("actor_" .. f, z, -4000)
+		end
+	end
+end
+
+local function squad_on_npc_creation(squad, se_obj, smart)
+	if squad.registered_in_simultaion or sim_tables.ignore[squad:section_name()] then return end
+	local list = sim_tables.registered_squads[squad:get_squad_community()]
+	if not list then return end
+	list[squad.id] = { target = smart.id }
+	squad.assigned_target_id = smart.id
+	squad.registered_in_simultaion = true
+	smart:on_reach_target(squad)
+end
+
+local function save_state(m_data)
+	local s = { squads = {}, smart_owners = sim_smart.smart_owners, faction_information = sim_factions.faction_information,
+		actor_faction = db.actor and get_actor_faction() or nil }
+	for faction, list in pairs(sim_tables.registered_squads) do
+		s.squads[faction] = {}
+		for id, info in pairs(list) do s.squads[faction][id] = info end
+	end
+	for _, k in ipairs(TIMERS) do
+		s[k .. "_timers"] = utils.serialize_timer_map(sim_smart[k .. "_timers"])
+		s[k .. "_next_update"] = sim_smart[k .. "_next_update"]
+	end
+	m_data.simulation = s
+end
+
+local function load_state(m_data)
+	local s = m_data.simulation
+	m_data.simulation = nil
+	m_data.level_information, m_data.level_timers = nil, nil -- older saves; counted anew
+	if not s then return end
+	for _, k in ipairs(TIMERS) do
+		sim_smart[k .. "_timers"] = war_util.unpack_timers(s[k .. "_timers"])
+		sim_smart[k .. "_next_update"] = s[k .. "_next_update"] or {}
+	end
+	actor_faction = s.actor_faction
+	for faction, list in pairs(s.squads or {}) do
+		local t = sim_tables.registered_squads[faction] or {}
+		sim_tables.registered_squads[faction] = t
+		for id, info in pairs(list) do t[id] = info end
+	end
+	for id, faction in pairs(s.smart_owners or {}) do sim_smart.smart_owners[id] = faction end
+	sim_factions.faction_information = s.faction_information or sim_factions.faction_information
+end
+
+function on_game_start()
+	RegisterScriptCallback("fill_start_position", fill_start_position)
+	RegisterScriptCallback("smart_terrain_on_update", sim_smart.smart_terrain_on_update)
+	RegisterScriptCallback("squad_on_update", sim_squad.squad_on_update)
+	RegisterScriptCallback("squad_on_npc_creation", squad_on_npc_creation)
+	RegisterScriptCallback("actor_on_update_slow", actor_on_update)
+	RegisterScriptCallback("actor_on_first_update", horde_relations)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

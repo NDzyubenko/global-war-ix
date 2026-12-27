@@ -432,6 +432,28 @@ float CScriptGameObject::GetHitDamageFactor() const
 	return 1.f;
 }
 
+void CScriptGameObject::SetHitTypeFactor(int type, float k)
+{
+	if (CEntityAlive* obj = smart_cast<CEntityAlive*>(&object()))
+	{
+		if (k == 1.f)
+			obj->m_gw_hit_type_factor.erase(type);
+		else
+			obj->m_gw_hit_type_factor[type] = std::max(k, 0.f);
+	}
+}
+
+float CScriptGameObject::GetHitTypeFactor(int type) const
+{
+	if (CEntityAlive* obj = smart_cast<CEntityAlive*>(&object()))
+	{
+		auto it = obj->m_gw_hit_type_factor.find(type);
+		if (it != obj->m_gw_hit_type_factor.end())
+			return it->second;
+	}
+	return 1.f;
+}
+
 // Directly set entity health instead of going throuhg normal health property which operates on delta
 void CScriptGameObject::SetHealthEx(float hp)
 {

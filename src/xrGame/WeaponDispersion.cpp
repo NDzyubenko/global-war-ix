@@ -56,7 +56,9 @@ void CWeapon::setFireDispersionConditionFactor(float value)
 
 float CWeapon::GetBaseDispersion(float cartridge_k)
 {
-	return fireDispersionBase * cur_silencer_koef.fire_dispersion * cartridge_k * GetConditionDispersionFactor();
+	// [GW compat] with the climbing recoil an aimed shot goes where the sight points
+	const float gw_ads = GwRecoilActive() && IsZoomed() ? m_gw_recoil.AdsSpread : 1.f;
+	return fireDispersionBase * cur_silencer_koef.fire_dispersion * cartridge_k * GetConditionDispersionFactor() * gw_ads * m_gw_mods.Spread;
 }
 
 //текущая дисперсия (в радианах) оружия с учетом используемого патрона

@@ -1,0 +1,298 @@
+--[[
+	War base: what the war adds to IX's _g, utils and alun_utils. Loaded at the end of _g.script.
+	Everything here is new names or IX functions made tolerant to the calls the war does; IX's files stay as they are.
+]]
+
+local G = _G
+
+-- limits
+G.MAX_COUNT_ID_SIZE = 65535
+G.MAX_U8_TYPE_SIZE, G.MAX_U16_TYPE_SIZE, G.MAX_U32_TYPE_SIZE = 255, 65535, 4294967295
+G.SWITCH_REMOVE_DIST = 7000
+G.INV_ICON_GRID_SIZE = 64
+G.IS_SPAWNER_ENABLED = string.find(command_line(), "-dbg") ~= nil
+G.VERSION = "0.5.5"
+G.GAME_VERSION = "GLOBAL WAR BETA " .. VERSION
+
+local BAD_VERTEX = 4294967295
+
+-- squad behaviour -> faction. Every faction is its own behaviour, monsters share one
+G.squad_community_by_behaviour = {}
+for _, f in ipairs({ "stalker", "bandit", "csky", "dolg", "freedom", "army", "ecolog", "killer", "zombied", "monolith",
+	"darkstalker", "isg", "renegate", "varyag", "osoznanie", "hunter", "greh", "monster" }) do
+	squad_community_by_behaviour[f] = f
+end
+-- not in the war any more, but a squad of theirs in a save or a scene must still have a name
+for f in ("slizni velhan posleduden angel dead kontrol deathsquadron apocalypse alfa veter vgr fantom mirotvorec"):gmatch("%S+") do
+	squad_community_by_behaviour[f] = f
+end
+for i = 1, 10 do squad_community_by_behaviour["faction_" .. i] = "faction_" .. i end
+for k in pairs(is_squad_monster) do squad_community_by_behaviour[k] = "monster" end
+
+local _ = war_events.has_event, war_utils.loaded		-- both install themselves
+
+-------------------------------------------------------------------------------
+-- options: IX's CoC scripts ask the registry, the player sets them in the war options window
+-------------------------------------------------------------------------------
+local OPTION = {
+	coc_heli_engine_sound = { "enable_heli_engine_sound", false },
+	coc_heli_spawn = { "enable_heli_spawn", true },
+	coc_dynamic_news = { "enable_dynamic_news", true },
+	coc_sleep_deprived = { "enable_sleep_deprived", false },
+	coc_mechanic_feature = { "enable_mechanic_feature", false },
+}
+local ix_registry = GetRegistryValue
+G.GetRegistryValue = function(key, subkey, def)
+	if key == "coc_core" then
+		local o = OPTION[subkey]
+		if o then return axr_main.config:r_value("mm_options", o[1], 1, o[2]) end
+	end
+	return ix_registry(key, subkey, def)
+end
+
+function option(name, def) return axr_main.config:r_value("mm_options", name, 1, def) end
+
+-------------------------------------------------------------------------------
+-- text
+-------------------------------------------------------------------------------
+G.GetString = function(id) return id and game.translate_string(id) or "" end
+
+-- every %s in turn, vectors printed
+G.sprintf = function(fmt, ...)
+	if fmt == nil then return "" end
+	local p, i = { ... }, 0
+	local s = string.gsub(tostring(fmt), "%%s", function()
+		i = i + 1
+		local v = p[i]
+		if type(v) == "userdata" then return v.x and v.y and vec_to_str(v) or "userdata" end
+		return tostring(v)
+	end)
+	return s
+end
+
+local ix_strformat = strformat
+G.strformat = function(text, ...) return ix_strformat(text, ...) or "" end
+
+G.includes = function(str, ...)
+	for i = 1, select("#", ...) do
+		local k = select(i, ...)
+		if str == k or string.match(str, k) then return true end
+	end
+	return false
+end
+
+G.tobool = function(v)
+	if type(v) == "number" then return v >= 1 end
+	return v == true or v == "true" or v == "1"
+end
+
+G.config_file_exists = function(name) return getFS():exist("$game_config$", name) end
+
+-------------------------------------------------------------------------------
+-- objects
+-------------------------------------------------------------------------------
+-- IX's own prints a call stack for every nil id; the war asks about ids that may be gone
+G.alife_object = function(id)
+	if type(id) ~= "number" or id < 0 or id >= MAX_COUNT_ID_SIZE then return nil end
+	local sim = alife()
+	return sim and sim:object(id)
+end
+
+G.alife_release = function(obj, now)
+	if not obj then
+		printf("! alife_release: no object")
+		return
+	end
+	if now then alife():release(obj, true) else alife():release(obj) end
+end
+
+G.IsSquad = function(o, c)
+	c = c or type(o) == "userdata" and type(o.clsid) == "function" and o:clsid()
+	return c == clsid.online_offline_group_s
+end
+
+G.IsSmart = function(o, c)
+	c = c or type(o) == "userdata" and type(o.clsid) == "function" and o:clsid()
+	return c == clsid.smart_terrain
+end
+
+local function section_of(o) return type(o.section_name) == "function" and o:section_name() or o:name() end
+
+-- traders, mechanics, guides, leaders: they are not part of the usual flow of fighters
+G.IsUniqSquad = function(o)
+	return IsSquad(o) and includes(section_of(o), "trader", "mechanic", "barmen", "medik", "medic", "unik", "explorer", "leader")
+end
+G.IsUniqNpc = function(o)
+	return o and IsStalker(o) and includes(section_of(o), "trader", "mechanic", "barmen", "medik", "medic", "unik", "explorer", "leader") or false
+end
+G.IsLeaderNpc = function(o)
+	return o and IsStalker(o) and string.match(section_of(o), "sim_default_[a-zA-Z]+_leader")
+end
+G.IsLeaderSquad = function(squad)
+	return IsSquad(squad) and string.find(squad:section_name(), "_sim_squad_leader", 1, true) ~= nil
+end
+
+local ix_get_object_squad = get_object_squad
+G.get_object_squad = function(o, caller)
+	if not o then return nil end
+	if type(o.group_id) == "number" then return o.group_id ~= MAX_COUNT_ID_SIZE and alife_object(o.group_id) or nil end
+	return ix_get_object_squad(o, caller)
+end
+
+for _, name in ipairs({ "character_community", "alife_character_community", "get_object_community" }) do
+	local f = G[name]
+	G[name] = function(o, ...) if o then return f(o, ...) end end
+end
+
+G.isValidVertex = function(id) return id ~= nil and id ~= BAD_VERTEX end
+
+G.actor_has_money = function(n) return db.actor ~= nil and db.actor:money() >= n end
+
+G.get_actor_faction = function()
+	local c = db.actor and db.actor:character_community() or "actor_stalker"
+	return string.find(c, "_", 1, true) and c:sub(7) or c
+end
+
+local function free_angle(f)
+	return function(a, b)
+		local r = f(a, b)
+		return r == r and r or 0		-- a zero vector gives nan
+	end
+end
+G.yaw, G.yaw_degree, G.yaw_degree3d = free_angle(yaw), free_angle(yaw_degree), free_angle(yaw_degree3d)
+
+-- to a point on any level
+G.JumpToSmart = function(smart)
+	if not smart then return false end
+	local sim, gg = alife(), game_graph()
+	local v = gg:vertex(smart.m_game_vertex_id)
+	if v:level_id() == gg:vertex(sim:actor().m_game_vertex_id):level_id() then
+		local hud = get_hud()
+		if hud then
+			hud:HidePdaMenu()
+			hud:HideActorMenu()
+		end
+		if db.actor then db.actor:set_actor_position(smart.position) end
+		return false
+	end
+	ChangeLevel(v:level_point(), v:level_vertex_id(), smart.m_game_vertex_id, vector():set(0, 0, 0))
+	return true
+end
+
+-------------------------------------------------------------------------------
+-- icons
+-------------------------------------------------------------------------------
+G.getSenderSmsIcon = function(faction) return "ui_icon_news_" .. (type(faction) == "string" and faction or "stalker") end
+G.getSenderPdaIcon = function(faction, smart)
+	if faction == nil or faction == "nil" or faction == "none" then return "circle_none_" .. utils.get_smart_type_name(smart) end
+	return "circle_" .. faction
+end
+
+-------------------------------------------------------------------------------
+-- time events: a failing one is reported and dropped, the rest of the queue goes on
+-------------------------------------------------------------------------------
+local function guarded(f)
+	return function(...)
+		local ok, r = pcall(f, ...)
+		if ok then return r end
+		war_events.log_error("time event", r)
+		return true
+	end
+end
+local ix_create = CreateTimeEvent
+G.CreateTimeEvent = function(ev, act, t, f, ...)
+	if ev == nil or act == nil or not t or not f then
+		printf("! CreateTimeEvent: bad call %s %s", ev, act)
+		return
+	end
+	return ix_create(ev, act, t, guarded(f), ...)
+end
+
+local calls = {}
+local ix_add, ix_remove = AddUniqueCall, RemoveUniqueCall
+G.AddUniqueCall = function(f)
+	calls[f] = calls[f] or guarded(f)
+	return ix_add(calls[f])
+end
+G.RemoveUniqueCall = function(f) return ix_remove(calls[f] or f) end
+
+-------------------------------------------------------------------------------
+-- settings files: lists, typed cache, reload
+-------------------------------------------------------------------------------
+local cls = ini_file_ex
+local ix_r, ix_w = cls.r_value, cls.w_value
+cls.r_value = function(self, s, k, typ, def)
+	if s == nil or k == nil then return def end
+	local v = self.cache[s .. "&" .. k]
+	if v ~= nil then return v end
+	if typ ~= 3 then return ix_r(self, s, k, typ, def) end
+	if not (self.ini:section_exist(s) and self.ini:line_exist(s, k)) then return def end
+	v = alun_utils.split(self.ini:r_string(s, k), ", ")
+	self.cache[s .. "&" .. k] = v
+	return v
+end
+cls.w_value = function(self, s, k, val, comment)
+	if s == nil or k == nil then return end
+	local key = s .. "&" .. k
+	local t = type(self.cache[key])
+	ix_w(self, s, k, val, comment)
+	if t == "number" then self.cache[key] = tonumber(val)
+	elseif t == "boolean" then self.cache[key] = tobool(val)
+	elseif t == "table" then self.cache[key] = alun_utils.split(val, ", ") end
+end
+cls.reload = function(self)
+	local root = getFS():update_path("$game_config$", "")
+	self.ini = ini_file(self.fname:sub(1, #root) == root and self.fname:sub(#root + 1) or self.fname)
+	self.cache = {}
+	self.ini:set_override_names(true)
+	self.ini:set_readonly(false)
+	self.ini:save_at_end(false)
+end
+cls.remove_line = function(self, s, k)
+	self.cache[s .. "&" .. k] = nil
+	if self.ini:section_exist(s) and self.ini:line_exist(s, k) then self.ini:remove_line(s, k) end
+end
+cls.truncate = function(self)
+	self.ini:truncate()
+	self.cache = {}
+end
+
+-------------------------------------------------------------------------------
+-- start: IX's autoloader runs every on_game_start before the simulation is built
+-------------------------------------------------------------------------------
+-- the garrisons of the level the player leaves go into their compact form
+function on_before_level_changing()
+	local id = alife() and alife():level_id()
+	if id then sim_garrison_pack.pack_level(id) end
+end
+
+local ix_start = start_game_callback
+G.start_game_callback = function()
+	war_hooks.install()
+	ixr_framework.init()
+	G.on_game_start()
+	RegisterScriptCallback("on_before_level_changing", on_before_level_changing)
+	alife_storage_manager.on_game_start()		-- the autoloader skips these two
+	ix_start()
+end
+
+-------------------------------------------------------------------------------
+-- other modules' tables
+-------------------------------------------------------------------------------
+axr_main.alife = ini_file_ex("alife.ltx", true)		-- population of the zone, set in the war options
+db.plastin = db.plastin or {}
+function db.del_stalker_by_id(id)
+	local t = db.OnlineStalkers or {}
+	for i = #t, 1, -1 do
+		if t[i] == id then return table.remove(t, i) end
+	end
+end
+
+war_events.menu_handlers()
+
+-- the class the zone's SSRS belongs to; IX registers the rest itself
+local register_classes = class_registrator.register
+class_registrator.register = function(factory)
+	register_classes(factory)
+	class_registrator.cs_register(factory, "CWeaponSSRS", "se_item.se_weapon_magazined", "WP_SSRS", "wpn_ssrs_s")
+end

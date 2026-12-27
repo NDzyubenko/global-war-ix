@@ -1,0 +1,211 @@
+-- War core: garrisons away from the player are kept as numbers (section, faction, strength, fighters)
+-- instead of real squads, which saves engine ids. They become squads when the player comes.
+
+packed_garrisons = {} -- from the save, until the board exists
+
+local SERVICE = { "_sim_squad_trader", "_sim_squad_mechanic", "_sim_squad_barmen", "_sim_squad_medic", "_sim_squad_unik",
+	"_sim_squad_explorer", "_sim_squad_leader" }
+local service = {}
+local NONE = {}
+
+local function copy(meta)
+	local r = {}
+	for i, e in ipairs(meta or NONE) do
+		r[i] = { section = e.section, faction = e.faction, power = e.power, npc_count = e.npc_count }
+	end
+	return r
+end
+
+local function board(smart_id)
+	return SIMBOARD and SIMBOARD.smarts[smart_id]
+end
+
+function is_service_section(section)
+	if type(section) ~= "string" then return false end
+	local v = service[section]
+	if v == nil then
+		v = false
+		for _, mask in ipairs(SERVICE) do
+			if string.find(section, mask, 1, true) then v = true break end
+		end
+		service[section] = v
+	end
+	return v
+end
+
+function is_combat_meta_entry(entry)
+	return type(entry) == "table" and not is_service_section(entry.section)
+end
+
+function get_meta_entries(smart_id)
+	local b = board(smart_id)
+	if not b then return packed_garrisons[smart_id] or {} end
+	if not b.meta then b.meta = {} end
+	return b.meta
+end
+
+function get_meta_count(smart_id, faction)
+	local meta = get_meta_entries(smart_id)
+	if not faction then return #meta end
+	local n = 0
+	for i = 1, #meta do
+		if meta[i].faction == faction then n = n + 1 end
+	end
+	return n
+end
+
+function get_meta_npc_count(smart_id, faction)
+	local meta, n = get_meta_entries(smart_id), 0
+	for i = 1, #meta do
+		if not faction or meta[i].faction == faction then n = n + (meta[i].npc_count or 0) end
+	end
+	return n
+end
+
+function recalc_smart_population(smart_id)
+	local b = board(smart_id)
+	if b then b.population = smart_terrain.smart_terrain_squad_count(b.squads) + #get_meta_entries(smart_id) end
+end
+
+function attach_meta_to_board_smart(smart_id)
+	local b = board(smart_id)
+	if not b then return end
+	if packed_garrisons[smart_id] then b.meta = copy(packed_garrisons[smart_id]) end
+	recalc_smart_population(smart_id)
+end
+
+local function changed(smart, entry, sign)
+	sim_offline_control.adjust_packed_counters(war_util.level_id(smart), entry.faction, sign, sign * (entry.npc_count or 0))
+	recalc_smart_population(smart.id)
+end
+
+function insert_meta_entry(smart, entry)
+	if not IsSmart(smart) or not entry.section then return false end
+	local meta = get_meta_entries(smart.id)
+	local e = { section = entry.section, faction = entry.faction, power = entry.power, npc_count = entry.npc_count }
+	meta[#meta + 1] = e
+	changed(smart, e, 1)
+	return true
+end
+
+function remove_meta_entry(smart, index)
+	if not IsSmart(smart) then return nil end
+	local entry = table.remove(get_meta_entries(smart.id), index)
+	if entry then changed(smart, entry, -1) end
+	return entry
+end
+
+function clear_meta_entries(smart)
+	if not IsSmart(smart) then return end
+	for i = #get_meta_entries(smart.id), 1, -1 do remove_meta_entry(smart, i) end
+end
+
+local function can_pack(squad, lvl)
+	return squad.registered_in_simultaion == true and squad.current_action == 1
+		and squad.smart_id and squad.smart_id == squad.current_target_id
+		and not war_util.squad_kind(squad).leader and squad:get_squad_community() ~= "monster"
+		and (squad.scripted_target == nil or squad.scripted_target == "")
+		and not (axr_companions.companion_squads and axr_companions.companion_squads[squad.id])
+		and not gm_actor_hunter.isHuntersSquad(squad)
+		and not squad.sim_combat_manager and war_util.level_id(squad) == lvl
+end
+
+function pack_level(lvl)
+	local packed = 0
+	if not lvl or not SIMBOARD then return packed end
+	local ids = {}
+	for smart_id, b in pairs(SIMBOARD.smarts) do
+		if war_util.level_id(b.smrt) == lvl then
+			for k in pairs(ids) do ids[k] = nil end
+			for id in war_util.squads_of(smart_id) do ids[#ids + 1] = id end
+			for i = 1, #ids do
+				local squad = war_util.squad_by_id(ids[i])
+				if squad and can_pack(squad, lvl) then
+					local power = sim_offline_control.ocs_power_table[squad.id] or sim_offline_control.calculate_squad_power(squad)
+					if insert_meta_entry(b.smrt, { section = squad:section_name(), faction = squad:get_squad_community(),
+						power = power, npc_count = squad:npc_count() }) then
+						sim_squad.remove_squad(squad, true)
+						packed = packed + 1
+					end
+				end
+			end
+		end
+	end
+	return packed
+end
+
+local function spawn_entry(smart, entry)
+	local faction = entry.faction
+	if not faction or faction == "" then faction = string.match(entry.section, "^(.-)_sim_squad_") or smart.owning_faction end
+	local squad = sim_squad.create_squad(smart, faction, nil, entry.section)
+	if not squad then return nil end
+	squad.current_action = 1
+	squad.current_target_id = smart.id
+	squad.assigned_target_id = smart.id
+	squad.latest_target_id = smart.id
+	squad.arrive_time = game.get_game_time()
+	sim_offline_control.ocs_power_table[squad.id] = entry.power or sim_offline_control.ocs_power_table[squad.id]
+	return squad
+end
+
+-- orders from the PDA: turn packed squads into real ones and send them. Returns their number and the first id
+function spawn_for_order_from_meta(smart, target_id, action, count_mode, faction, include_service)
+	local spawned, first = 0, nil
+	if not IsSmart(smart) then return spawned, first end
+	local meta, i = get_meta_entries(smart.id), 1
+	while i <= #meta do
+		local e = meta[i]
+		if (not faction or e.faction == faction) and (include_service or not is_service_section(e.section)) then
+			local squad = spawn_entry(smart, e)
+			if not squad then break end
+			remove_meta_entry(smart, i)
+			if target_id then sim_squad.set_target(squad, target_id) end
+			spawned, first = spawned + 1, first or squad.id
+			if count_mode == "One" then break end
+		else
+			i = i + 1
+		end
+	end
+	return spawned, first
+end
+
+function unpack_level(lvl)
+	local n = 0
+	for smart_id, b in pairs(SIMBOARD.smarts) do
+		local meta = b.meta
+		if meta and #meta > 0 and war_util.level_id(b.smrt) == lvl then
+			while #meta > 0 and spawn_entry(b.smrt, meta[1]) do
+				remove_meta_entry(b.smrt, 1)
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
+local function save_state(m_data)
+	local r = {}
+	for smart_id, b in pairs(SIMBOARD and SIMBOARD.smarts or NONE) do
+		if b.meta and #b.meta > 0 then r[smart_id] = copy(b.meta) end
+	end
+	m_data.packed_garrisons = r
+	m_data.packed_squads_on_level, m_data.packed_npc_on_level = nil, nil
+end
+
+local function load_state(m_data)
+	packed_garrisons = m_data.packed_garrisons or {}
+	m_data.packed_garrisons = nil
+end
+
+local function actor_on_first_update()
+	for smart_id in pairs(packed_garrisons) do attach_meta_to_board_smart(smart_id) end
+	packed_garrisons = {}
+	unpack_level(alife():level_id())
+	sim_offline_control.rebuild_packed_counters()
+end
+
+function on_game_start()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+end

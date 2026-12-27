@@ -167,7 +167,8 @@ void CUIGameCustom::Render()
 			UIMainIngameWnd->Draw();
 	}
 
-	if (psHUD_Flags.is(HUD_DRAW))
+	// [GW compat] the inventory with weapon cards has gaps: the news would show through in pieces
+	if (psHUD_Flags.is(HUD_DRAW) && !(m_gw_menus[1] && m_gw_menus[1]->IsShown()))
 		m_pMessagesWnd->Draw();
 
 	DoRenderDialogs();
@@ -271,8 +272,21 @@ void CUIGameCustom::OnInventoryAction(PIItem item, u16 action_type)
 extern CUISequencer* g_tutorial;
 extern CUISequencer* g_tutorial2;
 
+void CUIGameCustom::GwUseMenu(bool inventory)
+{
+	CUIActorMenu* menu = m_gw_menus[inventory && m_gw_menus[1] ? 1 : 0];
+	if (menu == m_ActorMenu)
+		return;
+	if (m_ActorMenu->IsShown())
+		m_ActorMenu->HideDialog();
+	m_ActorMenu = menu;
+}
+
 bool CUIGameCustom::ShowActorMenu()
 {
+	if (m_ActorMenu && !m_ActorMenu->IsShown())
+		GwUseMenu(true);
+
 	if (m_ActorMenu)
 	{
 		if (m_ActorMenu->IsShown())
@@ -409,6 +423,7 @@ void  CUIGameCustom::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOt
 	//.	if( MainInputReceiver() )	return;
 	if (m_ActorMenu)
 	{
+		GwUseMenu(false);
 		m_ActorMenu->SetActor(pActorInv);
 		m_ActorMenu->SetPartner(pOtherOwner);
 
@@ -432,6 +447,7 @@ void  CUIGameCustom::StartUpgrade(CInventoryOwner* pActorInv, CInventoryOwner* p
 
 	if (m_ActorMenu)
 	{
+		GwUseMenu(false);
 		m_ActorMenu->SetActor(pActorInv);
 		m_ActorMenu->SetPartner(pMech);
 
@@ -484,6 +500,7 @@ bool CUIGameCustom::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pO
 
 	if (m_ActorMenu)
 	{
+		GwUseMenu(false);
 		m_ActorMenu->SetActor(pActorInv);
 		m_ActorMenu->SetPartner(pOtherOwner);
 
@@ -515,6 +532,7 @@ bool CUIGameCustom::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox
 	VERIFY(pBox);
 	if (m_ActorMenu)
 	{
+		GwUseMenu(false);
 		m_ActorMenu->SetActor(pActorInv);
 		m_ActorMenu->SetInvBox(pBox);
 
@@ -538,7 +556,9 @@ void CUIGameCustom::UnLoad()
 {
 	xr_delete					(m_msgs_xml);
 	xr_delete					(m_pgameCaptions);
-	xr_delete					(m_ActorMenu);
+	m_ActorMenu					= nullptr;
+	xr_delete					(m_gw_menus[0]);
+	xr_delete					(m_gw_menus[1]);
 	xr_delete					(m_InventoryMenu);
 	xr_delete					(m_CarBodyMenu);
 	xr_delete					(m_TradeMenu);
@@ -567,6 +587,10 @@ void CUIGameCustom::Load()
 		if (inventoryXml.Load(CONFIG_PATH, UI_PATH, "actor_menu.xml"))
 		{
 			m_ActorMenu				= new CUIActorMenu		();
+			m_gw_menus[0]			= m_ActorMenu;
+			CUIXml gwXml;
+			if (gwXml.Load(CONFIG_PATH, UI_PATH, "gw_inventory.xml"))
+				m_gw_menus[1]		= new CUIActorMenu		("gw_inventory.xml");
 		}
 		else
 		{
@@ -639,7 +663,9 @@ void CUIGameCustom::ReloadGamepadLegends()
 	// Inventory
 	if (m_ActorMenu)
 	{
-		m_ActorMenu->ReloadGamepadLegend();
+		m_gw_menus[0]->ReloadGamepadLegend();
+		if (m_gw_menus[1])
+			m_gw_menus[1]->ReloadGamepadLegend();
 	}
 	if (m_CarBodyMenu)
 	{

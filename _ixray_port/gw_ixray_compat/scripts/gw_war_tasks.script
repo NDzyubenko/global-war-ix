@@ -1,0 +1,325 @@
+-- [GW compat] Tasks from the leader of the actor's faction (PDA task + news), one at a time:
+--   capture  - take an enemy point near you before the time runs out;
+--   hold     - keep one of your points near the front for some hours;
+--   kill     - kill the leader of an enemy faction.
+-- Reward: money and fresh squads of your faction. Settings: configs\misc\gw_war_plus.ltx [tasks].
+
+local IGNORED = { none = true, trader = true, monster = true, zombied = true }
+local state = {}           -- { kind, target, deadline, id, next_at }
+local next_tick = 0
+local cfg
+local serial = 0
+
+local function T(id) return game.translate_string(id) end
+local function now_ms() return game.time() end
+local function H(h) return h * 3600000 end
+
+local function settings()
+	if cfg then return cfg end
+	local ini = ini_file("misc\\gw_war_plus.ltx")
+	local function num(k, d) return ini and ini:section_exist("tasks") and ini:line_exist("tasks", k) and ini:r_float("tasks", k) or d end
+	cfg = {
+		enabled = num("enabled", 1) ~= 0,
+		pause_h = num("pause_hours", 6),
+		capture_h = num("capture_hours", 24),
+		hold_h = num("hold_hours", 12),
+		kill_h = num("kill_hours", 72),
+		reward = { capture = num("reward_capture", 25000), hold = num("reward_hold", 15000), kill = num("reward_kill", 60000) },
+		squads = math.floor(num("reward_squad", 1)),
+	}
+	return cfg
+end
+
+local function level_of(obj)
+	return obj and obj.m_game_vertex_id and game_graph():vertex(obj.m_game_vertex_id):level_id()
+end
+
+local function enemy(f)
+	return f and not IGNORED[f] and f ~= sim_brain.actor_faction
+end
+
+local function issuer()
+	local af = sim_brain.actor_faction
+	if gw_faction_switch and gw_faction_switch.actor_leads(af) then return T("st_gw_task_issuer_hq") end
+	return gm_faction_leaders.getLeaderName(af) or T("st_gw_task_issuer_hq")
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- picking a task
+
+local function pick_capture()
+	local se = alife():actor()
+	local lvl = level_of(se)
+	local best, bd
+	local others = {}
+	for _, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		if s and enemy(s.owning_faction) then
+			if level_of(s) == lvl then
+				local d = s.position:distance_to_sqr(se.position)
+				if not bd or d < bd then best, bd = s, d end
+			else
+				others[#others + 1] = s
+			end
+		end
+	end
+	-- nothing to take here: a point on another level, with twice the time
+	local hours = settings().capture_h
+	if not best and #others > 0 then best, hours = others[math.random(#others)], hours * 2 end
+	return best and { kind = "capture", target = best.id, deadline = now_ms() + H(hours) }
+end
+
+local function pick_hold()
+	local se = alife():actor()
+	local lvl = level_of(se)
+	local af = sim_brain.actor_faction
+	-- the own point closest to an enemy point, on the actor's level first, then on any level
+	local by_level = {}
+	for _, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		local l = s and level_of(s)
+		if l then
+			by_level[l] = by_level[l] or { own = {}, foes = {} }
+			if s.owning_faction == af then table.insert(by_level[l].own, s)
+			elseif enemy(s.owning_faction) then table.insert(by_level[l].foes, s) end
+		end
+	end
+	local function front(l)
+		local g = by_level[l]
+		if not g or #g.own == 0 or #g.foes == 0 then return nil end
+		local b, bd
+		for _, s in ipairs(g.own) do
+			for _, e in ipairs(g.foes) do
+				local d = s.position:distance_to_sqr(e.position)
+				if not bd or d < bd then b, bd = s, d end
+			end
+		end
+		return b
+	end
+	local best = front(lvl)
+	if not best then
+		local cand = {}
+		for l, _ in pairs(by_level) do local b = front(l); if b then cand[#cand + 1] = b end end
+		if #cand > 0 then best = cand[math.random(#cand)] end
+	end
+	return best and { kind = "hold", target = best.id, deadline = now_ms() + H(settings().hold_h) }
+end
+
+local function leader_squad(faction)
+	for id, _ in pairs(sim_tables.registered_squads and sim_tables.registered_squads[faction] or {}) do
+		local sq = alife_object(id)
+		if IsSquad(sq) and IsLeaderSquad(sq) and sq:get_squad_community() == faction then return sq end
+	end
+end
+
+local function pick_kill()
+	local cand = {}
+	for _, t in pairs(SIMBOARD.smarts) do
+		local f = t.smrt and t.smrt.owning_faction
+		if enemy(f) and not cand[f] then
+			local l = ui_pda_factions_tab.leaders and ui_pda_factions_tab.leaders[f]
+			if not (l and l.dead) then cand[f] = true end
+		end
+	end
+	local list = {}
+	for f, _ in pairs(cand) do list[#list + 1] = f end
+	if #list == 0 then return nil end
+	local f = list[math.random(#list)]
+	return { kind = "kill", target = f, deadline = now_ms() + H(settings().kill_h) }
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- PDA task
+
+local function target_name(st)
+	if st.kind == "kill" then return ui_mm_faction_editor.GetName(st.target) end
+	local s = alife_object(st.target)
+	return s and game.translate_string(s:name()) or "?"
+end
+
+local function hours_left(st)
+	return math.max(0, math.ceil((st.deadline - now_ms()) / 3600000))
+end
+
+local function texts(st)
+	local name = target_name(st)
+	local title = string.format(T("st_gw_task_" .. st.kind .. "_title"), name)
+	local descr = string.format(T("st_gw_task_" .. st.kind .. "_descr"), issuer(), name, hours_left(st))
+	return title, descr
+end
+
+local ICONS = { capture = "ui_inGame2_Odin_vistrel", hold = "ui_inGame2_D_gonets_pravosudiya", kill = "ui_inGame2_achi_kill_1_leaders" }
+
+local function map_target(st)
+	if st.kind == "kill" then
+		local sq = leader_squad(st.target)
+		return sq and sq.id
+	end
+	return st.target
+end
+
+local function give(st)
+	serial = serial + 1
+	st.id = "gw_war_task_" .. tostring(math.floor(now_ms() / 1000)) .. "_" .. serial
+	local t = CGameTask()
+	t:set_id(st.id)
+	t:set_type(task.additional)
+	local title, descr = texts(st)
+	t:set_title(title)
+	t:set_description(descr)
+	t:set_priority(50)
+	t:set_icon_name(ICONS[st.kind])
+	t:add_complete_func("gw_war_tasks.task_complete")
+	t:add_fail_func("gw_war_tasks.task_fail")
+	local mt = map_target(st)
+	if mt then
+		t:set_map_location("secondary_task_location")
+		t:set_map_object_id(mt)
+	end
+	db.actor:give_task(t, 0, false, 0)
+	state = st
+	utils.news(T("st_gw_task_news_title"), string.format(T("st_gw_task_news_given"), issuer(), title))
+	log1(string.format("[GW compat] task %s: %s %s", st.id, st.kind, tostring(st.target)))
+end
+
+local function reward(st)
+	local c = settings()
+	local money = c.reward[st.kind] or 0
+	if money > 0 then
+		db.actor:give_money(money)
+		pcall(news_manager.relocate_money, db.actor, "in", money)
+	end
+	local af = sim_brain.actor_faction
+	local smart = st.kind ~= "kill" and alife_object(st.target)
+	if not (smart and smart.owning_faction == af) then
+		-- nearest own point to the actor
+		local se, bd = alife():actor(), nil
+		smart = nil
+		for _, t in pairs(SIMBOARD.smarts) do
+			local s = t.smrt
+			if s and s.owning_faction == af and level_of(s) == level_of(se) then
+				local d = s.position:distance_to_sqr(se.position)
+				if not bd or d < bd then smart, bd = s, d end
+			end
+		end
+	end
+	local n = 0
+	if smart then
+		for _ = 1, c.squads do
+			if sim_squad.create_squad(smart, af, smart, nil, nil, 1) then n = n + 1 end
+		end
+	end
+	utils.news(T("st_gw_task_news_title"), string.format(T("st_gw_task_news_done"), money, n))
+end
+
+-- called by the engine for the active task
+function task_complete(id)
+	local st = state
+	if not (st and st.id == id) then return false end
+	local af = sim_brain.actor_faction
+	local done = false
+	if st.kind == "capture" then
+		local s = alife_object(st.target)
+		done = s and s.owning_faction == af
+	elseif st.kind == "hold" then
+		local s = alife_object(st.target)
+		done = s and s.owning_faction == af and now_ms() >= st.deadline
+	elseif st.kind == "kill" then
+		local l = ui_pda_factions_tab.leaders and ui_pda_factions_tab.leaders[st.target]
+		done = l and l.dead or false
+	end
+	if done then
+		reward(st)
+		state = { next_at = now_ms() + H(settings().pause_h) }
+		return true
+	end
+	return false
+end
+
+function task_fail(id)
+	local st = state
+	if not (st and st.id == id) then return false end
+	local failed = false
+	if st.kind == "hold" then
+		local s = alife_object(st.target)
+		failed = not (s and s.owning_faction == sim_brain.actor_faction)
+	else
+		failed = now_ms() > st.deadline
+	end
+	if failed then
+		utils.news(T("st_gw_task_news_title"), T("st_gw_task_news_failed"))
+		state = { next_at = now_ms() + H(settings().pause_h) }
+		return true
+	end
+	return false
+end
+
+------------------------------------------------------------------------------------------------------------------------
+
+function new_task(kind)
+	local pickers = { capture = pick_capture, hold = pick_hold, kill = pick_kill }
+	local order = kind and { kind } or { "capture", "hold", "kill" }
+	if not kind then
+		for i = #order, 2, -1 do local j = math.random(i); order[i], order[j] = order[j], order[i] end
+	end
+	for _, k in ipairs(order) do
+		local st = pickers[k]()
+		if st then give(st) return st end
+	end
+end
+
+local function tick()
+	if not settings().enabled then return end
+	if state.id then
+		-- refresh "hours left" in the PDA
+		local t = db.actor:get_task(state.id, true)
+		if t then
+			local title, descr = texts(state)
+			t:set_description(descr)
+		else
+			state = { next_at = now_ms() + H(settings().pause_h) }
+		end
+		return
+	end
+	if gw_faction_switch and gw_faction_switch.war_over() then return end
+	if state.next_at and now_ms() < state.next_at then return end
+	if not new_task() then state = { next_at = now_ms() + H(1) } end
+end
+
+local function actor_on_update()
+	local tg = time_global()
+	if tg < next_tick then return end
+	if next_tick == 0 then next_tick = tg + 30000 return end
+	next_tick = tg + 20000
+	if not (sim_brain.actor_faction and SIMBOARD and SIMBOARD.smarts and db.actor) then return end
+	local ok, err = pcall(tick)
+	if not ok then log1("! [GW compat] tasks: " .. tostring(err)) end
+end
+
+local function save_state(m_data)
+	m_data.gw_war_tasks = { kind = state.kind, target = state.target, deadline = state.deadline, id = state.id, next_at = state.next_at }
+end
+
+local function load_state(m_data)
+	local d = type(m_data.gw_war_tasks) == "table" and m_data.gw_war_tasks or {}
+	state = {}
+	if type(d.next_at) == "number" then state.next_at = d.next_at end
+	if (d.kind == "capture" or d.kind == "hold" or d.kind == "kill") and type(d.deadline) == "number" and type(d.id) == "string"
+		and (type(d.target) == "number" or type(d.target) == "string") then
+		state.kind, state.target, state.deadline, state.id = d.kind, d.target, d.deadline, d.id
+	end
+end
+
+function on_game_start()
+	cfg = nil
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	-- load_state fires while the save is read, before scripts register: read the stored table once the actor is in
+	RegisterScriptCallback("actor_on_first_update", function()
+		local ok, st = pcall(alife_storage_manager.get_state)
+		if ok and type(st) == "table" then load_state(st) end
+	end)
+end
+
+function debug_tick() return tick() end

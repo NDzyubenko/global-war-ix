@@ -12,6 +12,7 @@
 #include "first_bullet_controller.h"
 
 #include "CameraRecoil.h"
+#include "GwWeaponMods.h"
 #include "Actor.h"
 #include "script_game_object.h"
 #include "Scope.h"
@@ -208,6 +209,8 @@ public:
 	bool AllowSafemode() const;
 
 	bool Allow3DScopes() const;
+	bool GwScopeModel();
+	bool GwScopeZoomable();
 	virtual bool UseScopeTexture();
 
 		struct SRecoilPoint {
@@ -229,6 +232,80 @@ public:
 		SRecoilPattern* m_current_pattern = nullptr;
 
 		void LoadRecoilPatterns(const char* section);
+
+		// [GW compat] climb-and-control recoil of the player's weapon
+		SGwRecoil m_gw_recoil;
+		float m_gw_recoil_base[2] = { 0.f, 0.f };	// legacy recoil before upgrades: hip, aim
+		float m_gw_pattern_base[2] = { 0.f, 0.f };	// the same for the pattern recoil STCoP upgrades change
+		Fvector m_gw_kick_pos = { 0.f, 0.f, 0.f }, m_gw_kick_pos_vel = { 0.f, 0.f, 0.f };
+		Fvector m_gw_kick_rot = { 0.f, 0.f, 0.f }, m_gw_kick_rot_vel = { 0.f, 0.f, 0.f };
+		bool GwRecoilActive();
+		float GwRecoilFactor();						// upgrades, addons, stance
+		void GwKick(CRandom& rnd);
+		void GwUpdateKick(Fmatrix& trans);
+
+		// [GW compat] reflex sights: the wheel changes the reticle while aiming
+		shared_str m_gw_reflex_hud;
+		int* m_gw_reflex = nullptr;					// console value of this kind of sight, null - not a reflex sight
+		struct SGwScope
+		{
+			shared_str Hud;
+			int Power = 0;			// 3, 4, 6 (3 to 6 with the wheel), 0 - not a sight of ours
+			float Fov = 20.f;
+			float Radius = 0.27f;		// of the glass, parts of the screen height
+		};
+		SGwScope m_gw_scope;
+		float m_gw_scope_power = 6.f;
+		const SGwScope& GwScope();
+		float GwScopeFov(float power) const;
+		bool GwScopeStep(int step);
+		int* GwReflex();
+		bool GwSwitchReticle(bool colour);
+		void GwUpdateReticle();
+
+		// [GW compat] quick aiming: the way from the old to the new position of the weapon takes a fixed time
+		Fvector m_gw_aim_from[2] = {};
+		int m_gw_aim_idx = -1;
+		float m_gw_aim_t = 1.f;
+		float GwAimTime() const;
+
+		// [GW compat] modules (GwWeaponMods.cpp)
+		SGwModEffects m_gw_mods;
+		shared_str m_gw_mod_line;
+		bool m_gw_mod_line_ready = false;
+		const char* GwModLine();
+		bool GwModSlotExists(int slot);
+		shared_str GwModule(int slot) const;		// section of the installed one, empty - none
+		bool GwModFits(const char* section);
+		void GwModsRefresh();
+		void GwModInstall(const shared_str& section);
+		void GwSyncAddons();
+		bool GwModAttach(const char* section);
+		bool GwModDetach(const char* section, bool spawn);
+		virtual void GwResizeMagazine(int delta);
+		// what is seen of them: [0] - on the model lying about or carried by others, [1] - in the player's hands
+		struct SGwModShow
+		{
+			struct SPart { IRenderVisual* Visual; u16 Bone; Fmatrix Place, Final; };
+			struct SMag { u16 Bone; Fmatrix Stretch, Done; xr_vector<u16> Kin; };
+			shared_str Model;
+			bool Ready = false;
+			u16 Bone = BI_NONE, GripBone = BI_NONE;		// a pump takes the grip along
+			xr_vector<SPart> Parts;
+			xr_vector<SMag> Mags;
+			Fvector Muzzle = {};
+			bool HasMuzzle = false;
+			bool Back = false;
+			int Hold = 0;			// how the left hand takes the grip module: 0 - as it did, 1 - round it, 2 - from below
+			Fvector Grip = {};
+		};
+		SGwModShow m_gw_mod_show[2];
+		void GwModShowClear();
+		void GwModShowBuild(SGwModShow& show, const shared_str& model, IKinematics* gun);
+		void GwModShowMags(bool hud, const shared_str& model, IKinematics* gun);		// before the gun is drawn
+		void GwModShowRender(bool hud, IKinematics* gun, const Fmatrix& xform);			// after
+		int GwGripFrame(IKinematics* gun, const Fmatrix& xform, Fmatrix& grip) const;		// top of the grip module in the world
+		virtual void on_renderable_Render();
 		void ApplyPattern();
 		void StopPattern();
 		// для доступа к паттерну отдачи

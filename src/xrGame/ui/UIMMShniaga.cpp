@@ -63,6 +63,11 @@ void CUIMMShniaga::InitShniaga(CUIXml& xml_doc, const char* path)
 	xr_strconcat(_path,path,":shniaga:magnifire");
 	CUIXmlInit::InitStatic(xml_doc, _path,0,m_magnifier); 
 	m_mag_pos				= m_magnifier->GetWndPos().x;
+	// [GW] magnify="0": the chosen line is only marked by the picture, without the lens
+	if (!xml_doc.ReadAttribInt(_path, 0, "magnify", 1))
+	{
+		m_magnifier->ResetPPMode();
+	}
 	xr_strconcat(_path,path,":shniaga");
 	CUIXmlInit::InitStatic(xml_doc, _path,0,m_shniaga);
 
@@ -131,6 +136,10 @@ void CUIMMShniaga::CreateList(xr_vector<CUIStatic*>& lst, CUIXml& xml_doc, const
 	CUIXmlInit::InitFont			(xml_doc, path, 0, color, pF);
 	R_ASSERT						(pF);
 
+	// [GW] align="l" with a shift of the text
+	const bool LeftAlign			= xr_strcmp(xml_doc.ReadAttrib(path, 0, "align", "c"), "l") == 0;
+	const float TextShift			= xml_doc.ReadAttribFlt(path, 0, "text_x", 0.f);
+
 	int nodes_num					= xml_doc.GetNodesNum(path, 0, "btn");
 
 	XML_NODE* tab_node				= xml_doc.NavigateToNode(path,0);
@@ -152,7 +161,11 @@ void CUIMMShniaga::CreateList(xr_vector<CUIStatic*>& lst, CUIXml& xml_doc, const
 
 //.		st->SetTextOffset			(0, (button_height-font_height)/2.0f);
 		st->SetTextColor			(color);
-		st->SetTextAlignment		(CGameFont::alCenter);
+		st->SetTextAlignment		(LeftAlign ? CGameFont::alLeft : CGameFont::alCenter);
+		if (LeftAlign)
+		{
+			st->SetTextOffset		(TextShift, 0.f);
+		}
 		st->SetVTextAlignment		(valCenter);
 		st->SetWindowName			(xml_doc.ReadAttrib("btn", i, "name"));
 		st->SetMessageTarget		(this);

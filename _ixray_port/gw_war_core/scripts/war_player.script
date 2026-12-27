@@ -1,0 +1,115 @@
+--[[
+	What the war keeps about the player, on top of IX's bind_stalker: name, portrait, sector, names of the leaders,
+	and the rules of the game chosen at its start.
+]]
+
+-- rules in the save: field of the binder = option, default. "%s" = one value for every faction
+local RULES = {
+	events_without_player = { "enable_events_without_player", false },
+	events_with_azazel_mode = { "enable_events_with_azazel_mode", true },
+	leader_events = { "leaders_faction_%s_bahavior", "none" },
+	faction_tactics = { "behavior_%s", "proffi" },
+	faction_respawn = { "enable_respawn_%s", true },
+	respawn_factions = { "enable_respawn_factions", true },
+	change_beh_factions = { "enable_change_beh_factions", true },
+}
+
+local function option(name, def)
+	return axr_main.config:r_value("mm_options", name, type(def) == "boolean" and 1 or 0, def)
+end
+
+-- a rule the save does not know yet comes from the options
+local function fill_rules(b)
+	for field, o in pairs(RULES) do
+		if o[1]:find("%s", 1, true) then
+			local t = b[field] or {}
+			for _, f in ipairs(sim_tables.factions) do
+				if f ~= "monster" and t[f] == nil then t[f] = option(o[1]:gsub("%%s", f), o[2]) end
+			end
+			b[field] = t
+		elseif b[field] == nil then
+			b[field] = option(o[1], o[2])
+		end
+	end
+end
+
+local function set_sector_faction(b) b.sector_faction = b.sector and b.sector:match("^vs_(.+)$") or nil end
+
+-- the war's part of the player's packet: saves of GW have it, the order must not change
+local function write(b, p)
+	p:w_u16(#b.leaders_tbl)
+	for _, l in ipairs(b.leaders_tbl) do
+		p:w_stringZ(l.faction)
+		p:w_stringZ(l.leader_name)
+	end
+	p:w_stringZ(b.leaders)
+	p:w_stringZ(b.character_icon)
+	p:w_stringZ(b.actor_name)
+	set_sector_faction(b)
+	p:w_stringZ(b.sector)
+end
+local function read(b, p)
+	b.leaders_tbl = {}
+	for i = 1, p:r_u16() do
+		local faction = p:r_stringZ()
+		b.leaders_tbl[i] = { faction = faction, leader_name = p:r_stringZ() }
+	end
+	b.leaders, b.character_icon, b.actor_name, b.sector = p:r_stringZ(), p:r_stringZ(), p:r_stringZ(), p:r_stringZ()
+	set_sector_faction(b)
+end
+
+function install()
+	local m = bind_stalker
+	local cls = m.actor_binder
+
+	local reinit, update = cls.reinit, cls.update
+	local save_state, load_state = cls.save_state, cls.load_state
+
+	-- IX closes its part of the packet with a marker: ours goes right before it
+	local marker = set_save_marker
+	m.set_save_marker = function(p, mode, check, prefix)
+		if check and prefix == "actor_binder" then
+			if mode == "save" then write(db.actor_binder, p) else read(db.actor_binder, p) end
+		end
+		return marker(p, mode, check, prefix)
+	end
+
+	-- a full collection in the very first frame may take objects the simulation still holds: later
+	m.collectgarbage = function(what)
+		if what ~= "collect" then return collectgarbage(what) end
+		CreateTimeEvent(0, "first_update_gc", 15, function() collectgarbage("collect") return true end)
+	end
+
+	cls.reinit = function(self)
+		self.leaders_tbl = self.leaders_tbl or {}
+		safe_release_manager.execute_destroy_callback()
+		reinit(self)
+	end
+
+	cls.update = function(self, delta)
+		local first = self.bCheckStart and db.actor:alive()
+		if first then fill_rules(self) end
+		update(self, delta)
+		if not first then return end
+		if type(self.start_money) == "number" then db.actor:set_money(self.start_money) end
+		if self.actor_name then db.actor:set_character_name(self.actor_name) end
+	end
+
+	cls.save_state = function(self, m_data)
+		save_state(self, m_data)
+		local s = alife_storage_manager.get_game_object_state(self.object, true).actor_binder
+		s.disable_input_time = nil
+		for field in pairs(RULES) do s[field] = self[field] end
+	end
+	cls.load_state = function(self, m_data)
+		local state = alife_storage_manager.get_game_object_state(self.object)
+		local s, icon = state and state.actor_binder, self.character_icon
+		load_state(self, m_data)
+		if not s then return end
+		self.character_icon = icon
+		for field in pairs(RULES) do self[field] = s[field] end
+		-- some old saves hold an item id here
+		local slot = tonumber(self.loaded_active_slot)
+		if not slot or slot < 0 or slot > 255 or slot % 1 ~= 0 then self.loaded_active_slot = 0 end
+	end
+end

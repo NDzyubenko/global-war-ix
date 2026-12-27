@@ -1,0 +1,163 @@
+--[[
+	Relations of factions that change during the war and live in the save, on top of IX's game_relations.
+	Everything is kept for both sides and for the player's twin of each faction ("actor_<faction>").
+]]
+
+local LIMIT = 5000
+local CUSTOM = "creatures\\game_relations_custom.ltx"		-- written by the faction editor
+
+local function key(a, b) return "drx_df_" .. a .. "_" .. b .. "_relations" end
+local function clear(f) return f ~= nil and f ~= "none" end
+
+-- a, b and their player's twins; with_twins adds the pair of both twins
+local function each_pair(a, b, f, with_twins)
+	f(a, b) f(b, a)
+	f("actor_" .. a, b) f(b, "actor_" .. a)
+	f(a, "actor_" .. b) f("actor_" .. b, a)
+	if with_twins then f("actor_" .. a, "actor_" .. b) f("actor_" .. b, "actor_" .. a) end
+end
+
+local function custom_ini() return config_file_exists(CUSTOM) and ini_file(CUSTOM) or nil end
+
+local function each_custom(f)
+	local ini = custom_ini()
+	if not ini then return end
+	ini:section_for_each(function(a)
+		if not a or a == "" then return end
+		for i = 0, ini:line_count(a) - 1 do
+			local _, b, v = ini:r_line(a, i, "", "")
+			v = tonumber(v)
+			if b and b ~= "" and v then f(a, b, v) end
+		end
+	end)
+end
+
+-- before a game starts: what the relations are going to be
+function expected(a, b)
+	if not (clear(a) and clear(b)) then return end
+	local ini = custom_ini()
+	local v = ini and (tonumber(ini:r_string_ex(a, b)) or tonumber(ini:r_string_ex(b, a)))
+	return v or relation_registry.community_default_relation and relation_registry.community_default_relation(a, b) or 0
+end
+
+function overlay(tbl)
+	each_custom(function(a, b, v)
+		if not tbl[a] then return end
+		tbl[a][b], tbl[a]["actor_" .. b] = v, v
+		if tbl[b] then tbl[b][a], tbl[b]["actor_" .. a] = v, v end
+	end)
+end
+
+local function set_and_save(a, b, value)
+	game_relations.set_factions_community_num(a, b, value)
+	if not (db.actor and clear(a) and clear(b)) then return end
+	alun_utils.save_var(db.actor, key(a, b), value)
+	alun_utils.save_var(db.actor, key(b, a), value)
+end
+
+-------------------------------------------------------------------------------
+local function news(a, b, before, now)
+	local m = game_relations
+	local friends, enemies = m.FRIENDS, m.ENEMIES
+	local tail, icon, head
+	if before > enemies and now <= enemies then tail, icon = "st_gr_txt_3", "patriarch"
+	elseif before < friends and now >= friends then tail, icon = "st_gr_txt_4", "completionist"
+	elseif before >= friends and now < friends and now > enemies then tail, icon, head = "st_gr_txt_5", "silver_or_lead", "st_gr_txt_2"
+	elseif before <= enemies and now < friends and now > enemies then tail = "st_gr_txt_6"
+	else return end
+	local name = ui_mm_faction_editor.GetName
+	news_manager.send_tip(db.actor, (head and GetString(head) .. " " or "") .. name(a) .. " " .. GetString("st_gr_txt_1")
+		.. " " .. name(b) .. " " .. GetString(tail), nil, icon, nil, nil)
+	-- the player's own record with the other side starts anew
+	local mine = utils.actor_base_faction()
+	local other = mine == a and b or mine == b and a
+	if other then relation_registry.set_community_goodwill(other, db.actor:id(), 0) end
+end
+
+local function change(a, b, delta)
+	local get = game_relations.get_factions_community
+	local there, back = get(a, b) or 0, get(b, a) or 0
+	local before = math.abs(back) > math.abs(there) and back or there
+	local now = math.max(-LIMIT, math.min(LIMIT, before + delta))
+	each_pair(a, b, function(x, y) set_and_save(x, y, now) end)
+	news(a, b, before, now)
+end
+
+local function restore()
+	each_custom(function(a, b, v)
+		game_relations.set_factions_community_num(a, b, v)
+		game_relations.set_factions_community_num(b, a, v)
+	end)
+	local list = sim_tables.factions
+	for i = 1, #list do
+		for j = i + 1, #list do
+			each_pair(list[i], list[j], function(a, b)
+				local v = alun_utils.load_var(db.actor, key(a, b), nil)
+				if v then game_relations.set_factions_community_num(a, b, v) end
+			end, true)
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+local function peaceful(squad)
+	return squad and IsSquad(squad) and sim_tables.ignore[squad:section_name()] or false
+end
+local function hostile(relation) return relation == "enemy" or tonumber(relation) == -1000 end
+
+-- a squad the war keeps out of any fight is neutral to everybody
+local function neutral_squads(m)
+	local function unless(name, squad_of, answer)
+		local old = m[name]
+		m[name] = function(a, b, ...)
+			if peaceful(squad_of(a, b)) then return answer end
+			return old(a, b, ...)
+		end
+	end
+	unless("get_npcs_relation", function(npc) return npc and get_object_squad(npc) end, 0)
+	unless("get_squad_goodwill_to_actor_by_id", function(id) return alife_object(id) end, "neutral")
+	unless("get_squad_relation_to_actor_by_id", function(id) return alife_object(id) end, "neutral")
+	unless("get_squad_goodwill_to_actor", function(name) return get_story_squad(name) end, "neutral")
+	unless("check_all_squad_members", function(name, relation) return hostile(relation) and get_story_squad(name) end, false)
+end
+
+function install()
+	local m = game_relations
+
+	local get, set, change_num = m.get_factions_community, m.set_factions_community_num, m.change_factions_community_num
+	m.get_factions_community = function(a, b) if clear(a) and clear(b) then return get(a, b) end end
+	m.set_factions_community_num = function(a, b, v) if clear(a) and clear(b) then set(a, b, v) end end
+	m.change_factions_community_num = function(f, id, d) if clear(f) and id ~= nil then change_num(f, id, d) end end
+	m.set_factions_community_num_save = set_and_save
+	m.set_factions_community = function(a, b, v)
+		set_and_save(a, b, tonumber(v) or v == "enemy" and -LIMIT or v == "friend" and LIMIT or 0)
+	end
+	m.change_relation = change
+	m.change_relation_with_save = function(a, b, v) each_pair(a, b, function(x, y) set_and_save(x, y, v) end, true) end
+
+	m.is_faction_not_enemy_to_actor = function(f)
+		return clear(f) and db.actor ~= nil and relation_registry.community_relation(f, character_community(db.actor)) > -500
+	end
+	m.is_factions_neutrals = function(a, b)
+		local r = m.get_factions_community(a, b)
+		return r ~= nil and r >= 0 and r <= m.FRIENDS
+	end
+
+	local set_npcs = m.set_npcs_relation
+	m.set_npcs_relation = function(a, b, v) if a and b and IsStalker(a) and IsStalker(b) then set_npcs(a, b, v) end end
+
+	m.set_squad_actor_relation = function(s, relation)
+		local squad = s and alife_object(s.id)
+		if not IsSquad(squad) then return end
+		local list = sim_tables.registered_squads[squad:get_squad_community()]
+		if list and list[squad.id] then list[squad.id].relation = relation end
+		if not db.actor then return end
+		for k in squad:squad_members() do
+			local npc = db.storage[k.id] and db.storage[k.id].object
+			if npc and IsStalker(npc) then npc:force_set_goodwill(relation, db.actor) end
+		end
+	end
+	neutral_squads(m)
+end
+
+function on_game_start() RegisterScriptCallback("on_game_load", restore) end

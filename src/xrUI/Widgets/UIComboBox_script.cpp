@@ -54,6 +54,7 @@ void CUIComboBox::script_register(lua_State *L)
 		.def("SetHighlighted",		&CUIComboBox::SetHighlighted)
 		.def("GetSize",				&CUIComboBox::GetSize)
 		.def("SetItemIDX",			&CUIComboBox::SetItemIDX)
+		.def("SetCurrentID",		&CUIComboBox::SetItemIDX)	// [GW compat] the old name, used by the faction editor
 
 	];
 }

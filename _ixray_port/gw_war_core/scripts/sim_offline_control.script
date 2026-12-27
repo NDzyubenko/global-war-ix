@@ -1,0 +1,253 @@
+-- War core: strength of squads and what happens to them away from the player:
+-- which level each is on, meeting enemies on the way, attacks on packed garrisons.
+
+specified_power_add = {}   -- squad id -> bonus from dialogs
+ocs_power_table = {}       -- squad id -> strength
+squads_by_level = {}       -- level id -> { squad id = true }
+packed_squads_on_level = {}
+packed_npc_on_level = {}
+
+local SCAN_EVERY_MS = 1500
+local MEET_DIST, MONSTER_DIST = 75, 30
+local ROUGH_DIST_SQR = (MEET_DIST + 35) ^ 2 -- the remembered places may be a few seconds old
+
+local places = {}          -- squad id -> last seen { x, y, z, faction, away }
+local next_scan = {}
+local rank_bonus = {}
+local estimates = {}
+
+local function bonus_of_rank(faction, section)
+	local key = faction .. "|" .. section
+	local b = rank_bonus[key]
+	if not b then
+		b = 0
+		for name, value in pairs(faction ~= "monster" and sim_tables.rank_power or {}) do
+			if string.find(section, name, 1, true) then b = b + value end
+		end
+		rank_bonus[key] = b
+	end
+	return b
+end
+
+local function base_power(faction, section, npc_count)
+	local p = 15 + npc_count * 2 + bonus_of_rank(faction, section) + (ui_mm_faction_editor.GetFactionBoost(faction) or 0)
+	if war_util.section_kind(section).leader then p = p + (ui_mm_faction_editor.GetFactionLeaderBoost(faction) or 0) end
+	return p
+end
+
+function calculate_squad_power(squad)
+	local faction = squad:get_squad_community()
+	if not faction then return 15 end
+	local p = base_power(faction, squad:section_name(), squad:npc_count()) + (specified_power_add[squad.id] or 0)
+	ocs_power_table[squad.id] = utils.round(p)
+	return p
+end
+
+function estimate_npc_count(section)
+	local n = estimates[section]
+	if n then return n end
+	n = 3
+	local ini = system_ini()
+	if type(section) == "string" and ini:section_exist(section) then
+		n = 0
+		for _ in string.gmatch(ini:r_string_ex(section, "npc") or "", "[^,%s]+") do n = n + 1 end
+		local lo, hi = string.match(ini:r_string_ex(section, "npc_in_squad") or "", "(%d+)%D*(%d*)")
+		if lo then
+			lo, hi = tonumber(lo), tonumber(hi)
+			n = math.max(n, hi and math.floor((lo + hi + 1) / 2) or lo)
+		end
+		n = math.max(n, 1)
+	end
+	estimates[section] = n
+	return n
+end
+
+function estimate_squad_power(section, faction)
+	return utils.round(base_power(faction or "none", section, estimate_npc_count(section)))
+end
+
+local function entry_power(entry)
+	return entry.power and entry.power > 0 and entry.power or estimate_squad_power(entry.section, entry.faction)
+end
+
+-- a squad reached a garrison that exists only as numbers: compare strengths. true = the squad is gone
+function resolve_meta_combat(attacker, smart)
+	local meta = sim_garrison_pack.get_meta_entries(smart.id)
+	if #meta == 0 then return false end
+	local incoming = ocs_power_table[attacker.id] or calculate_squad_power(attacker)
+	local garrison = 0
+	for i = 1, #meta do garrison = garrison + entry_power(meta[i]) end
+
+	if garrison - incoming >= 2 then
+		local left = incoming
+		while left > 0 do
+			local dead = sim_garrison_pack.remove_meta_entry(smart, 1)
+			if not dead then break end
+			left = left - entry_power(dead)
+		end
+		sim_squad.remove_squad(attacker, true)
+		return true
+	end
+
+	local winner = attacker:get_squad_community()
+	if not sim_smart.can_hold(smart, winner) then -- beaten, but not taken
+		sim_garrison_pack.clear_meta_entries(smart)
+		return false
+	end
+	local old = smart.owning_faction or "none"
+	sim_garrison_pack.clear_meta_entries(smart)
+	sim_garrison_pack.insert_meta_entry(smart, { section = attacker:section_name(), faction = winner, power = incoming,
+		npc_count = attacker:npc_count() })
+	sim_smart.set_owner(smart, winner)
+	sim_squad.remove_squad(attacker, true)
+	if old ~= winner then
+		smart.last_owner = old
+		war_news.control(smart, old, winner)
+	end
+	return true
+end
+
+local function hostile(f1, f2)
+	if (f1 == "monster") ~= (f2 == "monster") then return true, MONSTER_DIST end
+	return (war_util.relation(f1, f2) or 0) < 0, MEET_DIST
+end
+
+local function attack_garrison(squad)
+	if squad.current_action ~= 0 or squad.sim_combat_manager then return false end
+	local b = squad.current_target_id and SIMBOARD.smarts[squad.current_target_id]
+	if not b or sim_garrison_pack.get_meta_count(squad.current_target_id) == 0 then return false end
+	local smart = b.smrt
+	local enemy, dist = hostile(squad:get_squad_community(), smart.owning_faction or "none")
+	if not enemy or squad.position:distance_to_sqr(smart.position) > dist * dist then return false end
+	return resolve_meta_combat(squad, smart)
+end
+
+local function set_level(squad, lvl)
+	local last = squad.current_level_id
+	if last == lvl and squads_by_level[lvl] and squads_by_level[lvl][squad.id] then return end
+	if last and squads_by_level[last] then squads_by_level[last][squad.id] = nil end
+	if not squads_by_level[lvl] then squads_by_level[lvl] = {} end
+	squads_by_level[lvl][squad.id] = true
+	squad.current_level_id = lvl
+end
+
+local function meet_enemies(squad, me, lvl)
+	local hunters = gm_actor_hunter.hunters_squads
+	if hunters[me.id] or (ocs_power_table[me.id] or 0) <= 0 then return end
+	for id in pairs(squads_by_level[lvl]) do
+		local p = places[id]
+		if p and p.away and id ~= me.id then
+			local dx, dz = p.x - me.x, p.z - me.z
+			if dx * dx + dz * dz < ROUGH_DIST_SQR and not hunters[id] and (ocs_power_table[id] or 0) > 0 then
+				local enemy, dist = hostile(me.faction, p.faction)
+				local other = enemy and war_util.squad_by_id(id)
+				if other and not other.online and squad.position:distance_to_sqr(other.position) < dist * dist then
+					war_battle.start(squad, other)
+				end
+			end
+		end
+	end
+end
+
+function squad_on_update(squad)
+	if squad.registered_in_simultaion ~= true then return end
+	calculate_squad_power(squad)
+	local lvl = war_util.level_id(squad)
+	if not lvl then return end
+	set_level(squad, lvl)
+
+	local id, pos = squad.id, squad.position
+	local me = places[id]
+	if not me then me = { id = id } places[id] = me end
+	me.x, me.y, me.z = pos.x, pos.y, pos.z
+	me.faction, me.away = squad:get_squad_community(), not squad.online
+	if squad.online then return end
+
+	if squad.sim_combat_manager then
+		squad.sim_combat_manager:step(squad)
+		if not war_util.squad_by_id(id) then return end
+	end
+	if attack_garrison(squad) then return end
+
+	local t = time_global()
+	if t < (next_scan[id] or 0) then return end
+	next_scan[id] = t + SCAN_EVERY_MS + id % 500
+	meet_enemies(squad, me, lvl)
+end
+
+-- a removed squad must not stay in the lists: the engine gives its id to something else
+function forget(id)
+	places[id], next_scan[id] = nil, nil
+	ocs_power_table[id], specified_power_add[id] = nil, nil
+	for _, t in pairs(squads_by_level) do t[id] = nil end
+end
+
+function get_num_squads_on_level(lvl, faction)
+	local n = 0
+	for id in pairs(squads_by_level[lvl] or {}) do
+		local squad = war_util.squad_by_id(id)
+		if squad and squad:get_squad_community() == faction then n = n + 1 end
+	end
+	return n
+end
+
+-- all squads and fighters of all factions on a level: { faction = { squads, active, passive } }
+function count_level(lvl)
+	local r = {}
+	local function row(f)
+		local s = r[f]
+		if not s then s = { squads = 0, active = 0, passive = 0 } r[f] = s end
+		return s
+	end
+	for id in pairs(squads_by_level[lvl] or {}) do
+		local squad = war_util.squad_by_id(id)
+		local f = squad and squad:get_squad_community()
+		if f then
+			local s, n = row(f), squad:npc_count()
+			s.squads = s.squads + 1
+			if squad.current_action == 1 then s.passive = s.passive + n
+			elseif squad.current_action == 0 then s.active = s.active + n end
+		end
+	end
+	for f, n in pairs(packed_squads_on_level[lvl] or {}) do row(f).squads = row(f).squads + n end
+	for f, n in pairs(packed_npc_on_level[lvl] or {}) do row(f).passive = row(f).passive + n end
+	return r
+end
+
+function calc_npc_on_level(lvl, faction)
+	local s = count_level(lvl)[faction]
+	if not s then return 0, 0, 0 end
+	return s.squads, s.active, s.passive
+end
+
+local function add(t, lvl, faction, delta)
+	if not t[lvl] then t[lvl] = {} end
+	t[lvl][faction] = math.max(0, (t[lvl][faction] or 0) + (delta or 0))
+end
+
+function adjust_packed_counters(lvl, faction, squad_delta, npc_delta)
+	if not lvl or not faction or faction == "" then return end
+	add(packed_squads_on_level, lvl, faction, squad_delta)
+	add(packed_npc_on_level, lvl, faction, npc_delta)
+end
+
+function rebuild_packed_counters()
+	packed_squads_on_level, packed_npc_on_level = {}, {}
+	for smart_id, b in pairs(SIMBOARD.smarts) do
+		local lvl = b.smrt and war_util.level_id(b.smrt)
+		for _, e in ipairs(b.meta or {}) do adjust_packed_counters(lvl, e.faction, 1, e.npc_count) end
+	end
+end
+
+local function squad_on_npc_death(squad)
+	if war_util.squad_by_id(squad.id) then calculate_squad_power(squad) end
+end
+
+local function squad_on_unregister(squad)
+	forget(squad.id)
+end
+
+function on_game_start()
+	RegisterScriptCallback("squad_on_npc_death", squad_on_npc_death)
+	RegisterScriptCallback("squad_on_unregister", squad_on_unregister)
+end

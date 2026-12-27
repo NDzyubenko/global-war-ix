@@ -1,4 +1,5 @@
 #include "StdAfx.h"
+#include "CameraRecoil.h"
 #include "pch_script.h"
 #include "../xrEngine/xr_ioc_cmd.h"
 #include "../xrEngine/CustomHUD.h"
@@ -2480,6 +2481,7 @@ public:
 
 			const u32 Box = Movement->BoxID();
 			CurrentActor->SetMovementState(ACTOR_DEFS::eReal, ACTOR_DEFS::mcCrouch, Box == 1 || Box == 2);
+			CurrentActor->SetMovementState(ACTOR_DEFS::eReal, ACTOR_DEFS::mcProne, Box == 2);
 
 			const Fmatrix Transform = CurrentActor->XFORM();
 			CurrentActor->ForceTransform(Transform);
@@ -2723,6 +2725,23 @@ void CCC_RegisterCommands()
 
 	CMD4(CCC_Integer, "g_cam_fp_zoom", &m_look_cam_fp_zoom, 0, 1);
 	CMD4(CCC_Integer, "g_actor_fx", &g_ActorFx, 0, 1);
+	CMD4(CCC_Integer, "gw_recoil", &g_gw_recoil, 0, 4);
+	CMD4(CCC_Integer, "gw_log_hud", &g_gw_log_hud, 0, 1);
+	CMD4(CCC_Integer, "gw_fast_aim", &g_gw_fast_aim, 0, 1);
+	CMD4(CCC_Integer, "gw_scope_view", &g_gw_scope_view, 0, 1);
+	extern int g_gw_spread_spawn;
+	CMD4(CCC_Integer, "gw_spread_spawn", &g_gw_spread_spawn, 0, 1);
+	CMD4(CCC_Float, "gw_scope_fov", &g_gw_scope_fov, 0.f, 90.f);	// 0 - from gw_scopes.ltx, else degrees, the glass is painted to be measured
+	CMD4(CCC_Integer, "gw_reticle_x3", &g_gw_reticle_x3, 0, 59);
+	CMD4(CCC_Integer, "gw_reticle_x4", &g_gw_reticle_x4, 0, 59);
+	extern int g_gw_hud_turn;
+	extern int g_gw_talk_say;
+	CMD4(CCC_Integer, "gw_talk_say", &g_gw_talk_say, 0, 100);
+	extern int g_gw_hand_dump;
+	CMD4(CCC_Integer, "gw_hand_dump", &g_gw_hand_dump, 0, 2);
+	CMD4(CCC_Integer, "gw_hud_turn", &g_gw_hud_turn, 0, 359);
+	CMD4(CCC_Integer, "gw_reticle_dot", &g_gw_reticle_dot, 0, 59);
+	CMD4(CCC_Integer, "gw_reticle_holo", &g_gw_reticle_holo, 0, 59);
 
 	CMD4(CCC_Integer, "ai_async_level_paths", &g_AsyncLevelPaths, 0, 1);
 	CMD1(StalkerBehaviorLogCommand, "ai_log_stalker");

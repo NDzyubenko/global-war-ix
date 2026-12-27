@@ -67,7 +67,7 @@ void CUIComboBox::InitComboBox(Fvector2 pos, float width)
 	CUIWindow::SetWndPos(pos);
 	CUIWindow::SetWndSize(Fvector2().set(width, comboBoxHeight));
 
-	m_frameLine.InitIB(Fvector2().set(0,0), Fvector2().set(width - arrowWidth / 2, comboBoxHeight));
+	m_frameLine.InitIB(Fvector2().set(0,0), Fvector2().set(width, comboBoxHeight));
 	m_frameLine.InitState(S_Highlighted, frameLineHighlighted);
 	m_frameLine.InitState(S_Enabled, frameLineDefault);
 

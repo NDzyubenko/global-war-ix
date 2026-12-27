@@ -1,0 +1,120 @@
+-- Up to three bars on the screen: points the player stands on and how their capture goes.
+
+local gs = GetString
+local PLACES = 3
+local REFRESH_MS = 250
+local bars = {}			-- 1..PLACES -> { id = point, shown texts, controls }
+
+local function option(name) return war_util.opt(name, 1, true) end
+local function static_name(i) return "cs_smart_capture_" .. i end
+
+local function bar_of(id)
+	for i = 1, PLACES do
+		if bars[i] and bars[i].id == id then return bars[i] end
+	end
+end
+
+local function new_bar(id)
+	local hud = get_hud()
+	if not hud then return end
+	for i = 1, PLACES do
+		if not bars[i] then
+			local name = static_name(i)
+			if hud:GetCustomStatic(name) then hud:RemoveCustomStatic(name) end
+			hud:AddCustomStatic(name, true)
+			local cs = hud:GetCustomStatic(name)
+			if not cs then return end
+			local xml, wnd = CScriptXmlInit(), cs:wnd()
+			xml:ParseFile("ui_smart_capture_info.xml")
+			bars[i] = { id = id, wnd = wnd, texts = {}, progress = xml:InitProgressBar("smart_capture", wnd) }
+			for _, n in ipairs({ "status_text", "status_text_2", "status_text_3" }) do bars[i][n] = xml:InitStatic(n, wnd) end
+			return bars[i]
+		end
+	end
+end
+
+local function text(bar, name, str)
+	if bar.texts[name] == str then return end
+	bar.texts[name] = str
+	local ctrl = name == "percent" and bar.wnd or bar[name]
+	ctrl:TextControl():SetText(str)
+end
+
+local function draw(bar, smart, percent, owner)
+	local now = time_global()
+	if bar.next and now < bar.next and bar.next - now <= REFRESH_MS then return end
+	bar.next = now + REFRESH_MS
+	local npcs, squads = sim_smart.npc_count(smart), sim_smart.squad_count(smart)
+	text(bar, "status_text", strformat(gs("ui_hud_smart_capture"), gs(smart:name())))
+	text(bar, "status_text_2", owner and owner ~= "none"
+		and strformat(gs("ui_hud_smart_capture_info"), ui_mm_faction_editor.GetName(owner), npcs, squads)
+		or strformat(gs("ui_hud_smart_capture_owner_none"), npcs, squads))
+	text(bar, "status_text_3", strformat(gs("ui_hud_smart_capture_distance"),
+		string.format("%.1f", smart.position:distance_to(alife():actor().position))))
+	text(bar, "percent", string.format(percent % 1 == 0 and "%d %%" or "%.1f %%", percent))
+	bar.progress:SetProgressPos(percent)
+end
+
+function hide(smart)
+	local hud = get_hud()
+	for i = 1, PLACES do
+		if bars[i] and bars[i].id == smart.id then
+			bars[i] = nil
+			if hud and hud:GetCustomStatic(static_name(i)) then hud:RemoveCustomStatic(static_name(i)) end
+		end
+	end
+end
+
+-- the player captures a point by hand
+local function capture(smart)
+	if not option("enable_smart_capture_progress") or not smart.manual_capture then return end
+	local bar = bar_of(smart.id) or new_bar(smart.id)
+	if not bar then return end
+	local total = sim_smart_capture.capture_time
+	local gone = total - (smart.manual_capture - time_global())
+	draw(bar, smart, math.max(1, math.min(100, gone * 100 / total)))
+end
+
+-- a point with an owner: who holds it
+local function info(smart)
+	if not (smart.online and smart.props and sim_brain.initialized) or smart.manual_capture then return end
+	local bar = bar_of(smart.id)
+	local near = alife():actor().position:distance_to_sqr(smart.position) < sim_smart_capture.capture_dist
+	if not near or not option("enable_smart_capture_info") then
+		if bar then hide(smart) end
+		return
+	end
+	if smart.owning_faction == "none" and not sim_smart.already_captured_smarts[smart.id] then return end
+	bar = bar or new_bar(smart.id)
+	if bar then draw(bar, smart, smart.owning_faction == sim_brain.actor_faction and 100 or 0, smart.owning_faction) end
+end
+
+-- for tests
+function shown()
+	local t = {}
+	for i = 1, PLACES do
+		if bars[i] then t[#t + 1] = bars[i].id .. ": " .. tostring(bars[i].texts.percent) .. " " .. tostring(bars[i].texts.status_text_2) end
+	end
+	return t
+end
+
+-- for tests: a point with an owner, this many percent taken; nil takes the bar away
+function show_test(percent)
+	for _, b in pairs(SIMBOARD.smarts) do
+		local s = b.smrt
+		if s.owning_faction and s.owning_faction ~= "none" then
+			if not percent then hide(s) return end
+			local bar = bar_of(s.id) or new_bar(s.id)
+			if bar then draw(bar, s, percent, s.owning_faction) end
+			return
+		end
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("smart_terrain_on_capture_start", capture)
+	RegisterScriptCallback("smart_terrain_on_capture_progress", capture)
+	RegisterScriptCallback("smart_terrain_on_capture_finished", hide)
+	RegisterScriptCallback("smart_terrain_on_capture_aborted", hide)
+	RegisterScriptCallback("smart_terrain_on_update", info)
+end

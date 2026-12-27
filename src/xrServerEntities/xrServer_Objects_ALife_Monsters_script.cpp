@@ -56,6 +56,38 @@ void set_community_script(CSE_ALifeTraderAbstract* ta, const char* name)
 	ta->m_community_index = Index;
 }
 
+// [GW compat] a new fighter gets what the faction editor says; the character is applied first, it brings its own values
+void set_visual_script(CSE_ALifeTraderAbstract* ta, const char* name)
+{
+	ta->specific_character();
+	CSE_Visual* visual = smart_cast<CSE_Visual*>(ta->base());
+	if (visual && name && name[0])
+		visual->set_visual(name);
+}
+
+const char* get_visual_script(CSE_ALifeTraderAbstract* ta)
+{
+	CSE_Visual* visual = smart_cast<CSE_Visual*>(ta->base());
+	return visual ? visual->get_visual() : "";
+}
+
+void set_money_script(CSE_ALifeTraderAbstract* ta, u32 money)
+{
+	ta->specific_character();
+	ta->m_dwMoney = money;
+}
+
+u32 get_money_script(CSE_ALifeTraderAbstract* ta)
+{
+	return ta->m_dwMoney;
+}
+
+void set_reputation_script(CSE_ALifeTraderAbstract* ta, int reputation)
+{
+	ta->specific_character();
+	ta->m_reputation = reputation;
+}
+
 void set_character_name_script(CSE_ALifeTraderAbstract* ta, const char* str) {
 	ta->m_character_name_raw = str;
 	ta->m_character_name = TranslateName(ta->m_character_name_raw.c_str());
@@ -92,6 +124,11 @@ void CSE_ALifeTraderAbstract::script_register(lua_State *L)
 			.def("set_rank",		&CSE_ALifeTraderAbstract::SetRank)
 			.def("reputation",		&CSE_ALifeTraderAbstract::Reputation)
 			.def("character_icon", &icon_name_script)
+			.def("set_character_visual", &set_visual_script)
+			.def("character_visual", &get_visual_script)
+			.def("set_money",		&set_money_script)
+			.def("money",			&get_money_script)
+			.def("set_reputation",	&set_reputation_script)
 #endif // XRGAME_EXPORTS
 	];
 }

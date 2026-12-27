@@ -1,0 +1,76 @@
+-- War core: totals of every faction: points, fighters, limits and how often it sends squads.
+
+faction_information = {}
+
+local FIELDS = { "base_count", "resource_count", "territory_count", "lair_count", "camp_count", "point_count" }
+
+function init_faction(faction)
+	faction_information[faction] = { base_count = 0, resource_count = 0, territory_count = 0, lair_count = 0, camp_count = 0,
+		point_count = 0, all_smart_count = 0, total_power = 0, passive_npc = 0, active_npc = 0, faction_passive_npc_limit = 0,
+		faction_active_npc_limit = 0, respawn_defend = 0, respawn_attack = 0, respawn_unique = 0, respawn_patrol = 0,
+		respawn_hunters = 0, level = 0, squad_count = 0 }
+	return faction_information[faction]
+end
+
+function get_rand_live_faction(...)
+	local live, any = {}, {}
+	for _, f in ipairs(sim_tables.active_factions) do
+		if not includes(f, ...) then
+			local i = faction_information[f]
+			any[#any + 1] = f
+			if i and (i.passive_npc ~= 0 or i.active_npc ~= 0 or i.total_power ~= 0) then live[#live + 1] = f end
+		end
+	end
+	if #live == 0 then live = any end -- nobody else is left
+	return live[math.random(#live)]
+end
+
+local function timers(faction, i)
+	local speed = war_util.opt("speed_spawn", 2, 100) / 100
+	local res = i.resource_count * 3
+	i.respawn_unique = 10
+	i.respawn_patrol = utils.round(math.random(70, 120) - res)
+	i.respawn_defend = math.max(30, utils.round(math.random(150, 200) - res))
+	local attack = math.max(30, utils.round((math.random(100, 150) - res) * speed))
+	if i.base_count <= 4 then attack = attack * 0.5 * speed end
+	if i.base_count >= 20 then attack = attack * 2 * speed end
+	if i.base_count >= 50 then attack = attack * 2 * speed end
+	i.respawn_attack = attack
+end
+
+function update()
+	local levels = {}
+	for lvl in pairs(sim_levels.level_information) do levels[lvl] = sim_offline_control.count_level(lvl) end
+	local hunters = war_util.opt("enable_actor_hunters", 1, false)
+
+	for _, faction in pairs(sim_tables.active_factions) do
+		local i = faction_information[faction] or init_faction(faction)
+		for _, k in ipairs(FIELDS) do i[k] = 0 end
+		i.all_smart_count, i.passive_npc, i.active_npc, i.squad_count = 0, 0, 0, 0
+		for lvl, info in pairs(sim_levels.level_information) do
+			local points = info.faction_stats[faction]
+			if points then
+				for _, k in ipairs(FIELDS) do
+					i[k] = i[k] + points[k]
+					i.all_smart_count = i.all_smart_count + points[k]
+				end
+				local n = levels[lvl][faction]
+				if n then
+					i.squad_count = i.squad_count + n.squads
+					i.active_npc = i.active_npc + n.active
+					i.passive_npc = i.passive_npc + n.passive
+				end
+			end
+		end
+		i.faction_passive_npc_limit = i.base_count * 11
+		i.faction_active_npc_limit = 25 + i.base_count + i.resource_count
+		timers(faction, i)
+		if hunters and gm_actor_hunter.hasFactionLevel(faction) then
+			i.respawn_hunters = 60
+			gm_actor_hunter.spawn_squads(faction)
+		end
+		local gain = i.passive_npc + i.active_npc * 1.25 + i.base_count * 4.5 + i.resource_count * 2.25 + i.respawn_attack * 1.25
+		i.total_power = math.floor((i.total_power or 0) + math.max(0, gain))
+	end
+	SendScriptCallback("on_after_factions_update")
+end

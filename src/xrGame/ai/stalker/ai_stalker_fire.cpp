@@ -297,6 +297,8 @@ void CAI_Stalker::Hit(SHit* pHDS)
                     if (d_hit_power < m_boneHitProtection->m_fHitFrac)
                         d_hit_power = m_boneHitProtection->m_fHitFrac;
 
+                    // [GW] armour below zero makes a man weaker; a blunt bullet (ap close to 0) must not become an infinite hit
+                    d_hit_power = std::min(d_hit_power, 2.5f);
                     hit_power *= d_hit_power;
                     VERIFY(hit_power >= 0.0f);
                 }

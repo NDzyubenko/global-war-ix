@@ -1,0 +1,71 @@
+-- Faction patches: sewn onto the suit in the slot by using one, onto any suit by dragging one over it.
+-- The suit then belongs to that faction, and so does its wearer. The old patch usually survives.
+
+local gs = GetString
+local KEEP_OLD_PATCH = 85	-- %
+local PAUSE = 10		-- seconds between two patches used in a row
+local next_use = 0
+local pending			-- { patch id, suit id, faction, is the suit worn } while the question is on the screen
+
+local function tell(text)
+	utils.news_faction(gs("st_use_patch_warning"), text, "ui_inGame2_radioviska", sim_brain.actor_faction, 0, 15000)
+end
+
+local function faction_of(section)
+	return section:match("^(.+)_patch$")
+end
+
+local function sew(suit, patch, faction, old, worn)
+	suit:set_outfit_faction(faction)
+	alife_release(alife_object(patch:id()), true)
+	local old_patch = old and old ~= "" and old .. "_patch"
+	if old_patch and system_ini():section_exist(old_patch) then
+		local kept = math.random(1, 100) <= KEEP_OLD_PATCH
+		tell(strformat(gs(kept and "st_actor_used_patch_returned" or "st_actor_used_patch_returned_fail"),
+			ui_mm_faction_editor.GetName(faction), gs(old_patch)))
+		if kept then give_object_to_actor(old_patch) end
+	end
+	if not worn then return end
+	if get_console():get_integer("g_outfit_faction") ~= 0 then
+		db.actor:set_character_community("actor_" .. faction, 0, 0)
+	else
+		tell(gs("st_use_patch_change_faction_option"))
+	end
+end
+
+local function on_use(patch)
+	local faction = faction_of(patch:section())
+	if not faction then return end
+	local own, suit, now = sim_brain.actor_faction, db.actor:item_in_slot(7), time_global()
+	if not own then return tell(gs("st_use_patch_not_init")) end
+	if not suit then return tell(gs("st_use_patch_not_outfit")) end
+	if now < next_use then return tell(gs("st_actor_used_patch_too_often")) end
+	if faction == own then return tell(gs("st_use_patch_same_faction")) end
+	next_use = now + PAUSE * 1000
+	sew(suit, patch, faction, own, true)
+end
+
+local function on_yes()
+	local p = pending
+	pending = nil
+	local patch, suit = p and level.object_by_id(p.patch), p and level.object_by_id(p.suit)
+	if not (patch and suit) then return end
+	local old = suit:get_outfit_faction()
+	if old == p.faction then return tell(gs("st_use_patch_same_faction_inventory")) end
+	sew(suit, patch, p.faction, old, p.worn)
+end
+
+local function on_drop(patch, suit, from, to)
+	if not (patch and suit) or from ~= EDDListType.iActorBag then return end
+	if to ~= EDDListType.iActorSlot and to ~= EDDListType.iActorBag then return end
+	local faction = faction_of(patch:section())
+	if not faction or not IsOutfit(suit) then return end
+	pending = { patch = patch:id(), suit = suit:id(), faction = faction, worn = to == EDDListType.iActorSlot }
+	ui_dyn_msg_box.msg_box_ui("message_box_yes_no", true, strformat(gs("st_replace_patch_message_box_ask"),
+		ui_mm_faction_editor.GetName(faction), gs(system_ini():r_string_ex(suit:section(), "inv_name"))), on_yes)
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_item_use", on_use)
+	RegisterScriptCallback("CUIActorMenu_OnItemDropped", on_drop)
+end

@@ -934,6 +934,8 @@ public:
 			void				SetHealthEx(float hp); //AVO
 			void				SetHitDamageFactor(float k);
 			float				GetHitDamageFactor() const;
+			void				SetHitTypeFactor(int type, float k);
+			float				GetHitTypeFactor(int type) const;
 			float				GetLuminocityHemi();
 			float				GetLuminocity();
 			bool				Use(CScriptGameObject* obj);

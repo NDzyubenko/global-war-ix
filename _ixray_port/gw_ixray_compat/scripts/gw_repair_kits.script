@@ -1,0 +1,245 @@
+-- [GW compat] Repair kits from Call of Chernobyl (gun oil, solvent, glue, armor repair set, toolkits).
+-- Using a kit from the inventory opens a menu with the weapons (or suits and helmets) the actor carries, as icons
+-- with their condition; clicking one repairs it by the kit's repair_add_condition and spends one use of the kit.
+-- An item outside the kit's repair_min/max_condition range is shown greyed out with the reason.
+-- GW's itms_manager gives the use back as soon as a repair tool is eaten, so a cancelled menu costs nothing.
+
+local COLS, ROWS = 4, 2
+local CELL_W, CELL_H, GAP = 124, 150, 10
+local GRID_X, GRID_Y = 20, 46
+
+local function T(id) return game.translate_string(id) end
+
+function kit_params(sec)
+	local ini = system_ini()
+	if not (ini:section_exist(sec) and ini:line_exist(sec, "repair_type")) then return nil end
+	local t = (ini:r_string(sec, "repair_type") or ""):match("^%s*(%a+)")
+	if t ~= "weapon" and t ~= "outfit" and t ~= "all" then return nil end
+	local function f(k, d) return ini:line_exist(sec, k) and ini:r_float(sec, k) or d end
+	return { kind = t, min = f("repair_min_condition", 0), max = f("repair_max_condition", 0.99), add = f("repair_add_condition", 0.05) }
+end
+
+local function fits(kind, itm)
+	if kind == "weapon" or kind == "all" then
+		local cls = itm:clsid()
+		if IsWeapon(itm) and system_ini():line_exist(itm:section(), "ammo_class") and cls ~= clsid.wpn_knife_s
+			and not itm:section():find("knife", 1, true) then return true end
+	end
+	if kind == "outfit" or kind == "all" then
+		if IsOutfit(itm) or IsHeadgear(itm) then return true end
+	end
+	return false
+end
+
+-- worn items first, then the rest by condition
+function candidates(kind)
+	local worn = {}
+	for i = 1, 13 do
+		local it = db.actor:item_in_slot(i)
+		if it then worn[it:id()] = true end
+	end
+	local list = {}
+	db.actor:iterate_inventory(function(_, itm)
+		if fits(kind, itm) then list[#list + 1] = itm end
+	end, db.actor)
+	table.sort(list, function(a, b)
+		local wa, wb = worn[a:id()] and 1 or 0, worn[b:id()] and 1 or 0
+		if wa ~= wb then return wa > wb end
+		return a:condition() < b:condition()
+	end)
+	return list
+end
+
+local function spend_use(kit_id, sec)
+	local kit = kit_id and level.object_by_id(kit_id)
+	if not (kit and kit:section() == sec and kit:parent() and kit:parent():id() == 0) then
+		kit = nil
+		db.actor:iterate_inventory(function(_, itm) if not kit and itm:section() == sec then kit = itm end end, db.actor)
+	end
+	if not kit then return false end
+	local left = kit:get_remaining_uses()
+	if left and left > 1 then
+		kit:set_remaining_uses(left - 1)
+	else
+		alife_release(alife_object(kit:id()), true)
+	end
+	return true
+end
+
+local function item_name(sec)
+	return T(system_ini():r_string_ex(sec, "inv_name_short") or system_ini():r_string_ex(sec, "inv_name") or sec)
+end
+
+------------------------------------------------------------------------------------------------------------------------
+
+class "repair_menu" (CUIScriptWnd)
+
+function repair_menu:__init(kit_id, sec, params) super()
+	self.kit_id, self.sec, self.p = kit_id, sec, params
+	self.cells = {}
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:SetAutoDelete(true)
+	local xml = CScriptXmlInit()
+	xml:ParseFile("gw_repair_menu.xml")
+	self.xml = xml
+	self.form = xml:InitStatic("form", self)
+	self.back = xml:InitStatic("form:back", self.form)
+	self.frame = xml:InitFrame("form:frame", self.form)
+	self.caption = xml:InitTextWnd("form:caption", self.form)
+	self.caption:SetText(string.format(T("st_gw_repair_menu_title"), item_name(sec), math.floor(params.add * 100 + 0.5)))
+	self.hint = xml:InitTextWnd("form:hint", self.form)
+	self.hint:SetText(T("st_gw_repair_menu_hint"))
+	local b = xml:Init3tButton("form:btn_cancel", self.form)
+	self.btn_cancel = b
+	self:Register(b, "btn_cancel")
+	self:AddCallback("btn_cancel", ui_events.BUTTON_CLICKED, self.Close, self)
+	self:Fill()
+end
+
+function repair_menu:Fill()
+	local list = candidates(self.p.kind)
+	if #list == 0 then
+		self.hint:SetText(T(self.p.kind == "weapon" and "st_gw_repair_menu_no_weapons" or "st_gw_repair_menu_no_outfits"))
+	end
+	-- widescreen: the UI is stretched, so icons are narrowed back to keep their proportions
+	local dev = device()
+	local k = (1024 / 768) / (dev.width / dev.height)
+	for i = 1, math.min(#list, COLS * ROWS) do
+		local itm = list[i]
+		local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
+		local cell = self.xml:InitStatic("cell", self.form)
+		cell:SetWndPos(vector2():set(GRID_X + col * (CELL_W + GAP), GRID_Y + row * (CELL_H + GAP)))
+		self.xml:InitFrame("cell:frame", cell)
+
+		local ini, sec = system_ini(), itm:section()
+		local icon = self.xml:InitStatic("cell:icon", cell)
+		-- the same three icon sources the inventory uses: a weapon atlas (STCoP, 50 px cells scaled by inv_scale),
+		-- a single-item texture (GW, 64 px cells) or the common equipment atlas (50 px cells)
+		local gx, gy = ini:r_float_ex(sec, "inv_grid_x") or 0, ini:r_float_ex(sec, "inv_grid_y") or 0
+		local gw, gh = ini:r_float_ex(sec, "inv_grid_width") or 1, ini:r_float_ex(sec, "inv_grid_height") or 1
+		local atlas = ini:r_string_ex(sec, "icons_texture")
+		local inv_icon = ini:r_string_ex(sec, "inv_icon")
+		if atlas and atlas ~= "" then
+			local sz = 50 * (ini:r_float_ex(sec, "inv_scale") or 1)
+			icon:InitTexture(atlas)
+			icon:SetTextureRect(Frect():set(gx * sz, gy * sz, (gx + gw) * sz, (gy + gh) * sz))
+		elseif inv_icon and inv_icon ~= "" then
+			local sz = INV_ICON_GRID_SIZE or 64
+			icon:InitTexture("ui\\" .. inv_icon)
+			icon:SetTextureRect(Frect():set(0, 0, gw * sz, gh * sz))
+		else
+			icon:InitTexture("ui\\ui_icon_equipment")
+			icon:SetTextureRect(Frect():set(gx * 50, gy * 50, (gx + gw) * 50, (gy + gh) * 50))
+		end
+		icon:SetStretchTexture(true)
+		local s = 50
+		-- fit the icon into the 112x72 box
+		local w, h = gw * s * k, gh * s
+		local f = math.min(112 / w, 72 / h, 1.2)
+		w, h = w * f, h * f
+		icon:SetWndRect(Frect():set(6 + (112 - w) / 2, 8 + (72 - h) / 2, 6 + (112 + w) / 2, 8 + (72 + h) / 2))
+
+		local name = self.xml:InitTextWnd("cell:name", cell)
+		name:SetText(item_name(sec))
+
+		local c = itm:condition()
+		local ok = c >= self.p.min and c < self.p.max
+		local cond = self.xml:InitTextWnd("cell:cond", cell)
+		if ok then
+			cond:SetText(string.format("%d%% -> %d%%", math.floor(c * 100 + 0.5), math.floor(math.min(1, c + self.p.add) * 100 + 0.5)))
+			cond:SetTextColor(GetARGB(255, 140, 220, 120))
+		else
+			cond:SetText(string.format("%d%%  %s", math.floor(c * 100 + 0.5), T(c < self.p.min and "st_gw_repair_menu_worn" or "st_gw_repair_menu_new")))
+			cond:SetTextColor(GetARGB(255, 200, 90, 80))
+			icon:SetTextureColor(GetARGB(140, 255, 255, 255))
+		end
+		local bar = self.xml:InitProgressBar("cell:bar", cell)
+		bar:SetProgressPos(c)
+
+		local btn = self.xml:Init3tButton("cell:btn", cell)
+		local id = "cell_" .. i
+		self:Register(btn, id)
+		local item_id = itm:id()
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, function() self:OnPick(item_id) end, self)
+		self.cells[#self.cells + 1] = cell
+	end
+	self:Layout(math.min(#list, COLS * ROWS))
+	if #list > COLS * ROWS then
+		self.hint:SetText(string.format(T("st_gw_repair_menu_more"), #list - COLS * ROWS))
+	end
+end
+
+-- the window shrinks to the cells it shows and stays centred
+function repair_menu:Layout(n)
+	local cols = math.max(3, math.min(n, COLS))
+	local rows = math.max(1, math.ceil(n / COLS))
+	local w = GRID_X * 2 + cols * CELL_W + (cols - 1) * GAP
+	local h = GRID_Y + rows * CELL_H + (rows - 1) * GAP + 56
+	self.form:SetWndRect(Frect():set((1024 - w) / 2, (768 - h) / 2, (1024 + w) / 2, (768 + h) / 2))
+	self.back:SetWndRect(Frect():set(4, 4, w - 4, h - 4))
+	self.frame:SetWndRect(Frect():set(0, 0, w, h))
+	self.caption:SetWndRect(Frect():set(20, 14, w - 20, 38))
+	self.hint:SetWndRect(Frect():set(20, h - 42, w - 130, h - 18))
+	self.btn_cancel:SetWndRect(Frect():set(w - 120, h - 46, w - 20, h - 16))
+end
+
+function repair_menu:OnPick(item_id)
+	local itm = level.object_by_id(item_id)
+	if not itm then return self:Close() end
+	local c = itm:condition()
+	if c < self.p.min then
+		self.hint:SetText(T("st_gw_repair_too_worn"))
+		return
+	elseif c >= self.p.max then
+		self.hint:SetText(T("st_gw_repair_nothing"))
+		return
+	end
+	if not spend_use(self.kit_id, self.sec) then return self:Close() end
+	local nc = math.min(1, c + self.p.add)
+	itm:set_condition(nc)
+	SetHudMsg(string.format(T("st_gw_repair_done"), item_name(itm:section()), math.floor(c * 100 + 0.5), math.floor(nc * 100 + 0.5)), 4)
+	self:Close()
+end
+
+function repair_menu:Close()
+	if self:IsShown() then self:HideDialog() end
+	_G.gw_repair_menu_wnd = nil
+end
+
+function repair_menu:OnKeyboard(dik, keyboard_action)
+	local res = CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+	if not res and keyboard_action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self:Close()
+		return true
+	end
+	return res
+end
+
+------------------------------------------------------------------------------------------------------------------------
+
+function open_menu(kit_id, sec)
+	local p = kit_params(sec)
+	if not p then return end
+	local wnd = repair_menu(kit_id, sec, p)
+	_G.gw_repair_menu_wnd = wnd
+	wnd:ShowDialog(true)
+	return wnd
+end
+
+local function on_use(item, sec)
+	sec = sec or (item and item:section())
+	if not (sec and kit_params(sec)) then return end
+	local id = item and item:id()
+	-- open on the next frame, after the engine is done with the eaten item
+	level.add_call(function() return true end, function()
+		local ok, err = pcall(open_menu, id, sec)
+		if not ok then log1("! [GW compat] repair menu: " .. tostring(err)) end
+	end)
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_item_use", function(item, sec)
+		local ok, err = pcall(on_use, item, sec)
+		if not ok then log1("! [GW compat] repair kit: " .. tostring(err)) end
+	end)
+end

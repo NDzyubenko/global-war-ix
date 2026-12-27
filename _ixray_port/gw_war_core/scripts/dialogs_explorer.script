@@ -1,0 +1,117 @@
+-- War: guides who take the player to bases and camps of factions that are not hostile to him.
+-- The price depends on where the player is now.
+
+local gs = GetString
+local SAME_LEVEL, OTHER_LEVEL = 1500, 5000
+local PER_DIST = 0.002                 -- per squared metre, like in Global War
+local FRIEND, GOOD_FRIEND = 0.005, 0.004
+local LEADER_PAYS = 0.5
+local JUMP_AFTER_MS = 2000
+
+local ready = false
+
+local function cost(smart, npc)
+	local info = war_util.smart_info(smart)
+	local k = PER_DIST
+	local owner, mine = smart.owning_faction, sim_brain.actor_faction
+	local rel = owner ~= mine and war_util.relation(mine, owner)
+	if rel and rel >= 1000 then k = GOOD_FRIEND elseif rel and rel >= 0 then k = FRIEND end
+	local sum = utils.round(utils.get_dist_actor_to_smart(smart) * k)
+		+ (info and info.level == alife():level_id() and SAME_LEVEL or OTHER_LEVEL)
+	local discount = npc ~= nil and has_alife_info("actor_leader_" .. npc:character_community())
+	return discount and math.floor(sum * LEADER_PAYS) or sum, discount
+end
+
+local function smart_of(id)
+	return SIMBOARD.smarts[id] and SIMBOARD.smarts[id].smrt
+end
+
+local function open(id, here)
+	local smart = smart_of(id)
+	if not smart or smart.id == here then return false end
+	local owner = smart.owning_faction or "none"
+	return owner ~= "none" and (owner == sim_brain.actor_faction or (war_util.relation(sim_brain.actor_faction, owner) or -1) >= 0)
+end
+
+local function here_of(a, b)
+	local smart = war_dialog.place_of(a, b)
+	return smart and smart.id
+end
+
+local function any_open(ids, here)
+	for _, id in ipairs(ids) do
+		if open(id, here) then return true end
+	end
+	return false
+end
+
+local function tell_price(id)
+	return function(a, b)
+		local npc, smart = war_dialog.npc_of(a, b), smart_of(id)
+		local from = war_dialog.place_of(a, b)
+		local sum, discount = cost(smart, npc)
+		local start = gs(from and from:name() or "st_dialog_explorer_smart_starting")
+		local text = discount
+			and strformat(gs("st_dialog_explorer_choose_smart_discount_sms"), start, gs(smart:name()), (1 - LEADER_PAYS) * 100, sum)
+			or strformat(gs("st_dialog_explorer_choose_smart_cost_sms"), start, gs(smart:name()), sum)
+		utils.news_params(gs("st_explorer_info_2"), text, npc:character_icon(), 0, 15000)
+	end
+end
+
+local function go(id)
+	return function(a, b)
+		local smart = smart_of(id)
+		war_dialog.pay((cost(smart, war_dialog.npc_of(a, b))))
+		dialogs.break_dialog(a, b)
+		xr_effects.disable_ui()
+		level.add_pp_effector("surge_fade.ppe", 11, false)
+		CreateTimeEvent("dialogs_explorer", "jump", JUMP_AFTER_MS / 1000, function()
+			JumpToSmart(smart)
+			xr_effects.enable_ui()
+			return true
+		end)
+	end
+end
+
+local function start()
+	if ready then return end
+	local all, levels = {}, {}
+	local choose = { text = "st_dialog_explorer_start_answer", cond = function(a, b) return any_open(all, here_of(a, b)) end, next = levels }
+	for _, lvl in ipairs(sim_tables.active_levels) do
+		local info, ids, places = sim_levels.level_information[lvl], {}, {}
+		for _, list in ipairs({ info and info.base_smarts or {}, info and info.camp_smarts or {} }) do
+			for _, id in pairs(list) do ids[#ids + 1] = id end
+		end
+		table.sort(ids)
+		for _, id in ipairs(ids) do
+			all[#all + 1] = id
+			places[#places + 1] = { text = gs(smart_of(id):name()),
+				cond = function(a, b) return open(id, here_of(a, b)) end, act = tell_price(id),
+				next = { { text = "st_dialog_explorer_choose_smart_answer", next = {
+					{ text = "st_dialog_explorer_choose_smart_accept", act = go(id),
+						cond = function(a, b) return db.actor:money() >= cost(smart_of(id), war_dialog.npc_of(a, b)) end },
+					{ text = "st_dialog_explorer_choose_smart_discard" } } } } }
+		end
+		places[#places + 1] = { text = "st_dialog_explorer_choose_level_back", back = choose }
+		levels[#levels + 1] = { text = gs(war_util.level_name(lvl)),
+			cond = function(a, b) return any_open(ids, here_of(a, b)) end,
+			next = { { text = "st_dialog_explorer_choose_level_answer", next = places } } }
+	end
+	war_dialog.register("explorer", { text = "st_dialog_explorer_start", next = { choose,
+		{ text = "st_dialog_explorer_choose_level_answer_no_levels",
+			cond = function(a, b) return not any_open(all, here_of(a, b)) end } } })
+	ready = true
+end
+
+function precondition()
+	return ready
+end
+
+function initDialog(dialog)
+	start()
+	war_dialog.build(dialog, "explorer")
+end
+
+function on_game_start()
+	RegisterScriptCallback("sim_initialized", start)
+end

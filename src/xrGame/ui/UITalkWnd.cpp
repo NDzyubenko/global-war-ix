@@ -259,8 +259,16 @@ void UpdateCameraDirection(CGameObject* pTo, bool isFocus)
 	cam->yaw = targ_angles.y;
 }
 
+int g_gw_talk_say = 0; // [GW compat] tests: click the n-th answer
+
 void CUITalkWnd::Update()
 {
+	if (g_gw_talk_say)
+	{
+		const int n = g_gw_talk_say;
+		g_gw_talk_say = 0;
+		UITalkDialogWnd->GwPick(n);
+	}
 	//остановить разговор, если нужно
 	if (g_actor && m_pActor && !m_pActor->IsTalking())
 	{

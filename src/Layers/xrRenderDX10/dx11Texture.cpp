@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "../../xrCore/GWLogLimit.h"
+#include "../xrRender/dxRenderDeviceRender.h"
 
 #include <memory>
 #include <DirectXTex.h>
@@ -81,7 +82,8 @@ IC void	Reduce(size_t& w, size_t& h, size_t& l, int& skip)
 
 namespace
 {
-	struct GWPrefetched { IRHISurface* Surface; u32 Size; };
+	struct GWPrefetched { IRHISurface* Surface; u32 Size; u64 Order; };
+	u64 GWOrder = 0;
 	xrCriticalSection GWLock;
 	xr_map<xr_string, GWPrefetched> GWReady;	// loaded, not asked for yet
 	xr_set<xr_string> GWSeen;					// loaded or being loaded this level
@@ -125,15 +127,20 @@ namespace
 		}
 	}
 
-	void GWPrefetchTexture(const char* Name)
+	void GWPrefetchTexture(const char* Name, bool Urgent)
 	{
 		const xr_string Key = GWKey(Name);
 		const u32 Gen = GWGeneration;
 		{
 			xrCriticalSectionGuard g(GWLock);
+			if (auto It = GWReady.find(Key); It != GWReady.end())
+			{
+				if (Urgent) It->second.Order = ++GWOrder;	// needed now: not to be thrown out for others
+				return;
+			}
+			if (GWBytes > GWBudget && !Urgent) return;	// not marked as seen: may be asked for again
 			if (!GWSeen.insert(Key).second) return;
 		}
-		if (GWBytes > GWBudget) return;
 		string_path fn;
 		if (!FS.exist(fn, _game_textures_, Key.c_str(), ".dds")) return;
 		u32 Size = 0;
@@ -143,25 +150,95 @@ namespace
 		if (!S) return;
 		xrCriticalSectionGuard g(GWLock);
 		if (Gen != GWGeneration || GWReady.count(Key)) { _RELEASE(S); return; }
-		GWReady[Key] = { S, Size };
+		GWReady[Key] = { S, Size, ++GWOrder };
 		GWBytes += Size;
+		while (Urgent && GWBytes > GWBudget && GWReady.size() > 1)
+		{
+			auto Old = std::min_element(GWReady.begin(), GWReady.end(), [](const auto& a, const auto& b) { return a.second.Order < b.second.Order; });
+			GWBytes -= Old->second.Size;
+			_RELEASE(Old->second.Surface);
+			GWSeen.erase(Old->first);
+			GWReady.erase(Old);
+		}
 	}
 
-	void GWPrefetchModel(const xr_string& Visual)
+	// reads a file of the model into memory for the main thread; Own is a copy for the worker itself
+	bool GWReadAhead(const char* Name, const char* Ext, size_t Limit, xr_vector<u8>* Own)
 	{
 		string_path fn;
-		if (!FS.exist(fn, "$game_meshes$", Visual.c_str(), ".ogf")) return;
-		IReader* R = FS.r_open(fn);
-		if (!R) return;
-		xr_vector<xr_string> Tex;
-		GWCollect(R, Tex, 0);
-		FS.r_close(R);
-		for (const xr_string& T : Tex)
+		const CLocatorAPI::file* F = FS.exist(fn, "$game_meshes$", Name, Ext);
+		if (!F) return false;
+		const char* Real = F->wrap ? F->wrap : fn;
+		const bool Loose = F->vfs == 0xffffffff && F->size_real <= Limit;
+		if (!Loose)
+		{
+			IReader* R = Own ? FS.r_open(fn) : nullptr;
+			if (!R) return false;
+			Own->assign((u8*)R->pointer(), (u8*)R->pointer() + R->length());
+			FS.r_close(R);
+			return true;
+		}
+		if (!GW_FileWanted(Real)) return false;
+		FILE* H = fopen(Real, "rb");
+		if (!H) return false;
+		const size_t Size = F->size_real;
+		void* Main = xr_alloc<u8>(Size);
+		const bool Ok = Size && fread(Main, 1, Size, H) == Size && fgetc(H) == EOF;
+		fclose(H);
+		if (!Ok) { xr_free(Main); return false; }
+		if (Own) Own->assign((u8*)Main, (u8*)Main + Size);
+		GW_FileKeep(Real, Main, Size);
+		return true;
+	}
+
+	struct GWModelInfo { xr_vector<xr_string> Tex; xr_string Lod; };
+	xr_map<xr_string, GWModelInfo> GWModels;	// worker only: what a model needs, its file is not read twice
+
+	void GWPrefetchModel(const xr_string& Visual, bool Urgent, int Depth = 0)
+	{
+		string_path Name;
+		xr_strcpy(Name, Visual.c_str());
+		if (strext(Name)) *strext(Name) = 0;
+		xr_vector<u8> Bytes;
+		GWModelInfo& Info = GWModels[Name];
+		xr_vector<xr_string> Refs;
+		if (GWReadAhead(Name, ".ogf", size_t(48) << 20, &Bytes))
+		{
+			IReader Memory(Bytes.data(), Bytes.size());
+			IReader* R = &Memory;
+			Info = {};
+			GWCollect(R, Info.Tex, 0);
+			if (IReader* L = R->open_chunk(OGF_S_LODS))
+			{
+				string_path s; L->r_string(s, sizeof(s)); Info.Lod = s;
+				L->close();
+			}
+			if (R->find_chunk(OGF_S_MOTION_REFS))
+			{
+				string4096 s; R->r_stringZ(s, sizeof(s));
+				for (int i = 0, n = _GetItemCount(s); i < n; ++i) { string_path One; Refs.push_back(_GetItem(s, i, One)); }
+			}
+			else if (R->find_chunk(OGF_S_MOTION_REFS2))
+			{
+				for (u32 n = R->r_u32(); n && !R->eof(); --n) { string_path s; R->r_stringZ(s, sizeof(s)); Refs.push_back(s); }
+			}
+		}
+		for (const xr_string& One : Refs)
+			if (!strchr(One.c_str(), '*')) GWReadAhead(One.c_str(), ".omf", size_t(8) << 20, nullptr);
+		if (!Info.Lod.empty() && Depth < 2) GWPrefetchModel(Info.Lod, Urgent, Depth + 1);
+		for (const xr_string& T : Info.Tex)
 		{
 			if (GWStop) return;
-			GWPrefetchTexture(T.c_str());
-			GWPrefetchTexture((T + "_bump").c_str());
-			GWPrefetchTexture((T + "_bump#").c_str());
+			GWPrefetchTexture(T.c_str(), Urgent);
+			GWPrefetchTexture((T + "_bump").c_str(), Urgent);
+			GWPrefetchTexture((T + "_bump#").c_str(), Urgent);
+			// the .thm may name another texture's bump
+			const shared_str Bump = dxRenderDeviceRender::Instance().Resources->m_textures_description.GetBumpName(shared_str(GWKey(T.c_str()).c_str()));
+			if (Bump.size())
+			{
+				GWPrefetchTexture(*Bump, Urgent);
+				GWPrefetchTexture((xr_string(*Bump) + "#").c_str(), Urgent);
+			}
 		}
 	}
 
@@ -196,15 +273,17 @@ namespace
 	void GWWorkerLoop()
 	{
 		xr_string Visual;
+		bool Urgent = false;
 		while (!GWStop)
 		{
 			GWBusy = true;
 			const bool Did = GWRunAsyncJob();
 			GWBusy = false;
 			if (Did) continue;
-			if (!GW_PrefetchPop(Visual)) { Sleep(5); continue; }
+			if (!GW_PrefetchPop(Visual, Urgent)) { Sleep(5); continue; }
 			GWBusy = true;
-			if (!GWStop) GWPrefetchModel(Visual);
+			if (!GWStop) GWPrefetchModel(Visual, Urgent);
+			GW_PrefetchDone(Visual);
 			GWBusy = false;
 		}
 	}
@@ -230,6 +309,15 @@ static IRHISurface* GWTakePrefetched(const char* Name, u32& Size)
 	GWBytes -= Size;
 	GWReady.erase(it);
 	return S;
+}
+
+// the game let go of a texture: when it is needed again, the worker may load it again
+void GWForgetTexture(const char* Name)
+{
+	if (!Name || !Name[0]) return;
+	const xr_string Key = GWKey(Name);
+	xrCriticalSectionGuard g(GWLock);
+	if (!GWReady.count(Key)) GWSeen.erase(Key);
 }
 
 static IRHISurface* GWMakeGray()
@@ -321,6 +409,7 @@ void GWPrefetchClear()
 		GWJobQueue.clear();
 	}
 	for (int i = 0; i < 300 && GWBusy; ++i) Sleep(5);	// the job in the worker's hands, if any
+	GW_FilesDrop();
 	xr_vector<GWAsyncJob*> Done;
 	{
 		xrCriticalSectionGuard g(GWLock);

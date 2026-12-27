@@ -114,6 +114,8 @@ void CActor::g_cl_ValidateMState(float dt, u32 mstate_wf)
 		{
 			mstate_real				|=mcClimb;
 			mstate_real				&=~mcSprint;
+				if (mstate_wishful&mcProne)
+					mstate_wishful		&=~(mcProne|mcCrouch);
 			cam_SetLadder();
 		}
 	}
@@ -129,7 +131,10 @@ void CActor::g_cl_ValidateMState(float dt, u32 mstate_wf)
 	if (mstate_wf != mstate_real){
 		if ((mstate_real&mcCrouch)&&((0==(mstate_wf&mcCrouch)) || mstate_real&mcClimb)){
 			if (character_physics_support()->movement()->ActivateBoxDynamic(0)){
-				mstate_real &= ~mcCrouch;
+				mstate_real &= ~(mcCrouch|mcProne);
+			}
+			else if ((mstate_real&mcProne) && character_physics_support()->movement()->ActivateBoxDynamic(1)){
+				mstate_real &= ~mcProne; // [GW] too low to stand, but not to crouch
 			}
 		}
 	}
@@ -167,6 +172,13 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 {
 	mstate_old				= mstate_real;
 	vControlAccel.set		(0,0,0);
+	if (GwParkourActive())
+	{
+		mstate_real &= ~(mcAnyMove | mcJump | mcFall | mcLanding | mcLanding2 | mcSprint);
+		Jump = 0.f;
+		m_fFallTime = s_fFallTime;
+		return;
+	}
 
 	if (!(mstate_real&mcFall) && (character_physics_support()->movement()->Environment()==CPHMovementControl::peInAir)) 
 	{
@@ -213,19 +225,14 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 		{
 			if(mstate_real&mcClimb)
 			{
-				mstate_wf&=~mcCrouch;
+				mstate_wf&=~(mcCrouch|mcProne);
 			}
 			else
 			{
 				character_physics_support()->movement()->EnableCharacter();
-				bool Crouched = false;
-				if(isActorAccelerated(mstate_wf, IsZoomAimingMode()))
-					Crouched = character_physics_support()->movement()->ActivateBoxDynamic(1);
-				else
-					Crouched = character_physics_support()->movement()->ActivateBoxDynamic(2);
-				
-				if(Crouched) 
-					mstate_real			|=	mcCrouch;
+				// [GW] only lying takes the lowest box: the walk/aim key no longer lowers a crouching player
+				if (character_physics_support()->movement()->ActivateBoxDynamic((mstate_wf&mcProne) ? 2 : 1))
+					mstate_real			|=	mcCrouch|(mstate_wf&mcProne);
 			}
 		}
 		// jump
@@ -258,16 +265,11 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 
 		if(mstate_real&mcCrouch)
 		{
-			if (!isActorAccelerated(mstate_real, IsZoomAimingMode()) && isActorAccelerated(mstate_wf, IsZoomAimingMode()))
+			if ((mstate_wf&mcCrouch) && ((mstate_real^mstate_wf)&mcProne))
 			{
 				character_physics_support()->movement()->EnableCharacter();
-				if(!character_physics_support()->movement()->ActivateBoxDynamic(1))move	&=~mcAccel;
-			}
-
-			if (isActorAccelerated(mstate_real, IsZoomAimingMode()) && !isActorAccelerated(mstate_wf, IsZoomAimingMode()))
-			{
-				character_physics_support()->movement()->EnableCharacter();
-				if(character_physics_support()->movement()->ActivateBoxDynamic(2))mstate_real	&=~mcAccel;
+				if (character_physics_support()->movement()->ActivateBoxDynamic((mstate_wf&mcProne) ? 2 : 1))
+					mstate_real			^=	mcProne;
 			}
 		}
 
@@ -324,7 +326,7 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 
 
 
-				if (mstate_real&mcCrouch)	scale *= m_fCrouchFactor;
+				if (mstate_real&mcCrouch)	scale *= (mstate_real&mcProne) ? m_fProneFactor : m_fCrouchFactor;
 				if (mstate_real&mcClimb)	scale *= m_fClimbFactor;
 				if (mstate_real&mcSprint)	scale *= m_fSprintFactor;
 
@@ -426,14 +428,7 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 			change_name("lookout_right_end", eCEActorRLookoutEnd);
 		}
 
-		if (mstate_real & mcCrouch && !(mstate_old & mcCrouch))
-		{
-			change_name("crouch_down", eCEActorMovingCrouchDown);
-		}
-		else if (mstate_real & mcCrouch && !(mstate_wishful & mcCrouch))
-		{
-			change_name("crouch_up", eCEActorMovingCrouchUp);
-		}
+		// [GW] no crouch_down/crouch_up camera swing: crouching is instant and firm
 
 		if (state_anm.size() > 0)
 		{ //play moving cam effect
@@ -559,24 +554,25 @@ void CActor::LookoutFunctionReplace(float& cur_roll, float tgt_roll, float dt)
 		ampl_k *= koef;
 	}
 
+	// [GW] critically damped spring: the lean starts and stops softly
+	if (dt <= 0.f)
+		return;
+	if (std::abs(cur_roll - m_gw_lean_last) > 0.002f) // stopped by a wall or reset
+		m_gw_lean_vel = 0.f;
 	tgt_roll *= ampl_k;
-
-	float dx_pow = m_fLookOutSpeedAmplDXPow;
-
-	float dx = tgt_roll - cur_roll;
-	float delta = abs(pow(abs(dx), dx_pow) * dt * speed);
-
-	if (dx < 0.0f)
+	const float omega = speed;
+	const float x = omega * dt;
+	const float decay = 1.f / (1.f + x + 0.48f * x * x + 0.235f * x * x * x);
+	const float change = cur_roll - tgt_roll;
+	const float tmp = (m_gw_lean_vel + omega * change) * dt;
+	m_gw_lean_vel = (m_gw_lean_vel - omega * tmp) * decay;
+	cur_roll = tgt_roll + (change + tmp) * decay;
+	if (std::abs(cur_roll - tgt_roll) < 0.0005f && std::abs(m_gw_lean_vel) < 0.01f)
 	{
-		delta *= -1.0f;
+		cur_roll = tgt_roll;
+		m_gw_lean_vel = 0.f;
 	}
-
-	if (abs(delta) > abs(dx))
-	{
-		delta = dx;
-	}
-
-	cur_roll += delta;
+	m_gw_lean_last = cur_roll;
 }
 
 bool CActor::g_LadderOrient()
@@ -678,6 +674,9 @@ void CActor::g_sv_Orientate(u32 /**mstate_rl/**/, float /**dt/**/)
 
 bool isActorAccelerated(u32 mstate, bool ZoomMode) 
 {
+	if (mstate&mcProne)
+		return false;
+
 	bool res = false;
 	if (mstate&mcAccel)
 		res = false;

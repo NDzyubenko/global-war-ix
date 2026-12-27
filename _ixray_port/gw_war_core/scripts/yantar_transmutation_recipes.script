@@ -1,0 +1,50 @@
+-- Sakharov's recipes: { artefact, price, component = count ... }, by the level of his research (0, 1, 2).
+
+local RECIPES = {
+	[0] = {
+		{ "af_dummy_ext_battery", 15000, af_dummy_battery = 1, af_medusa = 1 },
+		{ "af_electra_moonlight_2", 19500, af_cristall_flower = 1, af_electra_moonlight = 1 },
+		{ "af_cristall_rock", 22300, af_blood = 1, af_cristall = 1 },
+	},
+	{
+		{ "af_sponge", 35000, af_ice = 1, af_dummy_dummy = 1, af_dummy_battery = 1 },
+		{ "af_sponge_2", 46500, af_sponge = 1, af_baloon = 1 },
+		{ "af_orb", 31000, af_cristall_rock = 1, af_fireball = 1, af_baloon = 1, af_dummy_battery = 1 },
+		{ "af_gold_fish_2", 37000, af_gold_fish = 1, af_baloon = 1, af_gravi = 1 },
+		{ "af_gold_fish_3", 52000, af_gold_fish = 1, af_gold_fish_2 = 1, af_vyvert = 1 },
+		{ "af_moon", 67500, af_dummy_glassbeads = 1, af_fuzz_kolobok = 1, af_ameba_slime = 1, af_soul = 1 },
+		{ "af_electra_moonlight_3", 58000, af_electra_moonlight_2 = 1, af_electra_moonlight = 2, af_baloon = 1 },
+		{ "af_baloon_2", 110000, af_medusa = 2, af_baloon = 2, af_vyvert = 2 },
+		{ "af_fireball_2", 29000, af_fireball = 2 },
+	},
+	{
+		{ "af_sponge_3", 63700, af_sponge_2 = 1, af_vyvert = 2 },
+		{ "af_gold_fish_4", 140000, af_gold_fish_3 = 1, af_gold_fish_2 = 1, af_baloon = 1, jup_b1_half_artifact = 1 },
+		{ "af_electra_moonlight_4", 85000, af_electra_moonlight_3 = 1, af_electra_moonlight = 3, af_baloon = 1, jup_b1_half_artifact = 1 },
+		{ "af_baloon_3", 136000, af_baloon_2 = 1, af_medusa = 2, af_vyvert = 2, jup_b1_half_artifact = 1 },
+		{ "af_baloon_4", 172000, af_baloon_3 = 1, af_baloon = 2, af_vyvert = 4, jup_b1_half_artifact = 1 },
+		{ "af_moon_2", 167000, af_moon = 1, af_fuzz_kolobok = 2 },
+		{ "af_fireball_3", 82000, af_fireball_2 = 1, af_rusty_thorn = 1, af_fire = 1 },
+		{ "af_fireball_4", 131000, af_fireball_3 = 1, af_fireball = 1, af_fire = 1, af_vyvert = 1 },
+	},
+}
+
+function item_name(section)
+	local ini = system_ini()
+	return ini:section_exist(section) and GetString(ini:r_string_ex(section, "inv_name") or section) or section
+end
+
+-- { id, name, cost, components = { section = count } } for all levels up to `level`
+function getRecipts(level)
+	local r = {}
+	for l = 0, math.min(level or 0, #RECIPES) do
+		for _, e in ipairs(RECIPES[l]) do
+			local c = {}
+			for k, v in pairs(e) do
+				if type(k) == "string" then c[k] = v end
+			end
+			r[#r + 1] = { id = e[1], name = item_name(e[1]), cost = e[2], components = c }
+		end
+	end
+	return r
+end

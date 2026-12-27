@@ -526,6 +526,7 @@ const char* gw_get_platform();
 bool gw_is_enough_address_space_available();
 void gw_reload_faction_editor_config();
 bool gw_is_move_state(const char* StateName);
+void gw_ui_mouse(float x, float y, bool held);
 
 #pragma optimize("s",on)
 void CALifeSimulator::script_register			(lua_State *L)
@@ -590,7 +591,8 @@ void CALifeSimulator::script_register			(lua_State *L)
         def("get_platform", &gw_get_platform),
         def("is_enough_address_space_available", &gw_is_enough_address_space_available),
         def("reload_faction_editor_config", &gw_reload_faction_editor_config),
-        def("IsMoveState", &gw_is_move_state)
+        def("IsMoveState", &gw_is_move_state),
+        def("gw_ui_mouse", &gw_ui_mouse)
 	];
 	
 	module(L, "alife_const")[

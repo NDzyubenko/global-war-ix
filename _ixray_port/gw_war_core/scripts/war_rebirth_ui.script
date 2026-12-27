@@ -1,0 +1,102 @@
+-- Rebirth mode, the window after a death: in whom of the living the player goes on. The mode itself is azazel_mode.
+
+-- the choice; kept until the game is closed
+menu = { factionsPool = {}, doNotRebornInSquadMember = true }
+
+local CHECKS = { "doNotPlayAnimation", "random", "doNotRebornInSquadMember", "findNearest", "rebornInLeaders" }
+local EXCLUDES = { findNearest = "rebornInLeaders", rebornInLeaders = "findNearest" } -- one hides the other
+local CELL_W, CELL_H, TOP = 120, 80, 150
+local OFF, ON = GetARGB(255, 70, 70, 70), GetARGB(255, 255, 255, 255)
+
+class "war_rebirth_ui" (CUIScriptWnd)
+
+function war_rebirth_ui:__init(main_menu, alive) super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_addon_azazel_faction_chooser.xml")
+	xml:InitStatic("background", self)
+	xml:InitStatic("label_static_dead", self)
+	self.title = xml:InitStatic("label_static_chooseFaction", self)
+
+	self.checks, self.cells = {}, {}
+	for _, name in ipairs(CHECKS) do
+		xml:InitStatic("label_static_" .. name, self)
+		local pair = {}
+		for _, state in ipairs({ "checked", "unchecked" }) do
+			local id = "checkbox_" .. name .. "_" .. state
+			pair[state] = xml:Init3tButton(id, self)
+			self:Register(pair[state], id)
+			self:AddCallback(id, ui_events.BUTTON_CLICKED, function() self:Switch(name) end, self)
+		end
+		self.checks[name] = pair
+	end
+
+	-- only the factions that have someone alive
+	local list = {}
+	for _, faction in ipairs(sim_tables.factions) do
+		if alive[faction] then list[#list + 1] = faction end
+	end
+	for faction in pairs(menu.factionsPool) do
+		if not alive[faction] then menu.factionsPool[faction] = nil end
+	end
+	local columns = #list > 30 and 8 or 5
+	local left = (1024 - columns * CELL_W + CELL_W - 110) / 2
+	for i, faction in ipairs(list) do
+		local id = "btn_" .. faction
+		local btn = xml:Init3tButton("faction_item", self)
+		btn:SetWndSize(vector2():set(110, 70))
+		btn:SetWndPos(vector2():set(left + (i - 1) % columns * CELL_W, TOP + math.floor((i - 1) / columns) * CELL_H))
+		self:Register(btn, id)
+		self:AddCallback(id, ui_events.BUTTON_CLICKED, function()
+			menu.factionsPool[faction] = not menu.factionsPool[faction] or nil
+			self:Refresh()
+		end, self)
+		local cell = { bg = xml:InitStatic("faction_item:bg", btn), icon = xml:InitStatic("faction_item:icon", btn) }
+		cell.bg:InitTexture(ui_mm_faction_editor.GetSmsBg(faction))
+		cell.icon:InitTexture(ui_mm_faction_editor.GetIcon(faction))
+		for _, s in pairs(cell) do s:SetStretchTexture(true) end
+		self.cells[faction] = cell
+	end
+
+	self.ok = xml:Init3tButton("btn_ok", self)
+	self:Register(self.ok, "btn_ok")
+	self:AddCallback("btn_ok", ui_events.BUTTON_CLICKED, self.Accept, self)
+	if main_menu then main_menu:Show(false) end
+	self:Refresh()
+end
+
+function war_rebirth_ui:Switch(name)
+	menu[name] = not menu[name]
+	if menu[name] and EXCLUDES[name] then menu[EXCLUDES[name]] = false end
+	self:Refresh()
+end
+
+function war_rebirth_ui:Refresh()
+	for name, pair in pairs(self.checks) do
+		local visible = not (EXCLUDES[name] and menu[EXCLUDES[name]])
+		pair.checked:Show(visible and menu[name] == true)
+		pair.unchecked:Show(visible and not menu[name])
+	end
+	for faction, cell in pairs(self.cells) do
+		local color = menu.factionsPool[faction] and ON or OFF
+		cell.bg:SetTextureColor(color)
+		cell.icon:SetTextureColor(color)
+	end
+	self.ok:Show(menu.random == true or next(menu.factionsPool) ~= nil)
+end
+
+function war_rebirth_ui:Accept()
+	if azazel_mode.addonStep2(false) then
+		self:HideDialog()
+		self:Show(false)
+		get_console():execute("main_menu off")
+	else -- nobody like that is left
+		self.title:TextControl():SetTextColor(GetARGB(255, 255, 80, 80))
+	end
+end
+
+function open(main_menu, alive)
+	local dialog = this.war_rebirth_ui(main_menu, alive)
+	dialog:ShowDialog(true)
+	return dialog
+end

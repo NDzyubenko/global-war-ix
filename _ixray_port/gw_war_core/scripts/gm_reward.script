@@ -1,0 +1,68 @@
+-- War: money the player's faction owes him for kills and captured points; any trader of his pays it out.
+
+reward = 0
+
+local FOR_RANK = { zelen = { 200, 300 }, zelnov = { 300, 400 }, novice = { 400, 450 }, novnachun = { 420, 450 },
+	nachunaushu = { 450, 500 }, novadvan = { 460, 550 }, rybech = { 480, 550 }, advanced = { 490, 580 }, advanvet = { 500, 600 },
+	veteran = { 550, 700 }, sniper = { 650, 720 }, vetmas = { 600, 730 }, master = { 700, 850 }, masleg = { 900, 1500 },
+	legend = { 4000, 8000 } }
+-- the first match counts, so longer names go first (a psy_dog is not a dog)
+local FOR_MONSTER = { { "pseudodog", 400, 700 }, { "psy_dog", 400, 700 }, { "tushkano", 200, 300 }, { "boar", 200, 300 },
+	{ "dog", 200, 300 }, { "flesh", 200, 300 }, { "zombie", 200, 300 }, { "fracture", 400, 600 }, { "borya", 400, 700 },
+	{ "snork", 400, 700 }, { "burer", 500, 900 }, { "poltergeist", 500, 900 }, { "bloodsucker", 500, 900 },
+	{ "krovococ", 500, 900 }, { "controller", 1200, 2000 }, { "chimera", 1200, 2000 }, { "gigant", 4000, 10000 },
+	{ "rat", 200, 300 } }
+local UNKNOWN = { 500, 700 }
+local FOR_POINT = { base = 1000, camp = 500, resource = 500, territory = 200, point = 200, lair = 200 }
+local NOT_A_HUNTER = 0.4
+
+local function roll(r)
+	return math.random(r[1], r[2])
+end
+
+function for_squad(squad)
+	if not squad or not IsSquad(squad) then return roll(UNKNOWN) end
+	local section = squad:section_name()
+	if squad:get_squad_community() ~= "monster" then
+		local r = FOR_RANK[war_util.section_kind(section).rank]
+		return r and roll(r) or 0
+	end
+	for _, m in ipairs(FOR_MONSTER) do
+		if string.find(section, m[1], 1, true) then
+			return math.floor(math.random(m[2], m[3]) * (sim_brain.actor_faction == "hunter" and 1 or NOT_A_HUNTER))
+		end
+	end
+	return roll(UNKNOWN)
+end
+
+function give_reward(a, b)
+	local sum = reward
+	reward = 0
+	dialogs.relocate_money_to_actor(a, b, sum)
+end
+
+function has_reward() return reward > 0 end
+function has_no_reward() return reward <= 0 end
+
+local function squad_on_npc_death(squad, npc, killer)
+	if not npc or not killer then return end
+	local id = type(killer.id) == "function" and killer:id() or killer.id
+	if id == 0 then reward = reward + for_squad(squad) end
+end
+
+local function on_capture(smart)
+	if axr_main.config:r_value("mm_options", "enable_manual_capture", 1, true) then return end
+	local info = war_util.smart_info(smart)
+	reward = reward + (info and FOR_POINT[info.type] or 0)
+end
+
+function on_game_start()
+	RegisterScriptCallback("squad_on_npc_death", squad_on_npc_death)
+	RegisterScriptCallback("actor_on_before_death", function() reward = 0 end)
+	RegisterScriptCallback("smart_terrain_on_capture_finished", on_capture)
+	RegisterScriptCallback("save_state", function(m) m.reward = reward end)
+	RegisterScriptCallback("load_state", function(m)
+		reward = type(m.reward) == "number" and m.reward or 0
+		m.reward = nil
+	end)
+end

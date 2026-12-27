@@ -568,6 +568,10 @@ void CActor::Load	(const char* section )
 	m_fRunBackFactor			= pSettings->r_float(section,"run_back_coef");
 	m_fWalkBackFactor			= pSettings->r_float(section,"walk_back_coef");
 	m_fCrouchFactor				= pSettings->r_float(section,"crouch_coef");
+	m_fProneFactor				= READ_IF_EXISTS(pSettings, r_float, section, "prone_coef", 0.3f);
+	m_gw_crouch_time			= READ_IF_EXISTS(pSettings, r_float, section, "crouch_time", 0.13f);
+	m_gw_prone_time				= READ_IF_EXISTS(pSettings, r_float, section, "prone_time", 0.4f);
+	m_gw_prone_camera			= READ_IF_EXISTS(pSettings, r_float, section, "prone_camera_height", 0.34f);
 	m_fClimbFactor				= pSettings->r_float(section,"climb_coef");
 	m_fSprintFactor				= pSettings->r_float(section,"sprint_koef");
 
@@ -678,8 +682,8 @@ void CActor::Load	(const char* section )
 	m_fActorCameraFinishLandingSpeedPowFactor = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "actor_camera_finish_landing_speed_pow_factor", 1.0f);
 	m_fActorCameraFinishLandingTime = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "actor_camera_finish_landing_time", 0.5f);
 
-	m_fLookOutSpeed = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "lookout_speed", 6.0f);
-	m_fLookOutAmplK = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "lookout_ampl_k", 1.0f);
+	m_fLookOutSpeed = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "lookout_speed", 11.0f);
+	m_fLookOutAmplK = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "lookout_ampl_k", 1.5f);
 	m_fLookOutSpeedAmplDXPow = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "lookout_ampl_dx_pow", 1.0f);
 	m_burn_restore_material_speed = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "burn_restore_material_speed", 0.0f);
 	m_actor_burn_restore_speed = READ_IF_EXISTS(pSettings, r_float, "gunslinger_base", "actor_burn_restore_speed", 0.000001f);
@@ -1522,6 +1526,11 @@ void	CActor::SwitchOutBorder(bool new_border_state)
 
 void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 {
+	if (m_gw_climb.Active) // [GW] GwParkourUpdate moves the player
+	{
+		character_physics_support()->movement()->gcontact_HealthLost = 0.f;
+		return;
+	}
 	// Correct accel
 	Fvector		accel;
 	accel.set					(_accel);
@@ -2147,6 +2156,8 @@ void CActor::UpdateCL()
 	PickupModeUpdate(DirectPickupItem, Aim);
 	Check_for_AutoPickUp();
 
+	if (Level().CurrentControlEntity() == this)
+		GwParkourUpdate(Device.fTimeDelta);
 	cam_Update(Device.fTimeDelta, current_fov);
 	UpdateWorldAim();
 
@@ -2586,7 +2597,7 @@ void CActor::UpdatePlayerView()
 			}
 			mstate_wishful &= ~mcFwd;
 			mstate_wishful &= ~mcBack;
-			if (!psActorFlags.test(AF_CROUCH_TOGGLE) && !pInput->GetControllerMode())
+			if (!psActorFlags.test(AF_CROUCH_TOGGLE) && !pInput->GetControllerMode() && !(mstate_wishful & mcProne))
 				mstate_wishful &= ~mcCrouch;
 		}
 	}
@@ -2767,7 +2778,7 @@ void CActor::set_state_box(u32	mstate)
 {
 		if ( mstate & mcCrouch)
 	{
-		if (isActorAccelerated(mstate_real, IsZoomAimingMode()))
+		if (!(mstate & mcProne))
 			character_physics_support()->movement()->ActivateBox(1, true);
 		else
 			character_physics_support()->movement()->ActivateBox(2, true);
@@ -3725,7 +3736,7 @@ void CActor::UpdateMotionIcon(u32 mstate_rl)
 	{
 		if(mstate_rl&mcCrouch)
 		{
-			if (!isActorAccelerated(mstate_rl, IsZoomAimingMode()))
+			if (mstate_rl&mcProne)
 				motion_icon->ShowState(CUIMotionIcon::stCreep);
 			else
 				motion_icon->ShowState(CUIMotionIcon::stCrouch);

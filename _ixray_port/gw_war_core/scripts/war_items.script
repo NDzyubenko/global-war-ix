@@ -1,0 +1,39 @@
+-- Small things of the war's items: bundles of money are money at once, armour plates on the belt wear out.
+
+WEAR = { cev_plastin_1 = 0.021, cev_plastin_2 = 0.014, cev_plastin_3 = 0.008, cev_plastin_4 = 0.006, cev_plastin_5 = 0.002 }
+
+local money_sound
+
+local function on_take(item)
+	local sum = db.actor and tonumber(item:section():match("^money_.-(%d+)"))
+	if not sum then return end
+	db.actor:give_money(sum)
+	money_sound = money_sound or sound_object("interface\\money")
+	money_sound:play(db.actor, 0, sound_object.s2d)
+	alife_release(alife_object(item:id()))
+end
+
+-- every bullet wears one of the plates, chosen at random
+local function on_hit(shit)
+	if shit.type ~= hit.fire_wound then return end
+	local plates = {}
+	db.actor:iterate_belt(function(_, item)
+		if item and WEAR[item:section()] then plates[#plates + 1] = item end
+	end, db.actor)
+	local plate = #plates > 0 and plates[math.random(#plates)]
+	if not plate then return end
+	local section, left = plate:section(), plate:condition() - WEAR[plate:section()]
+	if left > 0 then
+		plate:set_condition(left)
+		return
+	end
+	alife_release(alife_object(plate:id()))
+	utils.news_faction(GetString("st_plastin_warning"),
+		strformat(GetString("st_plastin_destroyed"), GetString(system_ini():r_string_ex(section, "inv_name"))),
+		"ui_inGame2_radioviska", sim_brain.actor_faction, 0, 15000)
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_item_take", on_take)
+	RegisterScriptCallback("actor_on_before_hit", on_hit)
+end

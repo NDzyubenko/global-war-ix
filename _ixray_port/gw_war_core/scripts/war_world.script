@@ -1,0 +1,643 @@
+--[[
+	The zone around the war, on top of IX's scripts: what lies in corpses, weather and emissions, statistics,
+	tasks, talking to people. war_hooks calls install().
+]]
+
+local function after(m, name, f)
+	local old = m[name]
+	m[name] = function(...)
+		local r = old(...)
+		f(...)
+		return r
+	end
+end
+local function set_of(...)
+	local t = {}
+	for _, k in ipairs({ ... }) do t[k] = true end
+	return t
+end
+
+-------------------------------------------------------------------------------
+-- corpses
+-------------------------------------------------------------------------------
+-- never left on a corpse: things animations and scripts gave him
+local PROPS = set_of("medkit_script", "guitar_a", "harmonica_a", "wpn_binoc", "anim_binoc", "anim_knife", "device_torch",
+	"dev_flash_1", "dev_flash_2", "device_pda", "bolt", "bolt_bag", "hand_radio", "hand_radio_r", "stick_bred",
+	"stick_kolbasa", "stick_kolbasa_bred")
+local CORPSE_LOOTABLE = 65		-- percent
+
+local loot						-- community -> section -> chance; read once
+local amount, keep, by_story
+
+local function read_loot()
+	local ini = ini_file("misc\\death_generic.ltx")
+	local function each(section, f)
+		if not ini:section_exist(section) then return end
+		for i = 0, ini:line_count(section) - 1 do
+			local _, k, v = ini:r_line_ex(section, i, "", "")
+			f(k, v)
+		end
+	end
+	loot, amount, keep, by_story = {}, {}, {}, {}
+	local function of(f)
+		loot[f] = {}
+		each(f, function(k, v) loot[f][k] = tonumber(v) or 0 end)
+	end
+	for _, f in ipairs(sim_tables.factions) do of(f) end
+	of(sim_tables.HORDE)
+	each("item_count", function(k, v)
+		local a, b = string.match(v, "([%d%.]+)%s*,?%s*([%d%.]*)")
+		a = tonumber(a) or 0
+		amount[k] = { a, tonumber(b) or a }
+	end)
+	each("keep_items", function(k, v) if v == "true" then keep[k] = true end end)
+	each("spawn_by_story_id", function(k, v) by_story[k] = v end)
+end
+
+local function forbids(npc, key)
+	local own = npc:spawn_ini()
+	if own and own:section_exist(key) then return true end
+	local st = db.storage[npc:id()]
+	return st and st.ini and st.section_logic and st.ini:line_exist(st.section_logic, key) or false
+end
+
+local function on_corpse(npc)
+	local id, name = npc:id(), npc:name()
+	if utils.se_obj_load_var(id, name, "death_dropped") then return end
+	utils.se_obj_save_var(id, name, "death_dropped", true)
+	if not loot then read_loot() end
+	local D = death_manager
+
+	local sid = get_object_story_id(id)
+	if sid and by_story[sid] then
+		local p = xr_logic.pick_section_from_condlist(db.actor, npc, alun_utils.parse_condlist(by_story[sid]))
+		if p and p ~= "" and p ~= "nil" then D.create_items(npc, p, 1, 100) end
+	end
+	if forbids(npc, "dont_spawn_loot") then return end
+	-- ammo comes with the weapon itself (set_weapon_drop_condition)
+	for sec, chance in pairs(loot[character_community(npc)] or {}) do
+		local n = amount[sec]
+		if chance > 0 and n and not utils.is_ammo(sec) and not string.find(sec, "^ammo_") then
+			D.create_items(npc, sec, math.random(n[1], n[2]), chance)
+		end
+	end
+end
+
+-- true: the thing stays on the corpse
+local function stays(npc, item, sec)
+	if IsOutfit(item) then return true end
+	if IsLeaderNpc(npc) then return IsWeapon(item) end
+	if IsUniqNpc(npc) then
+		local active = npc:active_item()
+		return active ~= nil and active:id() == item:id()
+	end
+	if forbids(npc, "dont_keep_items") or utils.is_ammo(sec) or PROPS[sec] then return false end
+	local uses = item:cast_EatableItem() and item:get_max_uses() or 0
+	if uses > 0 then
+		local left = math.random(0, uses)
+		item:set_remaining_uses(left)
+		return left > 0
+	end
+	if IsArtefact(item) then return true end
+	local cls = item:clsid()
+	if IsWeapon(item, cls) and cls ~= clsid.wpn_grenade_rgd5_s and cls ~= clsid.wpn_grenade_f1_s then
+		death_manager.set_weapon_drop_condition(npc, item)
+		return true
+	end
+	local wanted = xr_corpse_detection.lootable_table
+	return wanted ~= nil and wanted[sec] ~= nil and math.random(100) < CORPSE_LOOTABLE
+end
+
+local function corpses()
+	death_manager.create_release_item = on_corpse
+	death_manager.keep_item = function(npc, item)
+		if not item then return end
+		if not loot then read_loot() end
+		local sec, se = item:section(), alife_object(item:id())
+		if keep[sec] or not se then return end
+		if not stays(npc, item, sec) then alife_release(se, true) end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- weather, emissions, psi storms: IX asks its atmosfear options, the war has them in its own
+-------------------------------------------------------------------------------
+local SWITCH = { opt_enable_blowout = "enable_weather_blowout", opt_enable_psi_storm = "enable_weather_psi_storm" }
+local SAME = {
+	opt_moon_phase = "moon_cycle_length", opt_night_brightness = "list_night_brightness",
+	opt_blowout_freq = "weather_event_blowout_freq", opt_blowout_fate = "weather_event_blowout_npc",
+	opt_blowout_warning = "weather_event_blowout_warn", opt_blowout_task = "weather_event_blowout_quest",
+	opt_psi_storm_freq = "weather_event_psi_storm_freq", opt_psi_storm_fate = "weather_event_psi_storm_npc",
+	opt_psi_storm_warning = "weather_event_psi_storm_warn", opt_psi_storm_task = "weather_event_psi_storm_quest",
+}
+local PERIOD = { good = "length", bad = "balance" }
+
+local function option_name(key)
+	if SAME[key] then return SAME[key] end
+	local lvl, period, len = string.match(key, "^opt_(.+)_period_(%a+)(.*)$")
+	if not lvl then return nil end
+	return "weather_" .. lvl .. "_" .. PERIOD[period] .. (len ~= "" and "_period" or "")
+end
+
+local function weather()
+	atmosfear_options.config = {
+		r_value = function(_, _, key, typ, def)
+			local cfg = axr_main.config
+			if SWITCH[key] then return cfg:r_value("mm_options", SWITCH[key], 1, true) and 1 or 0 end
+			local name = option_name(key)
+			if not name then return def end
+			return cfg:r_value("mm_options", name, typ, def)
+		end,
+		section_exist = function() return true end,
+		line_exist = function() return true end,
+		w_value = function() end,
+		save = function() end,
+	}
+	-- these serve the Zone
+	-- saves of GW keep the weather as a table, IX as a string
+	local W = level_weathers.WeatherManager
+	local load = W.load_state
+	W.load_state = function(self, data)
+		local d = data.weather_manager
+		local state = d and type(d.state) == "table" and d.state
+		if state then d.state = "" end
+		load(self, data)
+		if state then self.state = state end
+	end
+
+	local surge = set_of("hunter", "osoznanie", "greh", "darkstalker")
+	local storm = set_of("osoznanie", "greh", "darkstalker")
+	local can_die = surge_manager.can_destroy_squad		-- psi_storm_manager asks it too
+	surge_manager.can_destroy_squad = function(squad, ...)
+		return not surge[squad.player_id] and can_die(squad, ...)
+	end
+	for m, who in pairs({ [surge_manager] = surge, [psi_storm_manager] = storm }) do
+		local immune = m.is_actor_immune
+		m.is_actor_immune = function() return who[string.sub(character_community(db.actor), 7)] or immune() end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- statistics
+-------------------------------------------------------------------------------
+local HUNTER_LEVELS = { 50, 100, 150, 200, 250, 300, 350, 400, 500, 550, 900 }	-- fighters of a faction killed
+
+local function hunter_level(kills)
+	local lvl
+	for i, n in ipairs(HUNTER_LEVELS) do if kills >= n then lvl = i end end
+	return lvl
+end
+
+local function statistics()
+	local m = xr_statistic
+	local function killed(f) return "killed_faction_" .. f end
+	local function fill()
+		local s = m.actor_statistic
+		s.smart_captured, s.killed_leaders = s.smart_captured or 0, s.killed_leaders or 0
+		for _, f in ipairs(sim_tables.factions) do s[killed(f)] = s[killed(f)] or 0 end
+	end
+	fill()
+	after(m, "load_state", fill)
+	-- rank points of the war, reputation as in IX
+	for key, rnk in pairs({ smart_captured = 10, killed_enemy = 10, killed_stalkers = 10, killed_monsters = 15, tasks_completed = 50,
+		completionist = 100, down_to_earth = 50, duga_free = 50, geologist = 50, heavy_pockets = 50, heavy_pockets_2 = 50,
+		heavy_pockets_3 = 50, heavy_pockets_4 = 50, heavy_pockets_5 = 50, infopreneur = 50, mechanized_warfare = 50, patriarch = 50,
+		radiotherapy = 50, rag_and_bone = 50, silver_or_lead = 50, tourist = 50, well_dressed = 50, wishful_thinking = 50,
+		buy_leader = 50, kill_1_leaders = 50, kill_5_leaders = 60, kill_10_leaders = 70, kill_20_leaders = 100, kill_29_leaders = 200,
+		mutant_killer_1 = 10, mutant_killer_2 = 30, mutant_killer_3 = 50 }) do
+		m.rank_rep[key] = m.rank_rep[key] or { rpt = 0 }
+		m.rank_rep[key].rnk = rnk
+	end
+
+	m.inc_smart = function() m.inc_counter("smart_captured") end
+	m.inc_killed_leaders = function() m.actor_statistic.killed_leaders = m.actor_statistic.killed_leaders + 1 end
+	m.resetKillsStatisticsForFaction = function(f) m.actor_statistic[killed(f)] = 0 end
+	m.resetKillsStatisticsFromFactions = function()
+		for _, f in ipairs(sim_tables.factions) do m.actor_statistic[killed(f)] = 0 end
+	end
+
+	local rewards
+	m.npc_on_death_callback = function(victim, who)
+		if not (victim and who and who:id() == db.actor:id()) then return end
+		m.inc_counter("killed_stalkers")
+		local f = character_community(victim)
+		local key, s = killed(f), m.actor_statistic
+		s[key] = (s[key] or 0) + 1
+		local rel = war_util.relation(sim_brain.actor_faction, f) or 0
+		rewards = rewards or m.rank_rep
+		local r = rel >= 1000 and rewards.killed_friend or rel < 0 and rewards.killed_enemy or rewards.killed_neutral
+		m.inc_actor_rank(r.rnk)
+		m.inc_actor_reputation(r.rpt)
+		if f ~= "monster" and war_base.option("enable_actor_hunters", false) then
+			local lvl, w = hunter_level(s[key]), gm_actor_hunter.wantedTable[f]
+			if lvl and w and lvl ~= w.level then SendScriptCallback("on_change_hanter_level", f, lvl) end
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- points of the war
+-------------------------------------------------------------------------------
+local function points()
+	local B = sim_board.simulation_board
+	local function population(id)
+		local b = SIMBOARD.smarts[id]
+		if b then b.population = smart_terrain.smart_terrain_squad_count(b.squads) + sim_garrison_pack.get_meta_count(id) end
+	end
+	-- packed garrisons
+	after(B, "register_smart", function(self, smart)
+		local b = self.smarts[smart.id]
+		if b and not b.meta then
+			b.meta = {}
+			sim_garrison_pack.attach_meta_to_board_smart(smart.id)
+		end
+	end)
+	local assign = B.assign_squad_to_smart
+	B.assign_squad_to_smart = function(self, squad, id)
+		local old = squad.smart_id
+		assign(self, squad, id)
+		if old then population(old) end
+		if id and id ~= old then population(id) end
+	end
+	-- the war itself decides when a squad object goes away
+	B.remove_squad = function(self, squad) self:assign_squad_to_smart(squad, nil) end
+
+	local RELATION = { all_vs_actor = -4000, battle_royale = 5000 }
+	local create = B.create_squad
+	B.create_squad = function(self, smart, section)
+		local squad = create(self, smart, section)
+		local f = squad and IsSquad(squad) and squad:get_squad_community()
+		if f and f ~= "trader" then
+			sim_tables.registered_squads[f] = sim_tables.registered_squads[f] or {}
+			sim_tables.registered_squads[f][squad.id] = sim_tables.registered_squads[f][squad.id] or {}
+		end
+		local rel = RELATION[util_relations.new_game_relations
+			or axr_main.config:r_value("character_creation", "new_game_relations", 0, "default")]
+		if rel and f and f ~= sim_tables.HORDE then game_relations.set_squad_actor_relation(squad, rel) end
+		return squad
+	end
+end
+
+-------------------------------------------------------------------------------
+-- tasks
+-------------------------------------------------------------------------------
+-- the squad waiting for supplies, the task and what to bring
+local function delivery_of(npc)
+	local squad = get_object_squad(npc)
+	if not (squad and IsSquad(squad)) then return end
+	for id in pairs(task_manager.get_task_manager().task_info) do
+		if db.actor:has_info(string.format("delivery_task+%s+%s", squad.id, id)) then
+			return squad, id, alun_utils.parse_list_str(utils.load_var(db.actor, id .. "_fetch_items") or "")
+		end
+	end
+end
+
+local function is_delivery(task_id)
+	return string.find(task_id and task_manager.task_ini:r_string_ex(task_id, "status_functor") or "", "delivery_items", 1, true) ~= nil
+end
+
+local GUNS = { "wpn_sig550", "wpn_ak101", "wpn_fn2000", "wpn_m249", "wpn_g36c", "wpn_galil", "wpn_groza", "wpn_m4_tac",
+	"wpn_hk416", "wpn_aug_a1_bas", "wpn_ar15_freedom", "wpn_scar_siber_m2_custom", "wpn_vsk94" }
+
+local function give(section, id)
+	local npc = db.storage[id] and db.storage[id].object
+	if npc and system_ini():section_exist(section) then
+		alife():create(section, npc:position(), npc:level_vertex_id(), npc:game_vertex_id(), id)
+	end
+end
+
+local function tasks()
+	local D = dialogs
+	local function offered(a, b)
+		local npc = D.who_is_npc(a, b)
+		return axr_task_manager.available_tasks[npc:id()], npc
+	end
+	-- people offer one of their tasks at random: it goes first
+	local function shuffle(a, b)
+		local t = offered(a, b)
+		if t and #t > 1 then
+			local i = math.random(#t)
+			t[1], t[i] = t[i], t[1]
+		end
+	end
+	after(D, "generate_available_tasks", shuffle)
+	after(D, "sim_generate_available_tasks", shuffle)
+
+	D._FETCH_TEXT, D._FETCH_SECOND_TEXT, D._FETCH_THRID_TEXT = "", "", ""
+	local text, accept = D.text_npc_has_task, D.npc_give_task
+	D.text_npc_has_task = function(a, b)
+		local t = offered(a, b)
+		local id = t and t[1]
+		local descr = is_delivery(id) and task_manager.task_ini:r_string_ex(id, "fetch_descr")
+		if not descr then return text(a, b) end
+		axr_task_manager.trigger_fetch_func(id)
+		return strformat(GetString(descr), D._FETCH_THRID_TEXT, D._FETCH_SECOND_TEXT, D._FETCH_TEXT or "")
+	end
+	D.npc_give_task = function(a, b)
+		local t, npc = offered(a, b)
+		local id = t and t[1]
+		if is_delivery(id) then
+			give_info(string.format("delivery_task+%s+%s", tostring(utils.load_var(db.actor, id .. "_fetch")), id))
+			for _, i in ipairs(alun_utils.parse_list_str(utils.load_var(db.actor, id .. "_fetch_items") or "")) do
+				if system_ini():section_exist(i.key) then D.relocate_item_section(npc, i.key, "in", tonumber(i.value) or 1) end
+			end
+		end
+		return accept(a, b)
+	end
+
+	D.delivery_task_transfer_items_precondition = function(a, b)
+		local squad, _, list = delivery_of(D.who_is_npc(a, b))
+		if not squad then return false end
+		for _, i in ipairs(list) do
+			if system_ini():section_exist(i.key) and not xr_conditions.actor_has_item_count(db.actor, nil, { i.key, i.value }) then return false end
+		end
+		return true
+	end
+	D.delivery_task_transfer_items_action = function(a, b)
+		local npc = D.who_is_npc(a, b)
+		local squad, task, list = delivery_of(npc)
+		if not squad then return end
+		local men = {}
+		for k in squad:squad_members() do men[#men + 1] = k.id end
+		local n = 0
+		for _, i in ipairs(list) do
+			local count = tonumber(i.value) or 1
+			if system_ini():section_exist(i.key) and xr_conditions.actor_has_item_count(db.actor, nil, { i.key, count }) then
+				xr_effects.remove_item(db.actor, npc, { i.key, count })
+				if i.key == "supplies_container_weapons" then
+					for _, id in ipairs(men) do give(GUNS[math.random(#GUNS)], id) end
+				else
+					for _ = 1, count do
+						n = n % #men + 1
+						give(i.key, men[n])
+					end
+				end
+			end
+		end
+		utils.save_var(db.actor, task .. "_deliviried", true)
+		-- fresh weapons and food: the squad is stronger in battles
+		local C = sim_offline_control
+		C.specified_power_add[squad.id] = (C.specified_power_add[squad.id] or 0) + 4
+		C.ocs_power_table[squad.id] = (C.ocs_power_table[squad.id] or 0) + 4
+		db.actor:disable_info_portion(string.format("delivery_task+%s+%s", squad.id, task))
+	end
+
+	-- texts and targets in the PDA
+	local F = task_functor
+	local function saved(task_id, key) return db.actor and utils.load_var(db.actor, task_id .. key) end
+	local function giver(task_id, tsk)
+		local id = saved(task_id, "_target_id") or tsk.task_giver_id
+		if id then return id end
+		local cut = string.find(task_id, "_task")
+		local se = cut and get_story_se_object(string.sub(task_id, 1, cut - 1))
+		return se and se.id
+	end
+	F.attack_smart_fetch_task = function(task_id, field, value, tsk)
+		local smart = saved(task_id, "_fetch") and alife_object(saved(task_id, "_fetch"))
+		smart = smart and IsSmart(smart) and smart
+		if field == "title" then return strformat(GetString(value), smart and GetString(smart:name()) or "")
+		elseif field == "descr" then return GetString(tsk.stage == 1 and "st_return_for_reward" or value)
+		elseif field == "target" then
+			if tsk.stage == 0 then return smart and smart.id end
+			if tsk.stage == 1 then return giver(task_id, tsk) end
+		end
+	end
+	F.delivery_items_fetch_task = function(task_id, field, value, tsk)
+		local id = saved(task_id, "_fetch")
+		local squad = id and alife_object(id)
+		squad = squad and IsSquad(squad) and squad
+		local lead = squad and alife_object(squad:commander_id())
+		local name = lead and lead.character_name and lead:character_name() or ""
+		if field == "title" then return strformat(GetString(value), name)
+		elseif field == "descr" then
+			if tsk.stage == 1 then return GetString("st_return_for_reward") end
+			local smart = squad and squad.smart_id and alife_object(squad.smart_id)
+			return strformat(GetString(value), smart and GetString(smart:name()) or "", name)
+		elseif field == "target" then
+			if tsk.stage == 0 then return id end
+			if tsk.stage == 1 then return giver(task_id, tsk) end
+		end
+	end
+	F.transmutation_result_fetch_task = function(task_id, field, value, tsk)
+		if field == "title" then return GetString(tsk.stage == 0 and "yan_stalker_sakharov_take_transmutation_result_wait_name" or value)
+		elseif field == "descr" then return GetString(tsk.stage == 1 and "st_return_for_reward" or value) end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- meeting people
+-------------------------------------------------------------------------------
+local ARMED = "{!after_first_meet !actor_friend =actor_has_weapon}"
+local LEAD = "{=is_wounded} nil, {!is_squad_commander} nil, "
+local LEAD0 = "{=is_wounded} 0, {!is_squad_commander} 0, "
+local ENEMY = {
+	close_distance = "0", far_distance = "0", far_snd_distance = "0",
+	use = "{=npc_surrendered} true, false", meet_dialog = "{=npc_surrendered} dm_surrender_dialog, nil", abuse = "false",
+	trade_enable = "{!is_factions_enemies} true, {=actor_enemy} false, true", allow_break = "true", meet_on_talking = "false",
+}
+local FRIEND = {
+	close_distance = LEAD0 .. "3", close_anim = LEAD .. "{=actor_has_weapon} nil, talk_default",
+	close_snd_hello = LEAD .. "{=actor_enemy} nil, " .. ARMED .. " meet_hide_weapon, meet_hello",
+	close_snd_bye = ARMED .. " meet_stop, nil", close_victim = LEAD .. "actor",
+	far_distance = LEAD0 .. "4", far_anim = LEAD .. ARMED .. " threat_na, nil", far_snd_distance = LEAD0 .. "4",
+	far_snd = LEAD .. "{=actor_enemy} nil, " .. ARMED .. " nil, {=dist_to_actor_le(3)} meet_wait, nil", far_victim = LEAD .. "actor",
+	snd_on_use = "{=is_wounded} nil, {!is_squad_commander} meet_use_no_talk_leader, {=actor_enemy} nil, {=has_enemy} meet_use_no_fight, nil",
+	use = "{=is_wounded} false, {=npc_same_community_as_actor =dist_to_actor_le(3)} true, {=actor_enemy} false, {=dist_to_actor_le(3)} true, false",
+	meet_dialog = "{=npc_surrendered} dm_surrender_dialog, nil", abuse = "{=has_enemy} false, true",
+	trade_enable = "true", allow_break = "true", meet_on_talking = "true",
+}
+-- a fighter whose point says nothing about meetings
+local ANYONE = {
+	close_distance = "0", close_snd_distance = "0", far_distance = "0", far_snd_distance = "0", use = "true",
+	snd_on_use = "{=is_wounded} nil, {=actor_enemy} nil, {!is_squad_commander} meet_use_no_talk_leader, {=has_enemy} meet_use_no_fight, {=dist_to_actor_le(3)} meet_use_no_default, nil",
+	abuse = "{=has_enemy} false, true", trade_enable = "true", allow_break = "true", meet_on_talking = "true",
+}
+local NOBODY = {
+	close_distance = "0", close_snd_distance = "0", far_distance = "0", far_snd_distance = "0", use = "false", abuse = "false",
+	trade_enable = "true", allow_break = "true", meet_on_talking = "false",
+}
+local FIELDS = { "close_distance", "close_anim", "close_snd_distance", "close_snd_hello", "close_snd_bye", "close_victim",
+	"far_distance", "far_anim", "far_snd_distance", "far_snd", "far_victim", "snd_on_use", "use", "meet_dialog", "abuse",
+	"trade_enable", "allow_break", "meet_on_talking", "use_text" }
+
+local parsed = {}		-- condlists are the same for thousands of fighters
+local function condlist(text)
+	local c = parsed[text]
+	if not c then
+		c = xr_logic.parse_condlist(nil, "meet", "meet", text)
+		parsed[text] = c
+	end
+	return c
+end
+
+local function own_meeting(npc, st, active)
+	local s = active and active ~= "nil" and st.ini:r_string_ex(active, "meet")
+	if not s or s == "" then s = st.section_logic and st.ini:r_string_ex(st.section_logic, "meet") end
+	if s and s ~= "" and s ~= "nil" then return st.ini, s end
+	local smart = xr_gulag.get_npc_smart(npc)
+	local ltx = smart and smart.ltx
+	for _, name in ipairs({ "meet@generic_animpoint", "meet@generic_lager" }) do
+		if ltx and ltx:section_exist(name) then return ltx, name end
+	end
+	return nil, "anyone"
+end
+
+local function meetings()
+	xr_meet.init_meet = function(npc, ini, section, st, scheme)
+		if section and section ~= "nil" and section == st.meet_section then return end
+		st.meet_section = section
+		local def, own = ANYONE, ini
+		if tostring(section) == "no_meet" then def, own = NOBODY, nil
+		elseif ini then
+			local rel = war_util.relation(npc:character_community(), sim_brain.actor_faction)
+			if npc:character_community() == sim_brain.actor_faction then rel = 1 end
+			def = (rel or -1) < 0 and ENEMY or FRIEND
+		end
+		for _, k in ipairs(FIELDS) do
+			local v = own and own:r_string_ex(section, k)
+			if not v and k == "close_snd_distance" then v = def.close_snd_distance or def.close_distance end
+			st[k] = condlist(v or def[k] or "nil")
+		end
+		st.reset_distance = 30
+		st.meet_only_at_path = true
+		st.meet_manager:set_start_distance()
+		st.meet_set = true
+	end
+	xr_meet.reset_generic_scheme = function(npc, scheme, section, stype, st)
+		if not st.meet then return end
+		local ini, sec = own_meeting(npc, st, section)
+		xr_meet.init_meet(npc, ini, sec, st.meet, scheme)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- companions
+-------------------------------------------------------------------------------
+local function companions()
+	local C = axr_companions
+	local teleport = C.companion_squad_can_teleport
+	C.companion_squad_can_teleport = function(squad)
+		if IsUniqSquad(squad) or squad:commander_id() == nil or squad:commander_id() == 65535 then return false end
+		return teleport(squad)
+	end
+	-- a squad the player let go returns to the war
+	after(C, "remove_from_actor_squad", function(npc)
+		local squad = get_object_squad(npc)
+		if squad and IsSquad(squad) then
+			squad.current_target_id, squad.assigned_target_id = nil, nil
+			squad:setRandomTarget()
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- repair kits: what a kit can repair and which kits fit a thing are marked in the inventory,
+-- spare parts in the backpack make the repair better
+-------------------------------------------------------------------------------
+local LISTS = { "iActorBag", "iActorTrade", "iPartnerTradeBag", "iPartnerTrade" }
+
+local function repairable(item)
+	return IsWeapon(item) and "weapon" or (IsOutfit(item) or IsHeadgear(item)) and "outfit" or nil
+end
+
+local function parts_bonus(ini)
+	local sum = 0
+	db.actor:iterate_inventory(function(_, item)
+		local sec = item:section()
+		if ini:line_exist(sec, "repair_part_bonus") and not ini:line_exist(sec, "max_uses") then
+			sum = sum + ini:r_float_ex(sec, "repair_part_bonus")
+		end
+	end, nil)
+	return sum
+end
+
+local function spend(kit, ini)
+	if ini:r_bool_ex(kit:section(), "use_condition", false) then
+		local left = kit:get_remaining_uses() - 1
+		if left >= 0 then kit:set_remaining_uses(left) end
+		if left > 0 then return end
+	end
+	local se = alife_object(kit:id())
+	if se then alife_release(se, true) end
+end
+
+local function items()
+	local ini = system_ini()
+	local mod = ini_file("plugins\\itms_manager.ltx")
+	local kits = {}			-- section -> weapon, outfit or all
+	if mod:r_bool_ex("repair_mod", "enable", true) then
+		for sec in pairs(alun_utils.collect_section(mod, "repair_mod_tools", true)) do kits[sec] = ini:r_string_ex(sec, "repair_type") end
+	end
+	local function fits(kind, what) return what ~= nil and (kind == what or kind == "all") end
+
+	itms_manager.on_item_focus = function(item)
+		local menu, what, kind = ActorMenu.get_actor_menu(), repairable(item), kits[item:section()]
+		if what then
+			for sec, k in pairs(kits) do
+				if fits(k, what) then for _, l in ipairs(LISTS) do menu:highlight_section_in_slot(sec, EDDListType[l]) end end
+			end
+		elseif kind then
+			local function mark(obj) return fits(kind, repairable(obj)) end
+			for _, l in ipairs(LISTS) do menu:highlight_for_each_in_slot(mark, EDDListType[l]) end
+		end
+	end
+	itms_manager.on_item_drag_dropped = function(kit, item, from, to)
+		if from ~= EDDListType.iActorBag or (to ~= EDDListType.iActorSlot and to ~= EDDListType.iActorBag) then return end
+		local sec = kit:section()
+		if not (kits[sec] and fits(kits[sec], repairable(item))) then return end
+		local now, best = item:condition(), ini:r_float_ex(sec, "repair_max_condition") or 0.75
+		local function refuse(text) ui_dyn_msg_box.msg_box_ui("message_box_ok", true, GetString("st_repair_mod_message_box_condition_to_" .. text)) end
+		if now < (ini:r_float_ex(sec, "repair_min_condition") or 0) then return refuse("low") end
+		if now >= best then return refuse("high") end
+		local most = ini:r_float_ex(sec, "repair_part_bonus") or 0.1
+		local bonus = math.min(parts_bonus(ini), most)
+		if bonus > 0 then best = best + most end
+		local add = (ini:r_float_ex(sec, "repair_add_condition") or 0.15) + bonus
+			+ (has_alife_info("achieved_mechanized_warfare") and 0.1 or 0)
+		local name = GetString(ini:r_string_ex(item:section(), "inv_name") or "st_none")
+		ui_dyn_msg_box.msg_box_ui("message_box_yes_no", true, strformat(GetString("st_repair_mod_message_box_ask"), name, add * 100), function()
+			item:set_condition(math.min(now + add, best, 1))
+			spend(kit, ini)
+			ActorMenu.get_actor_menu():refresh_current_cell_item()
+		end, function() end)
+	end
+	-- a backpack or a sleeping bag that was put down is not in the inventory any more
+	after(itms_manager, "actor_on_item_use", function(obj)
+		local sec = obj:section()
+		if (sec == "itm_backpack" and mod:r_bool_ex("backpack_stash", "enable_news_tip", false))
+			or (mod:r_bool_ex("sleeping_bag", "use_placeable", false) and mod:line_exist("sleeping_bag_sections", sec)) then
+			local se = alife_object(obj:id())
+			if se then alife_release(se, true) end
+		end
+	end)
+
+	-- the hint of a found stash names the place: coc_treasure_manager gets its own "level"
+	coc_treasure_manager.level = setmetatable({
+		map_add_object_spot_ser = function(id, spot, hint)
+			local box = spot == "treasure" and alife_object(id)
+			if box then
+				local name = string.gsub(box:name(), "level_prefix", alife():level_name(game_graph():vertex(box.m_game_vertex_id):level_id()), 1)
+				local title, descr = "st_" .. name .. "_name", "st_" .. name .. "_descr"
+				if GetString(title) ~= title and GetString(descr) ~= descr then
+					hint = "%c[255,255,160,0]" .. GetString(title) .. "\\n%c[default]" .. GetString(descr) .. "\\n%c[160,100,100,200]" .. (hint or "")
+				end
+			end
+			return level.map_add_object_spot_ser(id, spot, hint)
+		end,
+	}, { __index = level })
+end
+
+-- names other scripts still ask for
+local function names()
+	xr_gulag.job_in_restrictor_safe = function(smart, zone, way)
+		return zone and way and level.patrol_path_exists(way) and xr_gulag.job_in_restrictor(smart, zone, way) or nil
+	end
+end
+
+function install()
+	for name, f in pairs({ corpses = corpses, weather = weather, statistics = statistics, points = points, tasks = tasks,
+		meetings = meetings, companions = companions, items = items, names = names }) do
+		local ok, err = pcall(f)
+		if not ok then war_events.log_error("war_world " .. name, err) end
+	end
+end

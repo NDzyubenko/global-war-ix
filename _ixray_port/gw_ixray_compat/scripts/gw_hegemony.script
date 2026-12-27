@@ -1,0 +1,88 @@
+-- [GW compat] "Hegemony" mode (chosen when a new game starts):
+-- when the actor or a fighter of the actor's faction kills a faction leader, every point and every squad of that
+-- faction, on all levels, goes over to the actor's faction. Other leader deaths keep the faction's own event.
+
+local IGNORED = { none = true, trader = true, monster = true, zombied = true }
+
+-- chosen on the new game screen (m_data.gw_mode_hegemony); games started before the choice existed keep it on
+function enabled()
+	local ok, st = pcall(alife_storage_manager.get_state)
+	local v = ok and type(st) == "table" and st.gw_mode_hegemony
+	if v == nil then return true end
+	return v and true or false
+end
+
+local function strip_actor(f)
+	if type(f) == "string" and f:sub(1, 6) == "actor_" then return f:sub(7) end
+	return f
+end
+
+-- the faction the killer fights for, or nil
+local function killer_faction(who)
+	if not who then return nil end
+	local id = type(who.id) == "function" and who:id() or who.id
+	if id == 0 then return sim_brain.actor_faction end
+	local ok, f = pcall(object_character_community, who)
+	return ok and strip_actor(f) or nil
+end
+
+-- moves every point and squad of `from` to `to`; returns points, squads
+function take_over(from, to)
+	local points, squads = 0, 0
+	for _, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		if s and s.owning_faction == from then
+			sim_smart.set_owner(s, to)
+			points = points + 1
+		end
+	end
+	local reg = sim_tables.registered_squads
+	local ids = {}
+	for id, _ in pairs(reg and reg[from] or {}) do ids[#ids + 1] = id end
+	for _, id in ipairs(ids) do
+		local sq = alife_object(id)
+		if IsSquad(sq) and sq:get_squad_community() == from and not IsLeaderSquad(sq) then
+			local ok = pcall(sq.set_squad_community, sq, to)
+			if ok then
+				squads = squads + 1
+				reg[from][id] = nil
+				reg[to] = reg[to] or {}
+				reg[to][id] = reg[to][id] or {}
+			end
+		end
+	end
+	return points, squads
+end
+
+local function install()
+	if GW_HEGEMONY_INSTALLED then return end
+	GW_HEGEMONY_INSTALLED = true
+	local mod = gm_faction_leaders_events_after_dead
+	local orig = mod.startEvent
+	log1("[GW compat] hegemony mode hooked into leader deaths: " .. tostring(orig ~= nil))
+	mod.startEvent = function(npc, who)
+		local ok_f, victim = pcall(object_character_community, npc)
+		if not (ok_f and victim) then
+			-- offline leader deaths pass a stub with methods only
+			local m = npc and (npc.character_community or npc.community)
+			ok_f, victim = pcall(function() return m and m(npc) end)
+		end
+		victim = ok_f and strip_actor(victim) or nil
+		local af = sim_brain.actor_faction
+		local kf = killer_faction(who)
+		if rawget(_G, "GW_HEGEMONY_DEBUG") then log1(string.format("[gw_heg] victim %s killer %s actor %s enabled %s", tostring(victim), tostring(kf), tostring(af), tostring(enabled()))) end
+		if enabled() and af and kf == af and victim and victim ~= af and not IGNORED[victim]
+			and not ((type(npc.id) == "function" and npc:id() or npc.id) == 0) then
+			local points, squads = take_over(victim, af)
+			utils.news_icon(af, game.translate_string("st_leader_dead_caption"),
+				string.format(game.translate_string("st_gw_hegemony_news"), ui_mm_faction_editor.GetName(victim), points, squads))
+			log1(string.format("[GW compat] hegemony: %s leader killed, %d points and %d squads go to %s", victim, points, squads, af))
+			return
+		end
+		return orig(npc, who)
+	end
+end
+
+function on_game_start()
+	install()
+end

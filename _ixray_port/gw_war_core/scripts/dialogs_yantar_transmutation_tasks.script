@@ -1,0 +1,108 @@
+-- Sakharov's errands that move his research on: bring artefacts, wait for some days, get new recipes.
+
+local gs = GetString
+local TASK = "yan_stalker_sakharov_find_transmutation_artefacts"
+local TASK_2_1, TASK_2_2 = TASK .. "_2_1", TASK .. "_2_2"
+local DAY = 3600 * 24
+local FIRST_SET = { af_cristall_flower = 2, af_dummy_battery = 1, af_medusa = 1, af_mincer_meat = 2, af_electra_sparkler = 1,
+	af_baloon = 1, af_gravi = 1, af_electra_moonlight = 1, af_eye = 1 }
+local SECOND_SET = { jup_b1_half_artifact = 2, af_quest_b14_twisted = 2, af_oasis_heart = 1, af_compass = 1 }
+
+-- what he is busy with: 0 the first recipes, 1 thinking of the next errand, 2 the last recipes; nil nothing
+local stage, since, seconds
+
+local function info(task)
+	return task_manager.get_task_manager().task_info[task]
+end
+
+local function give(task)
+	task_manager.get_task_manager():give_task(task)
+end
+
+local function complete(task)
+	if info(task) then task_manager.get_task_manager():set_task_completed(task) end
+end
+
+local function wait(s, from, to)
+	stage, since, seconds = s, game.get_game_time(), DAY * math.random(from, to)
+end
+
+local function tell(id)
+	db.actor:give_game_news(gs("st_gw_sakharov"), gs(id), news_manager.tips_icons["saharov"], 0, 15000)
+end
+
+local function update()
+	if not stage or not since or game.get_game_time():diffSec(since) < seconds then return end
+	if stage == 0 then
+		tell("st_gw_sakharov_recipes")
+		dialogs_yantar_transmutation.transmutationLevel = 1
+		wait(1, 7, 15)
+	elseif stage == 1 then
+		tell("st_gw_sakharov_errand")
+		give(TASK_2_1)
+		stage = nil
+	else
+		tell("st_gw_sakharov_recipes")
+		dialogs_yantar_transmutation.transmutationLevel = 2
+		stage = nil
+	end
+end
+
+---------------------------------------------------------------------------------------- used by dialogs_yantar.xml
+function give_actor_find_transmutation_artefacts_task() give(TASK) end
+function give_actor_find_transmutation_artefacts_task_2_2() give(TASK_2_2) end
+function give_actor_find_transmutation_artefacts_task_2_1_on_complete() complete(TASK_2_1) end
+
+function give_actor_find_transmutation_artefacts_task_on_complete(a, b)
+	dialogs_yantar_transmutation.take_items(FIRST_SET)
+	complete(TASK)
+	dialogs.relocate_money_to_actor(a, b, 60000)
+	wait(0, 4, 6)
+end
+
+function actor_find_transmutation_artefacts_task_2_2_on_complete(a, b)
+	dialogs_yantar_transmutation.take_items(SECOND_SET)
+	complete(TASK_2_2)
+	dialogs.relocate_money_to_actor(a, b, 80000)
+	wait(2, 4, 6)
+end
+
+function actor_has_not_find_transmutation_artefacts_task() return info(TASK) == nil end
+
+function actor_has_find_transmutation_artefacts_task_completed()
+	local t = info(TASK)
+	return t ~= nil and t.stage == 0 and xr_conditions.actor_has_artefacts_for_find_transmutation_artefacts_task() and true or false
+end
+
+function actor_dont_has_find_transmutation_artefacts_task_completed()
+	return not actor_has_find_transmutation_artefacts_task_completed()
+end
+
+function actor_has_find_transmutation_artefacts_task_2_1_active()
+	local t = info(TASK_2_1)
+	return t ~= nil and t.stage == 0
+end
+
+function actor_find_transmutation_artefacts_task_2_2_is_complete()
+	local t = info(TASK_2_2)
+	return t ~= nil and t.stage == 0
+end
+
+---------------------------------------------------------------------------------------- saving
+local function save_state(m)
+	m.transmutationTasks = stage and { actorOnUpdateState = stage, seconds = seconds, elapsedTime = utils.CTime_to_table(since) } or nil
+end
+
+local function load_state(m)
+	local s = m.transmutationTasks
+	m.transmutationTasks = nil
+	if not s or not s.seconds or not s.elapsedTime then return end
+	stage, seconds = s.actorOnUpdateState, s.seconds
+	since = type(s.elapsedTime) == "table" and utils.CTime_from_table(s.elapsedTime) or s.elapsedTime
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update_slow", update, 1000)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

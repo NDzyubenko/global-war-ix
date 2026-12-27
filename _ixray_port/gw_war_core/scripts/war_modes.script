@@ -1,0 +1,78 @@
+-- Rules of the hard modes chosen for a new game: when saving is allowed, and new lives over time.
+-- can_save() is asked by the menu and, for the quick save key, by the engine.
+
+local last_save				-- time of the last allowed save, ms
+local sleep_hrs, granted = 0, 0		-- extra lives
+
+local function state() return alife_storage_manager.get_state() end
+
+local function in_game()
+	return level.present() and db.actor and db.actor:alive()
+end
+
+local function campfire()
+	if state().enable_campfire_mode and not _G.ALLOW_SAVING and not utils.table_has_item(sim_tables.labs, alife():level_id()) then
+		return "st_ui_no_save_campfire"
+	end
+end
+
+local WOUNDS = { { 0.10, 4 }, { 0.25, 3 }, { 0.40, 2 }, { 0.50, 1 } }
+
+local function condition()
+	if not state().enable_conditions_mode then return end
+	local a = db.actor
+	if not is_empty(xr_combat_ignore.fighting_with_actor_npcs) then return "st_ui_no_save_combat" end
+	if xr_conditions.surge_started() or psi_storm_manager.is_started() then return "st_ui_no_save_surge" end
+	local bleeding, radiation = a.bleeding > 0, a.radiation > 0.04 -- about 100 mSv
+	if bleeding or radiation then
+		return "st_ui_no_save" .. (bleeding and "_bleed" or "") .. (radiation and "_radiation" or "")
+	end
+	for _, w in ipairs(WOUNDS) do
+		if a.health < w[1] then return "st_ui_no_save_injury_" .. w[2] end
+	end
+end
+
+local function timer()
+	local minutes = tonumber(state().enable_timer_mode)
+	if minutes and last_save and time_global() - last_save < minutes * 60000 then return "st_ui_no_save_timer" end
+end
+
+-- may the player save now; if not, a message says why
+function can_save()
+	if not in_game() then return true end
+	local why = campfire() or condition() or timer()
+	if why then
+		SetHudMsg(strformat(GetString(why), GetString("st_ui_save")), 4)
+		get_console():execute("main_menu off")
+		return false
+	end
+	last_save = time_global()
+	return true
+end
+
+-- a new life every ironman_life_cycle hours awake
+local function lives()
+	ResetTimeEvent("war_modes", "lives", 300)
+	local s = state()
+	local cycle = tonumber(s.ironman_life_cycle)
+	if not (db.actor and cycle and cycle > 0) then return false end
+	local hours = math.floor(game.get_game_time():diffSec(level.get_start_time()) / 3600) - sleep_hrs
+	if granted < math.floor(hours / cycle) then
+		s.death_count = (s.death_count or 0) - 1
+		granted = granted + 1
+	end
+	return false
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_sleep", function(hours) sleep_hrs = sleep_hrs + hours end)
+	RegisterScriptCallback("save_state", function(m)
+		m.ironman_sleep_hrs, m.ironman_granted_lives = sleep_hrs, granted
+	end)
+	RegisterScriptCallback("load_state", function(m)
+		sleep_hrs, granted = m.ironman_sleep_hrs or 0, m.ironman_granted_lives or 0
+	end)
+	RegisterScriptCallback("on_game_load", function()
+		if state().uuid and state().ironman_life_feature then CreateTimeEvent("war_modes", "lives", 10, lives) end
+	end)
+end

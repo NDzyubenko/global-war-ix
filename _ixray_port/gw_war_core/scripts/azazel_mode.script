@@ -1,0 +1,349 @@
+-- Rebirth mode: when the player dies, he goes on as another stalker of the Zone.
+-- Replaces both CoC's and Global War's azazel_mode. The window with the choice is war_rebirth_ui.
+
+enabled = false
+doNotRebornInSquadMember = false
+
+local changing_level = false -- saved: the rebirth ends after the level has loaded
+local menu_ref
+local candidates = {}
+
+-- outfits by the rank digit in the victim's section: none, _1, _2, _3, _4, _5
+local OUTFITS = {
+	stalker = "novice_outfit stalker_outfit nbc_outfit scientific_outfit exo_outfit exo_outfit",
+	bandit = "bandit_novice_outfit trenchcoat_outfit trenchcoat_brown_outfit banditmerc_outfit bandit_exo_outfit bandit_exo_outfit",
+	csky = "cs_novice_outfit cs_light_outfit cs_nbc_outfit cs_heavy_outfit cs_exo_outfit cs_exo_outfit",
+	killer = "merc_outfit merc_outfit merc_outfit merc_scientific_outfit merc_exo_outfit merc_exo_outfit",
+	army = "army_outfit specops_outfit specops_outfit specops_outfit military_outfit army_radiation_outfit",
+	dolg = "dolg_novice_outfit dolg_outfit dolg_outfit dolg_scientific_outfit dolg_exo_outfit dolg_exo_outfit",
+	freedom = "svoboda_novice_outfit svoboda_light_outfit svoboda_heavy_outfit svoboda_heavy_outfit_2 svoboda_exo_outfit svoboda_exo_outfit",
+	ecolog = "ecolog_outfit_orange ecolog_outfit_white ecolog_outfit_green ecolog_outfit_green ecolog_guard_outfit ecolog_guard_outfit",
+	monolith = "monolith_outfit monolith_nbc_outfit monolith_outfit monolith_scientific_outfit monolith_exo_outfit monolith_exo_outfit",
+	isg = "isg_novice_outfit isg_outfit isg_scientific_outfit isg_scientific_outfit isg_scientific_outfit isg_scientific_outfit",
+	darkstalker = "darkstalker_trenchcoat_outfit darkstalker_trenchcoat_outfit darkstalker_trenchcoat_brown_outfit darkstalker_outfit darkstalker_outfit darkstalker_exo_outfit",
+	renegate = "renegate_novice_outfit renegate_trenchcoat_outfit renegate_outfit renegate_scientific_outfit renegate_radiation_outfit renegate_exo_outfit",
+	varyag = "varyag_trenchcoat_outfit varyag_trenchcoat_outfit varyag_outfit varyag_outfit varyag_outfit varyag_exoplash_outfit",
+	osoznanie = "osoznanie_outfit osoznanie_outfit osoznanie_scientific_outfit osoznanie_radiation_outfit osoznanie_exo_outfit osoznanie_exo_outfit",
+	hunter = "hunter_trenchcoat_outfit hunter_trenchcoat_outfit hunter_outfit hunter_outfit hunter_outfit hunter_exoplash_outfit",
+	greh = "greh_trenchcoat_outfit greh_trenchcoat_outfit greh_trenchcoat_outfit greh_trenchcoat_outfit greh_trenchcoat_exo_outfit greh_trenchcoat_exo_outfit",
+}
+
+-- personal things that are neither left on the old body nor taken from the new one
+local KEEP = {}
+for sec in ([[ammo_bolt bolt bolt_bag bolt_bag_one device_torch device_pda wpn_binoc medkit_script guitar_a
+	harmonica_a anim_binoc anim_knife hand_radio hand_radio_r stick_bred stick_kolbasa stick_kolbasa_bred wpn_knife]]):gmatch("%S+") do
+	KEEP[sec] = true
+end
+
+local CAM_EFFECTOR, PP_EFFECTOR = 210409, 210410
+
+local function choice()
+	return war_rebirth_ui.menu
+end
+
+local function restore_health()
+	local actor = db.actor
+	actor:set_health_ex(1)
+	actor.power = 100000
+	actor.radiation = -100000
+	actor.bleeding = 100000
+	actor.satiety = 100000
+end
+
+function addon_healActor()
+	bind_stalker_ext.invulnerable_time = time_global() + 30000
+	restore_health()
+	db.actor.health = 1
+end
+
+function addon_playAnimation()
+	if choice().doNotPlayAnimation then return end
+	level.disable_input()
+	level.add_cam_effector("camera_effects\\prison_1.anm", CAM_EFFECTOR, false, "azazel_mode.cam_effector_end")
+	bind_stalker_ext.invulnerable_time = time_global() + 30000
+end
+
+function cam_effector_end()
+	level.enable_input()
+	restore_health()
+	bind_stalker_ext.invulnerable_time = nil
+end
+
+local function wake_up()
+	level.remove_cam_effector(CAM_EFFECTOR)
+	addon_playAnimation()
+	level.add_pp_effector("deimos1.ppe", PP_EFFECTOR, false)
+end
+
+local function count_death()
+	local st = xr_statistic.actor_statistic
+	st.deaths = (st.deaths or 0) + 1
+	SetHudMsg(strformat(GetString("st_death_count"), st.deaths), 8)
+	xr_statistic.resetKillsStatisticsFromFactions()
+	gm_actor_hunter.resetWantedLevels()
+end
+
+-- The player was the leader of his faction: the war answers as to the death of any leader
+local function leader_died(killer_id)
+	local binder = db.actor_binder
+	if not binder then return end
+	local faction = utils.actor_base_faction()
+	local on = binder.events_with_azazel_mode
+	if on == nil then on = axr_main.config:r_value("mm_options", "enable_events_with_azazel_mode", 1, true) end
+	if not on or binder.actor_name ~= ui_mm_faction_editor.GetLeaderName(faction) then return end
+	local event = binder.leader_events and binder.leader_events[faction]
+	if event == nil then
+		event = axr_main.config:r_value("mm_options", strformat("leaders_faction_%s_bahavior", faction), 0, "none")
+	end
+	local killer = db.storage[killer_id] and db.storage[killer_id].object
+	if not killer or event == "vendeta" or event == "punishment" or event == "none" then return end
+	gm_faction_leaders_events_after_dead.startEvent(db.actor, killer)
+	local leader = ui_pda_factions_tab.leaders and ui_pda_factions_tab.leaders[faction]
+	if leader then leader.dead = true end
+end
+
+-- Living stalkers of all squads; the companions apart. Goes by the squads, not by all 65535 ids
+local function find_candidates()
+	local all, mates = {}, {}
+	local survival = IsSurvivalMode()
+	for id, squad in pairs(SIMBOARD.squads) do
+		if squad and (survival or get_object_story_id(id) == nil) then
+			local list = axr_companions.companion_squads[id] and not doNotRebornInSquadMember and mates or all
+			for k in squad:squad_members() do
+				local se = k.object
+				if se and IsStalker(nil, se:clsid()) and se:alive() and se:community() ~= "trader" and se:community() ~= sim_tables.HORDE then
+					list[#list + 1] = k.id
+				end
+			end
+		end
+	end
+	return all, mates
+end
+
+local function actor_on_before_death(killer_id, flags)
+	if not enabled then return end
+	count_death()
+	-- an error in the war's answer must not leave the player dead
+	local ok, err = pcall(leader_died, killer_id)
+	if not ok then war_events.log_error("azazel_mode", err) end
+
+	local all, mates = find_candidates()
+	addon_healActor()
+	if #mates > 0 then
+		candidates = mates
+		addonStep2(true)
+	else
+		candidates = all
+		get_console():execute("main_menu on")
+		local alive = {}
+		for _, id in ipairs(all) do alive[alife_object(id):community()] = true end
+		war_rebirth_ui.open(menu_ref, alive)
+	end
+	addon_healActor()
+	flags.ret_value = false
+end
+
+local function choose_victim(from_companions)
+	local menu = choice()
+	local sim = alife()
+	local list = {}
+	for _, id in ipairs(candidates) do
+		local se = sim:object(id) -- the window may have been open for a while
+		if se and IsStalker(nil, se:clsid()) and se:alive()
+			and (from_companions or menu.random or (menu.factionsPool and menu.factionsPool[se:community()])) then
+			list[#list + 1] = se
+		end
+	end
+	if #list == 0 then return end
+	if not from_companions then
+		if menu.rebornInLeaders then
+			for _, se in ipairs(list) do
+				if se:section_name():find("_leader", 1, true) then return se end
+			end
+			return
+		elseif menu.findNearest then
+			local here, best, best_dist = sim:actor().m_game_vertex_id
+			for _, se in ipairs(list) do
+				local dist = utils.graph_distance(here, se.m_game_vertex_id)
+				if dist and (not best_dist or dist < best_dist) then best, best_dist = se, dist end
+			end
+			return best
+		end
+	end
+	return list[math.random(#list)]
+end
+
+-- The squad of the new body goes on with the player
+local function take_squad(se_obj)
+	axr_companions.remove_all_from_actor_squad()
+	local squad = se_obj.group_id ~= MAX_COUNT_ID_SIZE and alife_object(se_obj.group_id)
+	if not squad then return end
+	SIMBOARD:assign_squad_to_smart(squad, nil)
+	axr_companions.companion_squads[squad.id] = squad
+	for k in squad:squad_members() do
+		if k.id ~= se_obj.id then
+			axr_companions.non_task_companions[k.id] = true
+			utils.se_obj_save_var(k.id, k.object:name(), "companion", true)
+			local st = db.storage[k.id]
+			if st and st.object then axr_companions.setup_companion_logic(st.object, st, false) end
+		end
+	end
+end
+
+-- The old body stays where the player fell, with his face and things
+local function leave_body()
+	local sim = alife()
+	local se_actor, actor = sim:actor(), db.actor
+	local body = sim:create("stalker_azazel", se_actor.position, se_actor.m_level_vertex_id, se_actor.m_game_vertex_id)
+	if not body then return end
+	body:set_character_name(se_actor:character_name())
+	body:set_profile_name(se_actor:profile_name())
+	body:kill()
+	local m_data = alife_storage_manager.get_se_obj_state(body, true)
+	if m_data then
+		m_data.icon_name = actor:character_icon()
+		m_data.visual = actor:get_visual_name()
+	end
+	local ids = {}
+	actor:iterate_inventory(function(_, item)
+		if not KEEP[item:section()] then ids[#ids + 1] = item:id() end
+	end, nil)
+	for _, id in ipairs(ids) do
+		local item = sim:object(id)
+		if item then
+			local sec = item:section_name()
+			sim:release(item, true)
+			sim:create(sec, body.position, body.m_level_vertex_id, body.m_game_vertex_id, body.id)
+		end
+	end
+end
+
+local function become(se_obj)
+	local actor, binder = db.actor, db.actor_binder
+	local icon, name, faction = se_obj:character_icon(), se_obj:character_name(), se_obj:community()
+	binder.character_icon = icon
+	actor:set_character_icon(icon)
+	alife():actor():set_character_name(name)
+	binder.actor_name = name
+	actor:set_character_rank(se_obj:rank())
+	actor:set_character_community("actor_" .. faction)
+	actor:set_character_reputation(se_obj:reputation())
+	actor:set_money(10 * math.random(1, 250) + 500)
+	game_relations.set_community_goodwill_for_faction("actor_" .. faction)
+	xr_statistic.check_actor_rank_change(true)
+	xr_statistic.check_actor_reputation_change(true)
+end
+
+local function outfit_for(section, faction)
+	if section:find("_leader", 1, true) then return "leader_azazel_" .. faction .. "_outfit" end
+	local rank = 0
+	for i = 5, 1, -1 do
+		if section:find("_" .. i, 1, true) then rank = i break end
+	end
+	local row = OUTFITS[faction]
+	if row then
+		local n = 0
+		for sec in row:gmatch("%S+") do
+			if n == rank then return sec end
+			n = n + 1
+		end
+	elseif faction:find("^faction_") then -- a faction from the editor
+		return faction .. (rank == 5 and "_exo_outfit" or "_outfit")
+	end
+	return "novice_outfit"
+end
+
+local function take_things(se_obj)
+	local sim, armed = alife(), false
+	for i = 1, MAX_COUNT_ID_SIZE - 1 do
+		local item = sim:object(i)
+		if item and item.parent_id == se_obj.id then
+			local sec = item:section_name()
+			if not KEEP[sec] then
+				give_object_to_actor(sec)
+				armed = armed or sec:find("wpn_", 1, true) ~= nil
+			end
+		end
+	end
+	if not armed then gm_armament.armament_actor() end
+	local outfit = outfit_for(se_obj:section_name(), se_obj:community())
+	if not system_ini():section_exist(outfit) then outfit = "novice_outfit" end
+	give_object_to_actor(outfit)
+end
+
+local function fail_tasks()
+	for _, task in pairs(task_manager.get_task_manager().task_info) do
+		task.forced_status = "fail"
+		task.cancelled_by_actor = true
+	end
+end
+
+local function move_to(se_obj)
+	local pos, lvid, gvid = vector():set(se_obj.position), se_obj.m_level_vertex_id, se_obj.m_game_vertex_id
+	local id = se_obj.id
+	local same_level = alife():level_name(game_graph():vertex(gvid):level_id()) == level.name()
+	if same_level then
+		local hud = get_hud()
+		hud:HidePdaMenu()
+		hud:HideActorMenu()
+		db.actor:set_actor_position(pos)
+		wake_up()
+		alife_release(se_obj, true)
+		return
+	end
+	level.add_pp_effector("deimos1.ppe", PP_EFFECTOR, false)
+	level.hide_indicators_safe()
+	alife_release(se_obj, true)
+	changing_level = true
+	CreateTimeEvent(0, "tele", 0, function()
+		ChangeLevel(pos, lvid, gvid, vector():set(0, 0, 0))
+		return true
+	end, id)
+end
+
+-- Called by the window too. false: nobody fits, the window stays open
+function addonStep2(has_companions)
+	local menu = choice()
+	if menu.doNotRebornInSquadMember ~= nil then doNotRebornInSquadMember = menu.doNotRebornInSquadMember end
+	local se_obj = choose_victim(has_companions and not doNotRebornInSquadMember)
+	if not se_obj then return false end
+	addon_healActor()
+	take_squad(se_obj)
+	leave_body()
+	become(se_obj)
+	take_things(se_obj)
+	fail_tasks()
+	move_to(se_obj)
+	candidates = {}
+	return true
+end
+
+local function on_game_load()
+	if not (enabled and changing_level) then return end
+	changing_level = false
+	SetHudMsg(strformat(GetString("st_death_count"), xr_statistic.actor_statistic.deaths), 8)
+	addon_healActor()
+	level.show_indicators()
+	wake_up()
+end
+
+local function save_state(m_data)
+	local t = m_data.azazel_state or {}
+	m_data.azazel_state = t
+	t.enabled, t.azazel_death, t.doNotRebornInSquadMember = enabled, changing_level, doNotRebornInSquadMember
+end
+
+local function load_state(m_data)
+	local t = m_data.azazel_state
+	if not t then return end
+	enabled, changing_level = t.enabled or false, t.azazel_death or false
+	doNotRebornInSquadMember = t.doNotRebornInSquadMember or false
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_before_death", actor_on_before_death)
+	RegisterScriptCallback("on_game_load", on_game_load)
+	RegisterScriptCallback("main_menu_on_init", function(menu) menu_ref = menu end)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

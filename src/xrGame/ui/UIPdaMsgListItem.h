@@ -15,4 +15,9 @@ public:
 	CUIStatic			UITimeText;
 	CUIStatic*			UICaptionText;
 	CUIStatic			UIMsgText;
+	CUIStatic*			Back = nullptr;		// [GW] a plate under the text, fits its size
+	CUIStatic*			Stripe = nullptr;	// [GW] accent at the left edge of the plate
+	Fvector2			BackPad = {0.f, 0.f};
+
+			void		FitBack							();
 };

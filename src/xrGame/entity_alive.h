@@ -30,6 +30,8 @@ private:
 public:
 	// [GW compat] damage taken is scaled by this (scripts: set_hit_damage_factor); leaders take less on hard difficulties
 	float					m_gw_hit_factor = 1.f;
+	// [GW compat] the same for one kind of hits (scripts: set_hit_type_factor); protection set in the faction editor
+	xr_map<int, float>		m_gw_hit_type_factor;
 private:
 	xr_atomic_bool HudInfoHidden{ false };
 public:

@@ -1,0 +1,749 @@
+--[[
+	Faction editor of the main menu: a list of factions and pages about the chosen one. A page is built when it is first
+	opened; Show() puts the values of war_faction_data into its controls, Take() reads them back. Clicks are queued and
+	done in Update(): the interface does not survive lists being refilled from inside of their own events.
+]]
+
+local gs = GetString
+local data = war_faction_data
+
+local function at(x, y) return vector2():set(x, y) end
+
+local function put(w, x, y, width, height)
+	w:SetWndPos(at(x, y))
+	if width then w:SetWndSize(at(width, height or w:GetHeight())) end
+	return w
+end
+
+local function set_text(w, s) w:TextControl():SetText(s or "") end
+
+-------------------------------------------------------------------------------
+-- controls, common for the window and its popups (war_faction_editor_popups)
+-------------------------------------------------------------------------------
+class "editor_kit"
+
+function editor_kit:__init(wnd)
+	self.wnd, self.n, self.queue, self.focus = wnd, 0, {}, nil
+	self.xml = CScriptXmlInit()
+	self.xml:ParseFile("war_faction_editor.xml")
+end
+
+function editor_kit:On(ctrl, event, f, id)
+	if not id then
+		self.n = self.n + 1
+		id = "fe_" .. self.n
+		self.wnd:Register(ctrl, id)
+	end
+	self.wnd:AddCallback(id, event, function() self.queue[#self.queue + 1] = f end, self.wnd)
+	return id
+end
+
+function editor_kit:Run()
+	if #self.queue == 0 then return end
+	local queue = self.queue
+	self.queue = {}
+	for _, f in ipairs(queue) do f() end
+end
+
+function editor_kit:Text(node, parent, x, y, width, s)
+	local w = put(self.xml:InitStatic(node, parent), x, y, width)
+	set_text(w, s)
+	return w
+end
+
+function editor_kit:Picture(parent, x, y, width, height, texture)
+	local w = put(self.xml:InitStatic("picture", parent), x, y, width, height)
+	if texture then w:InitTexture(texture) end
+	w:SetStretchTexture(true)
+	return w
+end
+
+function editor_kit:Button(parent, x, y, width, s, f, square)
+	local w = put(self.xml:Init3tButton((square and "square_" or "button_") .. width, parent), x, y)
+	set_text(w, s)
+	self:On(w, ui_events.BUTTON_CLICKED, f)
+	return w
+end
+
+function editor_kit:IconButton(parent, x, y, size, texture, f)
+	local w = self:Button(parent, x, y, size, "", f, true)
+	self:Picture(w, 3, 3, size - 6, size - 6, texture)
+	return w
+end
+
+-- items: { { value, text }, ... }; returns the list and functions that tell and set the chosen value
+function editor_kit:List(parent, x, y, width, items, picked)
+	local w = put(self.xml:InitComboBox("list", parent), x, y, width)
+	for i, item in ipairs(items) do w:AddItem(item[2], i) end
+	local function get() return (items[w:CurrentID()] or {})[1] end
+	local function set(v)
+		for i, item in ipairs(items) do
+			if item[1] == v then return w:SetCurrentID(i - 1) end
+		end
+	end
+	if picked then self:On(w, ui_events.LIST_ITEM_SELECT, function() picked(get()) end) end
+	return w, get, set
+end
+
+function editor_kit:Input(node, parent, x, y, width) return put(self.xml:InitEditBox(node .. "_" .. width, parent), x, y) end
+
+function editor_kit:Box(parent, x, y, width, height, click, double)
+	local w = put(self.xml:InitListBox("box", parent), x, y, width, height)
+	local id
+	if click then id = self:On(w, ui_events.LIST_ITEM_CLICKED, function() click(w:GetSelectedIndex() + 1) end) end
+	if double then self:On(w, ui_events.WINDOW_LBUTTON_DB_CLICK, function() double(w:GetSelectedIndex() + 1) end, id) end
+	return w
+end
+
+-------------------------------------------------------------------------------
+-- a page: controls bound to values
+-------------------------------------------------------------------------------
+class "editor_page"
+
+function editor_page:__init(menu, wnd)
+	self.menu, self.kit, self.wnd, self.fields = menu, menu.kit, wnd, {}
+end
+
+function editor_page:Bind(show, take) self.fields[#self.fields + 1] = { show = show, take = take } end
+
+function editor_page:Show() for _, f in ipairs(self.fields) do f.show() end end
+function editor_page:Take() for _, f in ipairs(self.fields) do if f.take then f.take() end end end
+
+function editor_page:Input(node, x, y, width, get, set, low, high)
+	local w, shown = self.kit:Input(node, self.wnd, x, y, width), nil
+	self:Bind(function()
+		local v = get()
+		w:SetText(v == nil and "" or tostring(v))
+		shown = w:GetText()
+	end, function()
+		local s = w:GetText()
+		if s == shown then return end
+		shown = s
+		if low then
+			local n = tonumber(s)
+			if n then set(math.max(low, math.min(high, math.floor(n)))) end
+		else
+			set(s)
+		end
+	end)
+	return w
+end
+
+function editor_page:Check(x, y, get, set)
+	local w = put(self.kit.xml:InitCheck("check", self.wnd), x, y)
+	self:Bind(function() w:SetCheck(get() == true) end, function()
+		if w:GetCheck() ~= (get() == true) then set(w:GetCheck()) end
+	end)
+	return w
+end
+
+function editor_page:List(x, y, width, items, get, set)
+	local w, now, choose = self.kit:List(self.wnd, x, y, width, items, function(v) if v ~= nil and v ~= get() then set(v) end end)
+	self:Bind(function() choose(get()) end)
+	return w
+end
+
+local function items_of(keys, prefix, suffix)
+	local t = {}
+	for i, k in ipairs(keys) do t[i] = { k, gs(prefix .. k .. (suffix or "")) } end
+	return t
+end
+
+local function ranks()
+	local t = items_of(data.rank_list(), "st_rank_")
+	t[#t][2] = gs("st_gw_fe_leader")
+	return t
+end
+
+-------------------------------------------------------------------------------
+-- pages
+-------------------------------------------------------------------------------
+local PAGES = {}
+local TABS = { "general", "armament", "visuals", "bases", "relations", "events", "common" }
+
+function PAGES.general(menu, wnd)
+	local p, kit = editor_page(menu, wnd), menu.kit
+	local function model() return menu:Model() end
+	local function field(key) return function() return model()[key] end, function(v) model()[key] = v end end
+	local function changed(key) -- the list on the left shows it too
+		local get, set = field(key)
+		return get, function(v)
+			if v == "" then return end
+			set(v)
+			menu.stale = true
+		end
+	end
+	local LABEL, CTRL, STEP, y = 150, 366, 30, 4
+	local function row(id, control)
+		kit:Text("label", wnd, LABEL, y, 205, gs(id))
+		control(CTRL, y)
+		y = y + STEP
+	end
+
+	local icon = kit:Picture(wnd, 14, 6, 116, 116)
+	local paper = kit:Picture(wnd, 14, 160, 116, 78)
+	p:Bind(function()
+		icon:InitTexture(model().icon)
+		paper:InitTexture(model().sms_bg)
+	end)
+	local function choose(kind, key)
+		return function()
+			war_faction_editor_popups.pictures(kind, function(texture)
+				model()[key] = texture
+				p:Show()
+			end)
+		end
+	end
+	kit:Button(wnd, 4, 126, 136, gs("ui_mm_fe_select_icon"), choose("icons", "icon"))
+	kit:Button(wnd, 4, 242, 136, gs("ui_mm_fe_select_sms_bg"), choose("papers", "sms_bg"))
+
+	row("st_gw_fe_enabled", function(x, y) p:Check(x - 4, y - 2, changed("isEnabled")) end)
+	row("ui_mm_fe_faction_name", function(x, y) p:Input("input", x, y, 280, changed("name")) end)
+	row("ui_mm_fe_faction_leader_name", function(x, y) p:Input("input", x, y, 280, field("name_leader")) end)
+	row("st_gw_fe_descr", function(x, y) p:Input("long_input", x, y, 280, field("descr")) end)
+	local function number(key, low, high)
+		return function(x, y)
+			local get, set = field(key)
+			p:Input("number", x, y, 70, get, set, low, high)
+		end
+	end
+	row("ui_mm_fe_faction_power", number("power", 0, 100000))
+	row("ui_mm_fe_faction_power_leader", number("power_leader", 0, 100000))
+	row("ui_mm_label_faction_behavior", function(x, y)
+		local get, set = field("tactic")
+		p:List(x, y + 2, 280, items_of(data.TACTICS, "ui_mm_list_behavior_item_"), get, function(v)
+			set(v)
+			p:Show()
+		end)
+	end)
+	local about = kit:Text("note", wnd, 150, y, 496, "")
+	put(about, 150, y, 496, 54)
+	p:Bind(function()
+		local id = "ui_mm_list_behavior_item_" .. tostring(model().tactic) .. "_hint"
+		local s = gs(id)
+		set_text(about, s ~= id and s or "")
+	end)
+	y = y + 60
+	row("ui_mm_label_faction_respawn", function(x, y) p:Check(x - 4, y - 2, field("respawn")) end)
+	row("ui_mm_label_faction_mutant_alliance", function(x, y) p:Check(x - 4, y - 2, field("mutant_alliance")) end)
+
+	kit:Text("head", wnd, 14, y + 6, 300, gs("ui_mm_fe_cap_spot_color"))
+	local sample = kit:Picture(wnd, 570, y + 44, 48, 48, "ui_pda2_squad_leader")
+	local tracks = {}
+	for i, c in ipairs({ "r", "g", "b" }) do
+		local key, top = "spot_color_" .. c, y + 34 + (i - 1) * 26
+		local label = kit:Text("label", wnd, 14, top - 4, 130, "")
+		local t = put(kit.xml:InitTrackBar("color", wnd), 160, top)
+		t:SetOptIBounds(0, 255)
+		tracks[i] = { track = t, label = label, id = "ui_mm_fe_" .. key, key = key }
+	end
+	p:Bind(function()
+		for _, t in ipairs(tracks) do
+			t.track:SetIValue(model()[t.key])
+			t.shown = nil
+		end
+	end)
+	function p.Tick()
+		local new = false
+		for _, t in ipairs(tracks) do
+			local v = t.track:GetIValue()
+			if v ~= t.shown then
+				if t.shown then model()[t.key] = v end
+				t.shown, new = v, true
+				set_text(t.label, strformat(gs(t.id), v))
+			end
+		end
+		if new then sample:SetTextureColor(GetARGB(255, tracks[1].shown, tracks[2].shown, tracks[3].shown)) end
+	end
+
+	local bottom = 512
+	kit:Button(wnd, 4, bottom, 160, gs("ui_mm_fe_names_btn"), function() war_faction_editor_popups.names(model()) end)
+	kit:Button(wnd, 170, bottom, 160, gs("st_gw_fe_voices"), function() war_faction_editor_popups.voices(model()) end)
+	kit:Button(wnd, 336, bottom, 156, gs("ui_mm_fe_rand"), function() menu:Randomize() end)
+	kit:Button(wnd, 498, bottom, 156, gs("ui_mm_fe_reset"), function()
+		menu:Ask("ui_mm_fe_close_confirm_reset_f", function() menu.data:Reset(menu.cur) end)
+	end)
+	return p
+end
+
+function PAGES.armament(menu, wnd)
+	local p, kit, rank = editor_page(menu, wnd), menu.kit, data.rank_list()[1]
+	kit:Text("label", wnd, 0, 4, 90, gs("st_gw_fe_rank"))
+	local function by_rank() return menu:Model().ranks[rank] end
+	p:List(100, 6, 150, ranks(), function() return rank end, function(v)
+		p:Take()
+		rank = v
+		p:Show()
+	end)
+	local presets = items_of(data.PRESET_KEYS, "ui_mm_fe_preset_")
+	for i, field in ipairs({ "fire_wound", "explosion" }) do
+		kit:Text("label", wnd, 270, 4 + (i - 1) * 26, 190, gs("ui_mm_fe_preset_" .. field))
+		p:List(470, 6 + (i - 1) * 26, 160, presets, function() return menu:Model()[field .. "_preset"] end, function(v)
+			p:Take()
+			menu.data:ApplyPreset(menu.cur, field, v)
+			p:Show()
+		end)
+	end
+
+	local cells = {}
+	for i = 1, data.kits_shown() do
+		local x = 6 + (i - 1) * 218
+		kit:Text("head", wnd, x, 66, 150, strformat(gs("ui_mm_fe_sqaud_armament_cap"), i))
+		local list = put(kit.xml:InitDragDropListEx("cells", wnd), x, 92)
+		list:SetDraggingEnabled(false)
+		local empty = kit:Text("note", wnd, x + 8, 180, 190, gs("ui_mm_fe_squad_armament_no_select"))
+		cells[i] = { list = list, empty = empty }
+		kit:IconButton(wnd, x + 154, 64, 24, "ui\\icons\\edit", function()
+			p:Take()
+			war_faction_editor_popups.weapons(menu.data:Kit(menu.cur, rank, i), function(weapons, things)
+				menu.data:SetKit(menu.cur, rank, i, weapons, things)
+				p:Show()
+			end)
+		end)
+		kit:IconButton(wnd, x + 182, 64, 24, "ui\\icons\\delete", function()
+			menu.data:SetKit(menu.cur, rank, i, {}, {})
+			p:Show()
+		end)
+	end
+	p:Bind(function()
+		for i, c in ipairs(cells) do
+			war_faction_editor_popups.show_kit(c.list, menu.data:Kit(menu.cur, rank, i))
+			c.empty:Show(c.list:ItemCount() == 0)
+		end
+	end)
+
+	local function pair(y, id, low_key, high_key, low, high, on_set)
+		kit:Text("label", wnd, 0, y, 270, gs(id))
+		for i, key in ipairs({ low_key, high_key }) do
+			p:Input("number", 280 + (i - 1) * 130, y, 90, function() return by_rank()[key] end, function(v) by_rank()[key] = v end, low, high)
+		end
+		kit:Text("head", wnd, 380, y, 30, gs("ui_mm_fe_to"))
+	end
+	pair(344, "ui_mm_fe_reputation", "min_reputation", "max_reputation", -100000, 100000)
+	pair(374, "ui_mm_fe_money", "min_money", "max_money", 0, 10000000)
+	pair(404, "ui_mm_fe_squad_count", "squad_min", "squad_max", 1, 10)
+	for i, field in ipairs({ "fire_wound", "explosion" }) do
+		kit:Text("label", wnd, 0, 404 + i * 30, 270, gs("ui_mm_fe_" .. field))
+		p:Input("number", 280, 404 + i * 30, 90, function() return by_rank()[field] end, function(v)
+			by_rank()[field] = v
+			menu:Model()[field .. "_preset"] = "custom"
+		end, 0, 99)
+	end
+	kit:Text("note", wnd, 10, 502, 640, gs("st_gw_fe_armament_note"))
+	return p
+end
+
+function PAGES.visuals(menu, wnd)
+	local p, kit = editor_page(menu, wnd), menu.kit
+	local rank, folder, shown, files = data.rank_list()[1], "all", nil, {}
+	local own, all, doll, turn = nil, nil, CUI3dStatic(), 0
+	local function look(model)
+		if model == shown then return end
+		shown = model
+		doll:SetVisual(model)
+	end
+	local function list() return menu:Model().visuals[rank] end
+	local function label(model) return (model:gsub("^actors\\", ""):gsub("%.ogf$", "")) end
+	local function show_own()
+		own:RemoveAll()
+		for _, v in ipairs(list()) do own:AddTextItem(label(v)) end
+	end
+	local function show_all()
+		all:RemoveAll()
+		files = war_faction_editor_popups.models(folder)
+		for _, v in ipairs(files) do all:AddTextItem(label(v)) end
+	end
+	local function add(i)
+		if not files[i] then return end
+		for _, v in ipairs(list()) do if v == files[i] then return end end
+		table.insert(list(), files[i])
+		show_own()
+	end
+	local function remove(i)
+		if not list()[i] then return end
+		table.remove(list(), i)
+		show_own()
+	end
+	kit:Text("head", wnd, 4, 4, 60, gs("st_gw_fe_rank"))
+	p:List(66, 6, 138, ranks(), function() return rank end, function(v)
+		rank = v
+		p:Show()
+	end)
+	own = kit:Box(wnd, 4, 36, 204, 440, function(i) if list()[i] then look(list()[i]) end end, remove)
+	kit:Button(wnd, 4, 482, 100, gs("ui_mm_fe_names_del"), function() remove(own:GetSelectedIndex() + 1) end)
+	kit:Button(wnd, 108, 482, 100, gs("st_gw_fe_clear"), function()
+		menu:Model().visuals[rank] = {}
+		show_own()
+	end)
+	p:List(214, 6, 204, war_faction_editor_popups.model_folders(), function() return folder end, function(v)
+		folder = v
+		show_all()
+	end)
+	all = kit:Box(wnd, 214, 36, 204, 440, function(i) if files[i] then look(files[i]) end end, add)
+	kit:Button(wnd, 214, 482, 204, gs("ui_mm_fe_names_add"), function() add(all:GetSelectedIndex() + 1) end)
+	put(doll, 428, 10, 220, 500)
+	doll:SetAutoDelete(true)
+	wnd:AttachChild(doll)
+	kit:Text("note", wnd, 10, 516, 640, gs("st_gw_fe_visuals_note"))
+	show_all()
+	p:Bind(function()
+		show_own()
+		look(list()[1])
+	end)
+	function p.Tick()
+		turn = (turn + device().time_delta * 0.0006) % (math.pi * 2)
+		doll:SetHPB(turn, 0, 0)
+	end
+	return p
+end
+
+function PAGES.bases(menu, wnd)
+	local p, kit = editor_page(menu, wnd), menu.kit
+	local MAP_W, MAP_H, MAP_Y, SMALL, BIG = 652, 420, 66, 22, 32
+	local ini = ini_file("misc\\war_points.ltx")
+	local level_name, tool, kind = nil, "assign", data.POINT_TYPES[1]
+	local levels, map, points, hint, over = {}, nil, {}, nil, nil
+	for i = 0, ini:line_count("levels") - 1 do
+		local _, name = ini:r_line("levels", i, "", "")
+		levels[#levels + 1] = { name, gs(name) }
+	end
+	table.sort(levels, function(a, b) return a[2] < b[2] end)
+	level_name = levels[1][1]
+	for _, l in ipairs(levels) do if l[1] == "l01_escape" then level_name = l[1] end end
+	local color = axr_main.config:r_value("mm_options", "pda_smart_icons_color", 2, 0) or 0
+	local d = menu.data
+
+	local function draw(w)
+		local f = d:Owner(w.smart)
+		if f and not (data.is_faction(f) and d:Look(f, "isEnabled")) then f = nil end
+		local size = f and d:HasLeader(w.smart) and BIG or SMALL
+		put(w.button, w.x - size / 2, w.y - size / 2, size, size)
+		w.icon:SetWndSize(at(size, size))
+		w.icon:InitTexture(f and d:Look(f, "icon") or strformat("ui\\icons\\empty_smarts\\%s\\%s", color, d:PointType(w.smart)))
+	end
+	local function draw_all() for _, w in ipairs(points) do if w.smart then draw(w) end end end
+
+	local function act(w)
+		if tool == "assign" then d:Assign(w.smart, menu.cur)
+		elseif tool == "remove" then d:Clear(w.smart)
+		elseif tool == "leader" then d:SetLeader(w.smart, menu.cur)
+		else d:SetPointType(w.smart, kind) end
+		draw_all()
+		over = nil
+	end
+
+	local function show_level()
+		local aspect, w, h = ini:r_float("map_" .. level_name, "aspect"), MAP_W, MAP_H
+		if aspect > MAP_W / MAP_H then h = MAP_W / aspect else w = MAP_H * aspect end
+		local x0, y0 = (MAP_W - w) / 2, MAP_Y + (MAP_H - h) / 2
+		put(map, x0, y0, w, h)
+		map:InitTexture(ini:r_string("map_" .. level_name, "texture"))
+		map:SetStretchTexture(true)
+		local section, n = "points_" .. level_name, 0
+		for i = 0, (ini:section_exist(section) and ini:line_count(section) or 0) - 1 do
+			local _, smart, place = ini:r_line(section, i, "", "")
+			local u, v = place:match("([%d%.%-]+)%s*,%s*([%d%.%-]+)")
+			n = n + 1
+			local q = points[n]
+			if not q then
+				q = { button = kit.xml:Init3tButton("point", wnd) }
+				q.icon = kit:Picture(q.button, 0, 0, SMALL, SMALL)
+				kit:On(q.button, ui_events.BUTTON_CLICKED, function() if q.smart then act(q) end end)
+				points[n] = q
+			end
+			q.smart, q.x, q.y = smart, x0 + tonumber(u) * w, y0 + tonumber(v) * h
+			q.button:Show(true)
+			draw(q)
+		end
+		for i = n + 1, #points do
+			points[i].smart = nil
+			points[i].button:Show(false)
+		end
+	end
+
+	local buttons = {}
+	local function choose(t)
+		tool = t
+		for name, b in pairs(buttons) do b:Enable(name ~= t) end
+	end
+	kit:Text("label", wnd, 0, 4, 70, gs("ui_mm_fe_hint_label_location"))
+	p:List(76, 6, 200, levels, function() return level_name end, function(v)
+		level_name = v
+		show_level()
+	end)
+	p:List(480, 6, 170, items_of(data.POINT_TYPES, "ui_mm_fe_smart_type_"), function() return kind end, function(v)
+		kind = v
+		choose("type")
+	end)
+	for i, t in ipairs({ "assign", "leader", "remove", "type" }) do
+		buttons[t] = kit:Button(wnd, 2 + (i - 1) * 163, 34, 160, "", function() choose(t) end)
+	end
+	set_text(buttons.leader, gs("ui_mm_fe_ctx_set_leader"))
+	set_text(buttons.remove, gs("ui_mm_fe_ctx_remove_faction"))
+	set_text(buttons.type, gs("ui_mm_fe_ctx_change_type"))
+	map = kit:Picture(wnd, 0, MAP_Y, MAP_W, MAP_H)
+	hint = kit:Text("note", wnd, 4, MAP_Y + MAP_H + 6, 640, "")
+	put(hint, 4, MAP_Y + MAP_H + 6, 640, 60)
+	choose(tool)
+
+	p:Bind(function()
+		set_text(buttons.assign, strformat(gs("ui_mm_fe_ctx_assign_faction"), d:Look(menu.cur, "name")))
+		show_level()
+	end)
+	function p.Tick()
+		local now
+		for _, q in ipairs(points) do
+			if q.smart and q.button:IsCursorOverWindow() then now = q end
+		end
+		if over == (now or false) then return end
+		over = now or false
+		if not now then
+			local without = d:WithoutLeader()
+			for i, f in ipairs(without) do without[i] = d:Look(f, "name") end
+			return set_text(hint, #without > 0 and strformat(gs("ui_mm_fe_warn_missing_leader"), table.concat(without, ", ")) or gs("st_gw_fe_bases_note"))
+		end
+		local f = d:Owner(now.smart)
+		local owner = f and (data.is_faction(f) and d:Look(f, "name") or gs(f)) or "-"
+		if d:HasLeader(now.smart) then owner = owner .. " (" .. gs("st_gw_fe_leader") .. ")" end
+		set_text(hint, string.format("%s %s     %s %s     %s %s", gs("ui_mm_fe_hint_label_name"), gs(now.smart),
+			gs("ui_mm_fe_hint_label_type"), gs("ui_mm_fe_smart_type_" .. d:PointType(now.smart)), gs("ui_mm_fe_hint_label_owner"), owner))
+	end
+	return p
+end
+
+function PAGES.relations(menu, wnd)
+	local p, kit, ROW = editor_page(menu, wnd), menu.kit, 26
+	local scroll = put(kit.xml:InitScrollView("scroll", wnd), 0, 4, 654, 530)
+	local host, rows = kit.xml:InitStatic("empty", nil), {}
+	data.each(function(f)
+		local r = { f = f, wnd = put(kit.xml:InitStatic("empty", host), 0, 0, 630, ROW) }
+		r.name = kit:Text("label", r.wnd, 0, 0, 200, "")
+		r.track = put(kit.xml:InitTrackBar("relation", r.wnd), 215, 5)
+		r.track:SetOptIBounds(-4000, 4000)
+		r.value = kit:Text("head", r.wnd, 540, 0, 80, "")
+		rows[#rows + 1] = r
+	end)
+	scroll:AddWindow(host, true)
+	host:SetAutoDelete(false)
+	p.host = host
+	p:Bind(function()
+		local there, y = {}, 0
+		for _, f in ipairs(menu.data:List()) do there[f] = f ~= menu.cur end
+		for _, r in ipairs(rows) do
+			r.on = there[r.f] == true
+			r.wnd:Show(r.on)
+			if r.on then
+				r.wnd:SetWndPos(at(0, y))
+				y = y + ROW
+				set_text(r.name, menu.data:Look(r.f, "name"))
+				r.track:SetIValue(menu.data:Relation(menu.cur, r.f))
+				r.shown = nil
+			end
+		end
+		host:SetWndSize(at(630, y))
+	end)
+	function p.Tick()
+		for _, r in ipairs(rows) do
+			local v = r.on and r.track:GetIValue()
+			if v and v ~= r.shown then
+				if r.shown then menu.data:SetRelation(menu.cur, r.f, v) end
+				r.shown = v
+				set_text(r.value, tostring(v))
+			end
+		end
+	end
+	return p
+end
+
+function PAGES.events(menu, wnd)
+	local p, kit = editor_page(menu, wnd), menu.kit
+	kit:Text("label", wnd, 0, 10, 300, gs("ui_mm_label_events_after_leader_death"))
+	local about = kit:Text("note", wnd, 20, 60, 620, "")
+	put(about, 20, 60, 620, 300)
+	p:List(316, 12, 300, items_of(data.EVENTS, "ui_mm_list_leaders_item_"), function() return menu:Model().event end, function(v)
+		menu:Model().event = v
+		p:Show()
+	end)
+	p:Bind(function()
+		local id = "ui_mm_leaders_faction_bahavior_value_" .. tostring(menu:Model().event) .. "_hint"
+		local s = gs(id)
+		set_text(about, s ~= id and s or "")
+	end)
+	return p
+end
+
+function PAGES.common(menu, wnd)
+	local p, kit, y = editor_page(menu, wnd), menu.kit, 10
+	for _, o in ipairs({ { "enable_events_without_player", "ui_mm_events_without_player" }, { "enable_events_with_azazel_mode", "ui_mm_events_with_azazel_mode" },
+		{ "enable_change_beh_factions", "ui_mm_change_beh_factions" }, { "enable_respawn_factions", "ui_mm_respawn_factions" } }) do
+		kit:Text("label", wnd, 0, y, 400, gs(o[2]))
+		p:Check(410, y - 2, function() return menu.data:Switch(o[1]) end, function(v) menu.data.switches[o[1]] = v end)
+		y = y + 32
+	end
+	y = y + 20
+	kit:Text("title", wnd, 0, y, 654, gs("ui_mm_fe_common_caption"))
+	y = y + 34
+	for _, field in ipairs({ "fire_wound", "explosion" }) do
+		kit:Text("label", wnd, 0, y, 400, gs("ui_mm_fe_preset_" .. field))
+		p:List(414, y + 2, 180, items_of(data.PRESET_KEYS, "ui_mm_fe_preset_"), function() return menu.data:CommonPreset(field) end, function(v)
+			if v ~= "custom" then data.each(function(f) menu.data:ApplyPreset(f, field, v) end) end
+			p:Show()
+		end)
+		y = y + 32
+	end
+	return p
+end
+
+-------------------------------------------------------------------------------
+-- the window
+-------------------------------------------------------------------------------
+class "editor_window" (CUIScriptWnd)
+
+function editor_window:__init(owner) super()
+	self.owner, self.data, self.pages = owner, data.open(), {}
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:Enable(true)
+	self.kit = editor_kit(self)
+	local kit = self.kit
+	kit.xml:InitStatic("background", self)
+	kit.xml:InitStatic("dialog", self)
+	self.list = kit:Box(self, 76, 118, 186, 486, function(i) self:Choose(self.names[i]) end)
+	self.create = kit:Button(self, 76, 612, 186, gs("btn_create_faction"), function() self:Create() end)
+	self.copy = kit:Button(self, 76, 640, 186, gs("btn_copy_faction"), function()
+		self:Ask("ui_mm_fe_confirm_copy_faction", function() self:Create(self.cur) end)
+	end)
+	self.tabs = {}
+	for i, name in ipairs(TABS) do
+		self.tabs[name] = kit:Button(self, 272 + (i - 1) * 94, 88, 92, gs("ui_mm_fe_tab_" .. name), function() self:Open(name) end)
+	end
+	kit:Button(self, 76, 677, 186, gs("ui_mm_fe_reset_all"), function()
+		self:Ask("ui_mm_fe_close_confirm_reset", function() self.data:ResetAll() end)
+	end)
+	kit:Button(self, 463, 677, 130, gs("ui_mm_fe_save"), function() self:Save() end)
+	kit:Button(self, 597, 677, 130, gs("ui_mm_fe_cancel"), function() self:Cancel() end)
+	self.box = CUIMessageBoxEx()
+	self:Register(self.box, "fe_box")
+	self:AddCallback("fe_box", ui_events.MESSAGE_BOX_YES_CLICKED, function()
+		self.kit.queue[#self.kit.queue + 1] = self.answer
+	end, self)
+	self:FillList()
+	self.cur = self.names[1]
+	self:Mark()
+	self:Open("general")
+end
+
+function editor_window:Model() return self.data:Get(self.cur) end
+
+function editor_window:FillList()
+	self.names = self.data:List()
+	self.list:RemoveAll()
+	for _, f in ipairs(self.names) do
+		local item = self.list:AddTextItem(self.data:Look(f, "name"))
+		if item and not self.data:Look(f, "isEnabled") then item:SetTextColor(GetARGB(255, 100, 100, 100)) end
+	end
+end
+
+function editor_window:Mark()
+	for i, f in ipairs(self.names) do if f == self.cur then self.list:SetSelectedIndex(i - 1) end end
+end
+
+function editor_window:Choose(f)
+	if not f or f == self.cur then return end
+	self.page:Take()
+	if self.stale then self:FillList() end
+	self.stale = false
+	self.cur = f
+	self:Mark()
+	self.page:Show()
+end
+
+function editor_window:Open(name)
+	if self.page then self.page:Take() end
+	if not self.pages[name] then
+		local wnd = put(self.kit.xml:InitStatic("empty", self), 272, 122, 664, 548)
+		self.pages[name] = PAGES[name](self, wnd)
+	end
+	for n, p in pairs(self.pages) do p.wnd:Show(n == name) end
+	for n, b in pairs(self.tabs) do b:Enable(n ~= name) end
+	self.page, self.page_name = self.pages[name], name
+	self.page:Show()
+end
+
+-- everything on screen again after a change of many things at once
+function editor_window:Refresh()
+	self:FillList()
+	self:Mark()
+	self.page:Show()
+end
+
+function editor_window:Create(from)
+	self.page:Take()
+	local f = self.data:Create(from)
+	if not f then
+		self.box:InitMessageBox("message_box_ok")
+		self.box:SetText(gs("ui_mm_fe_no_free_slots"))
+		self.box:ShowDialog(true)
+		return
+	end
+	self.cur = f
+	self:Refresh()
+end
+
+function editor_window:Randomize()
+	self.page:Take()
+	local d, r = self:Model(), math.random
+	local function any(t) return t[r(#t)] end
+	d.name = war_faction_names.random()
+	d.icon = war_faction_editor_popups.random_picture("icons") or d.icon
+	d.sms_bg = war_faction_editor_popups.random_picture("papers") or d.sms_bg
+	d.power, d.power_leader = r(6, 15), r(10, 50)
+	d.spot_color_r, d.spot_color_g, d.spot_color_b = r(0, 255), r(0, 255), r(0, 255)
+	d.event, d.tactic = any(data.EVENTS), any(data.TACTICS)
+	self:Refresh()
+end
+
+function editor_window:Ask(id, yes)
+	self.answer = function()
+		self.page:Take()
+		yes()
+		if not self.left then self:Refresh() end
+	end
+	self.box:InitMessageBox("message_box_declare_war_confirm")
+	self.box:SetText(gs(id))
+	self.box:ShowDialog(true)
+end
+
+function editor_window:Save()
+	self.page:Take()
+	self.data:Save()
+	self:Leave()
+end
+
+function editor_window:Cancel()
+	self.page:Take()
+	if self.data:Changed() then self:Ask("ui_mm_fe_close_confirm", function() self:Leave() end) else self:Leave() end
+end
+
+function editor_window:Leave()
+	self.left = true
+	if self.owner then self.owner:ShowDialog(true) end
+	if self:IsShown() then self:HideDialog() end
+	if self.owner then self.owner:Show(true) end
+end
+
+function editor_window:Update()
+	CUIScriptWnd.Update(self)
+	self.kit:Run()
+	if self.page and self.page.Tick and not self.left then self.page.Tick() end
+end
+
+function editor_window:OnShowDialog() end
+
+function editor_window:OnKeyboard(dik, action)
+	if CUIScriptWnd.OnKeyboard(self, dik, action) then return true end
+	if action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self.kit.queue[#self.kit.queue + 1] = function() self:Cancel() end
+		return true
+	end
+	return false
+end

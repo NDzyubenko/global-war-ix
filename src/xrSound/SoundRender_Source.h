@@ -20,6 +20,11 @@ struct WAVEFORMATEX
 constexpr uint16_t WAVE_FORMAT_PCM = 1;
 #endif
 
+// [GW] length, format and distances of every sound without opening its file. The first fighter of a faction loads the list of
+// all its voices, hundreds of files: up to 2 s on the main thread. Read once in the background, kept in appdata.
+void GW_SoundInfoBegin();
+void GW_SoundInfoEnd();
+
 class CSoundRender_Source
 	: public CSound_source
 {
@@ -43,6 +48,8 @@ private:
 	IReader*				m_wave;
 
 	void 					i_decompress_fr			(OggVorbis_File* ovf, char* dest, u32 size);    
+	void					ReadInfo				(OggVorbis_File* ovf, bool Quiet);
+	friend struct SGWSoundInfo;
 	bool					LoadWave 				(const char* name); // [GW compat] false: not decodable
 public:
 							CSoundRender_Source		();

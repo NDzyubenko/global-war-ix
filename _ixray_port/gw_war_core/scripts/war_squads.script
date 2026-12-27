@@ -1,0 +1,416 @@
+--[[
+	Squads of the war, on top of IX's sim_squad_scripted:
+	  * where a squad goes when nobody gave it an order, squads that follow other squads
+	  * the things of offline squads are kept as a list, not as thousands of server objects
+	  * saves of GW: two more strings in the packet, m_data.squad_packed_inventory
+]]
+
+local NONE = 65535
+
+-------------------------------------------------------------------------------
+-- things of offline squads
+-------------------------------------------------------------------------------
+local FORMAT = 1
+local IDS = NONE - 1			-- ids to look through
+local CHUNK = 2048				-- of them in one tick at most
+local SCAN_MS, RELEASE_MS = 1.5, 1.0
+local RELEASE_SQUADS = 32
+
+local packed = {}				-- squad id -> { { owner_id, section, count }, .. }
+local queue, waiting = {}, 0	-- squads whose things are being collected
+local cursor = 1
+
+local function forget(id)
+	if queue[id] then
+		queue[id] = nil
+		waiting = waiting - 1
+	end
+end
+
+local function pack(squad)
+	local id = squad.id
+	if packed[id] or queue[id] then return end
+	local men, any = {}, false
+	for k in squad:squad_members() do
+		if k.id ~= NONE then men[k.id], any = true, true end
+	end
+	if not any then return end
+	queue[id] = { men = men, left = IDS, items = {}, list = {}, at = {} }
+	waiting = waiting + 1
+end
+
+local function unpack_things(squad)
+	forget(squad.id)
+	local list = packed[squad.id]
+	packed[squad.id] = nil
+	if not list then return end
+	local sim, rest = alife(), {}
+	local lead = alife_object(squad:commander_id())
+	for _, e in ipairs(list) do
+		local owner = alife_object(tonumber(e.owner_id)) or lead
+		local n = tonumber(e.count) or 0
+		if e.section and e.section ~= "" then
+			while owner and n > 0 and sim:create(e.section, owner.position, owner.m_level_vertex_id, owner.m_game_vertex_id, owner.id) do
+				n = n - 1
+			end
+			if n > 0 then rest[#rest + 1] = { owner_id = owner and owner.id or e.owner_id, section = e.section, count = n } end
+		end
+	end
+	if #rest > 0 then packed[squad.id] = rest end
+end
+
+local function clock() return os.clock() * 1000 end
+
+-- every squad in the queue sees each id once
+local function collect()
+	if waiting == 0 then return end
+	local owners, squads = {}, {}
+	for id, e in pairs(queue) do
+		local squad = alife_object(id)
+		if IsSquad(squad) and not squad.online then
+			squads[id] = squad
+			if e.left > 0 then for man in pairs(e.men) do owners[man] = e end end
+		else
+			forget(id)
+		end
+	end
+
+	local sim, seen = alife(), 0
+	if next(owners) then
+		local stop = clock() + SCAN_MS
+		while seen < CHUNK do
+			local item = sim:object(cursor)
+			local e = item and owners[item.parent_id]
+			if e and not e.items[cursor] then
+				local man, sec = item.parent_id, item:section_name()
+				local key = man .. "|" .. sec
+				local line = e.at[key]
+				if not line then
+					line = { owner_id = man, section = sec, count = 0 }
+					e.at[key], e.list[#e.list + 1] = line, line
+				end
+				line.count = line.count + 1
+				e.items[cursor] = true
+			end
+			seen, cursor = seen + 1, cursor % IDS + 1
+			if seen % 256 == 0 and clock() >= stop then break end
+		end
+	end
+
+	local stop, n = clock() + RELEASE_MS, 0
+	for id in pairs(squads) do
+		local e = queue[id]
+		e.left = e.left - seen
+		if e.left <= 0 and n < RELEASE_SQUADS and (n == 0 or clock() < stop) then
+			for item_id in pairs(e.items) do
+				local item = alife_object(item_id)
+				if item and e.men[item.parent_id] then alife_release(item, true) end
+			end
+			packed[id] = e.list
+			forget(id)
+			n = n + 1
+		end
+	end
+end
+
+local function save(m_data)
+	local r = {}
+	for id, list in pairs(packed) do
+		if SIMBOARD.squads[id] then r[id] = { version = FORMAT, state = true, meta = list } end
+	end
+	m_data.squad_packed_inventory = r
+end
+local function load(m_data)
+	for id, e in pairs(m_data.squad_packed_inventory or {}) do
+		if type(e) == "table" and e.version == FORMAT and e.state then packed[id] = e.meta or {} end
+	end
+	m_data.squad_packed_inventory = nil
+end
+
+-------------------------------------------------------------------------------
+-- where to go
+-------------------------------------------------------------------------------
+-- kinds of points in the order a squad without orders looks at them: kind, whose, only every second time
+local WISHES = {
+	{ "isBase", "none" }, { "isCamp", "none" }, { "isResource", "none", true },
+	{ "isBase", "enemy", true }, { "isCamp", "enemy", true },
+	{ "isTerritory", "none" }, { "isPoint", "none" }, { "isLair", "none" },
+}
+
+local function home_of_leader(squad)
+	if not IsLeaderSquad(squad) then return false end
+	local home = sim_squad.get_leader_home_smart_id(squad)
+	if home then sim_squad.set_leader_home_target(squad, home) end
+	return true
+end
+
+local function choose_target(squad)
+	if home_of_leader(squad) then return end
+	local faction = squad:get_squad_community()
+	local gg = game_graph()
+	local here = gg:vertex(squad.m_game_vertex_id):level_id()
+	local near, far = {}, nil
+	for id in pairs(SIMBOARD.smarts) do
+		local smart = alife_object(id)
+		if smart then
+			local owner = smart.owning_faction or "none"
+			local whose = owner
+			if owner ~= "none" then
+				whose = (game_relations.get_factions_community(faction, owner) or 0) < -500 and "enemy" or "friend"
+			end
+			if whose == "enemy" then far = id end
+			if whose ~= "friend" and gg:vertex(smart.m_game_vertex_id):level_id() == here then
+				near[#near + 1] = { smart = smart, whose = whose, dist = squad.position:distance_to_sqr(smart.position) }
+			end
+		end
+	end
+	table.sort(near, function(a, b) return a.dist < b.dist end)
+	local attack = math.random(2) == 1
+	for _, w in ipairs(WISHES) do
+		local wanted = not w[3] or w[2] == "enemy" and attack or w[2] == "none" and math.random(2) == 1
+		if wanted then
+			for _, p in ipairs(near) do
+				if p.whose == w[2] and sim_smart[w[1]](p.smart) then return sim_squad.set_target(squad, p.smart.id) end
+			end
+		end
+	end
+	if far then sim_squad.set_target(squad, far) end
+end
+
+local function follow(squad)
+	local name = "scripts\\beh_follower.ltx"
+	local ini = ini_file(name)
+	for k in squad:squad_members() do
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		if npc then
+			npc:inactualize_patrol_path()
+			local se = alife_object(k.id)
+			local smart = se and se.m_smart_terrain_id ~= NONE and alife_object(se.m_smart_terrain_id)
+			if smart then smart:unregister_npc(se) end
+			xr_logic.configure_schemes(npc, ini, name, modules.stype_stalker, "logic", "")
+			xr_logic.activate_by_section(npc, ini, xr_logic.determine_section_to_activate(npc, ini, "logic", db.actor), "", false)
+		end
+	end
+end
+
+local function stop_following(squad)
+	squad.scripted_target = ""
+	for k in squad:squad_members() do
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		if npc then axr_logic.restore_scheme_and_logic(npc) end
+	end
+	SIMBOARD:assign_squad_to_smart(squad, nil)
+	sim_squad.followers[squad.id] = nil
+end
+
+-------------------------------------------------------------------------------
+local function away(se)
+	if se.online then
+		alife():set_switch_online(se.id, false)
+		alife():set_switch_offline(se.id, true)
+		se:switch_offline()
+	end
+	alife_release(se, true)
+end
+
+local function remove(squad)
+	forget(squad.id)
+	packed[squad.id] = nil
+	SendScriptCallback("squad_on_remove", squad)
+	SIMBOARD:assign_squad_to_smart(squad, nil)
+	SIMBOARD.squads[squad.id] = nil
+	local men = {}
+	for k in squad:squad_members() do men[#men + 1] = k.id end
+	for _, id in ipairs(men) do
+		local se = alife_object(id)
+		if se then
+			local smart = se.m_smart_terrain_id and se.m_smart_terrain_id ~= NONE and alife_object(se.m_smart_terrain_id)
+			if smart then smart:clear_dead(se) end
+			squad:unregister_member(id)
+			away(se)
+		end
+	end
+	squad:hide()
+	away(squad)
+end
+
+-- somebody cannot build his path: the squad is stuck for good
+local function stuck(squad)
+	if not sim_brain.initialized then return false end
+	for k in squad:squad_members() do
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		if npc and npc:is_builded_path_failed() then return true end
+	end
+	return false
+end
+
+-------------------------------------------------------------------------------
+-- packet
+-------------------------------------------------------------------------------
+local FIELDS = { "latest_target_id", "current_target_id", "respawn_point_id", "respawn_point_prop_section", "smart_id", "player_id" }
+local TEXT = { respawn_point_prop_section = true, player_id = true }
+
+local function write(self, p)
+	cse_alife_online_offline_group.STATE_Write(self, p)
+	set_save_marker(p, "save", false, "sim_squad_scripted")
+	for _, f in ipairs(FIELDS) do p:w_stringZ(tostring(self[f])) end
+	set_save_marker(p, "save", true, "sim_squad_scripted")
+end
+local function read(self, p, size)
+	cse_alife_online_offline_group.STATE_Read(self, p, size)
+	set_save_marker(p, "load", false, "sim_squad_scripted")
+	for _, f in ipairs(FIELDS) do
+		local v = p:r_stringZ()
+		if v == "nil" then v = nil elseif not TEXT[f] then v = tonumber(v) end
+		self[f] = v
+	end
+	self.player_id = self.player_id or system_ini():r_string_ex(self:section_name(), "faction") or "stalker"
+	self:init_squad_on_load()
+	set_save_marker(p, "load", true, "sim_squad_scripted")
+end
+
+-------------------------------------------------------------------------------
+-- how many people a faction puts into a squad: the faction editor may have changed it
+local own_counts = {}
+function forget_counts() own_counts = {} end
+local function own_count(squad)
+	local f = squad:get_squad_community()
+	if not f then return end
+	if own_counts[f] == nil then
+		local name = "misc\\squad_descr\\custom\\" .. f .. ".ltx"
+		own_counts[f] = config_file_exists(name) and ini_file(name) or false
+	end
+	local sec = squad:section_name()
+	return own_counts[f] and own_counts[f]:section_exist(sec) and own_counts[f]:r_string_ex(sec, "npc_in_squad") or nil
+end
+
+function install()
+	local m = sim_squad_scripted
+	local cls = m.sim_squad_scripted
+
+	cls.STATE_Write, cls.STATE_Read = write, read
+	cls.remove_squad = remove
+	cls.pack_offline_inventory, cls.unpack_online_inventory = pack, unpack_things
+	cls.setRandomTarget, cls.reset_follow_logic = choose_target, stop_following
+
+	local init = cls.init_squad
+	cls.init_squad = function(self)
+		init(self)
+		if self.registered_in_simultaion then return end
+		local f = self:get_squad_community()
+		if f ~= "trader" and f ~= "monster" then self.registered_in_simultaion = true end
+	end
+
+	local update = cls.update
+	cls.update = function(self)
+		-- hunters come from any level
+		if not self.first_update and gm_actor_hunter.isHuntersSquad(self) then self.first_update = true end
+		local tg = time_global()
+		if self:npc_count() <= 0 then
+			sim_squad.remove_squad(self)
+			simulation_objects.get_sim_obj_registry():unregister(self)
+			return
+		end
+		if not self.disabled and tg >= (self.__check_time or 0) then
+			if stuck(self) then return sim_squad.remove_squad(self) end
+			simulation_objects.get_sim_obj_registry():update_avaliability(self)
+		end
+		update(self)
+	end
+
+	local generic = cls.generic_update
+	cls.generic_update = function(self)
+		if not self.__lock then self.latest_target_id = self.assigned_target_id or self.current_target_id or self.latest_target_id end
+		generic(self)
+	end
+
+	-- a target that is another squad: go with it
+	local reach = cls.on_reach_target
+	cls.on_reach_target = function(self, squad)
+		reach(self, squad)
+		if squad.id == self.id then return end
+		if squad.online then
+			if squad.current_level_id ~= self.current_level_id then
+				sim_squad.set_target(squad, self.current_target_id or self.assigned_target_id)
+			else
+				follow(squad)
+			end
+		end
+		sim_squad.followers[squad.id] = self.id
+	end
+
+	local relation = cls.set_squad_relation
+	cls.set_squad_relation = function(self, r) if r then relation(self, r) end end
+
+	cls.set_squad_community = function(self, faction)
+		self.player_id = faction
+		for k in self:squad_members() do
+			local npc = db.storage[k.id] and db.storage[k.id].object
+			if npc then npc:set_character_community(faction) end
+			if k.object then
+				k.object:set_community(faction)
+				SIMBOARD:setup_squad_and_group(k.object)
+			end
+		end
+		self:hide()
+		self:show()
+	end
+
+	-- a new man: what the faction editor says about his looks, name and money
+	m.SendScriptCallback = function(name, squad, obj, ...)
+		if name == "squad_on_add_npc" and obj then
+			war_faction_people.dress(obj)
+			obj.group_id = squad.id
+		end
+		return SendScriptCallback(name, squad, obj, ...)
+	end
+	local count
+	m.alun_utils = setmetatable({ str_explode = function(s, sep, ...)
+		return alun_utils.str_explode(sep == "," and count or s, sep, ...)
+	end }, { __index = alun_utils })
+	local create = cls.create_npc
+	cls.create_npc = function(self, ...)
+		count = own_count(self)
+		create(self, ...)
+		count = nil
+	end
+
+	local register, unregister = cls.on_register, cls.on_unregister
+	cls.on_register = function(self)
+		-- the id may have belonged to another squad; squads of a save come before the player
+		if db.actor then
+			packed[self.id] = nil
+			forget(self.id)
+		end
+		register(self)
+	end
+	cls.on_unregister = function(self)
+		if self:npc_count() == 0 then unregister(self) end
+	end
+
+	cls.can_switch_offline = function(self)
+		return not (IsSurvivalMode() or axr_companions.companion_squads[self.id])
+			and cse_alife_online_offline_group.can_switch_offline(self)
+	end
+	-- the distance from the player nobody appears within: the option of the war; not in the undergrounds
+	m.GetRegistryValue = function(key, name, def)
+		if name == "coc_excl_dist" then return tonumber(axr_main.config:r_value("mm_options", "excl_dist", 2)) or 0 end
+		return GetRegistryValue(key, name, def)
+	end
+
+	local offline, online = cls.switch_offline, cls.switch_online
+	cls.switch_offline = function(self)
+		offline(self)
+		pack(self)
+	end
+	cls.switch_online = function(self)
+		online(self)
+		unpack_things(self)
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update_slow", collect)
+	RegisterScriptCallback("save_state", save)
+	RegisterScriptCallback("load_state", load)
+end

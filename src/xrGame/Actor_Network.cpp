@@ -589,6 +589,8 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	//mstate_wishful = E->mstate;
 	mstate_wishful=0;
 	mstate_wishful = E->mstate&(mcCrouch|mcAccel);
+	if (mstate_wishful&mcCrouch)
+		mstate_wishful |= E->mstate&mcProne;
 	mstate_old=mstate_real = mstate_wishful;	 
 	set_state_box( mstate_real );
 	m_pPhysics_support->in_NetSpawn	(e);

@@ -1,0 +1,70 @@
+clip src=raw/hud.mp4 len=4 speed=0.6 z0=1.02 z1=1.15 vol=0.4 in=0.1
+over src=cap/title.rgba t0=0.6 t1=3.9 x=0 y=0 anim=up
+clip src=raw/p_vault1.mp4 len=1 vol=0.6 in=1.5 tr=flash td=0.3
+clip src=raw/ak.mp4 len=1 in=1.4 tr=whip td=0.3
+clip src=raw/neon.mp4 len=1 z0=1.7 z1=1.9 cy=0.48 in=5.9 tr=whip td=0.3
+clip src=raw/war2.mp4 len=1 in=6.7 tr=whip td=0.3
+over src=cap/title2.rgba t0=5.5 t1=7.95 x=0 y=0 anim=up
+clip src=raw/o_pan.mp4 len=5 split=raw/n_pan.mp4 inb=3.75 speed=0.12 z0=1 z1=1.06 vol=0.5 in=3.45 tr=flash td=0.3
+over src=cap/gfx.rgba t0=8.3 t1=12.8 x=70 y=700 anim=slide
+over src=cap/was.rgba t0=8.2 t1=11.6 x=70 y=300 anim=slide
+over src=cap/now.rgba t0=8.7 t1=12.9 x=1560 y=300 anim=slide
+clip src=raw/war2.mp4 len=5 speed=0.35 z0=1.05 z1=1.15 vol=0.25 in=1.0 tr=whip td=0.3
+over src=cap/perf.rgba t0=13.3 t1=17.8 x=460 y=260 anim=up
+clip src=raw/ak.mp4 len=4 punch=0.06 in=1.0 tr=zoom td=0.3
+over src=cap/ak.rgba t0=18.15 t1=21.85 x=70 y=700 anim=slide
+clip src=raw/scar.mp4 len=3 in=1.0 tr=whip td=0.3
+over src=cap/scar.rgba t0=22.15 t1=24.85 x=70 y=700 anim=slide
+clip src=raw/fastaim.mp4 len=4 in=0.5 tr=whip td=0.3
+over src=cap/fast.rgba t0=25.15 t1=28.85 x=70 y=700 anim=slide
+clip src=raw/modes.mp4 len=3 z0=1 z1=2.3 cx=1 cy=1 in=0.6 tr=whip td=0.3
+over src=cap/fire.rgba t0=29.15 t1=31.85 x=70 y=700 anim=slide
+clip src=raw/neon.mp4 len=4 z0=1.9 z1=2.3 cy=0.47 in=2.9 tr=zoom td=0.3
+clip src=raw/neon2.mp4 len=2 z0=2.2 z1=2.4 cy=0.45 in=4.6 tr=whip td=0.3
+over src=cap/neon.rgba t0=32.15 t1=37.85 x=70 y=700 anim=slide
+clip src=raw/x3.mp4 len=2 in=0.7 tr=zoom td=0.3
+clip src=raw/x4.mp4 len=2 in=0.7 tr=whip td=0.3
+clip src=raw/x6.mp4 len=3 in=1.0 tr=whip td=0.3
+over src=cap/scope.rgba t0=38.15 t1=44.85 x=70 y=700 anim=slide
+clip src=raw/mods.mp4 len=4 z0=1.35 z1=1.55 cx=0.4 cy=0.72 vol=0.7 in=0.1 tr=zoom td=0.3
+over src=cap/mods.rgba t0=45.15 t1=48.85 x=70 y=90 anim=slide
+clip src=raw/o_inv.mp4 len=3 split=raw/inv.mp4 vol=0.4 speed=0.7 tr=whip td=0.3
+over src=cap/inv.rgba t0=49.2 t1=51.9 x=70 y=860 anim=slide
+over src=cap/was.rgba t0=49.1 t1=50.9 x=70 y=780 anim=slide
+over src=cap/now.rgba t0=49.4 t1=51.9 x=1560 y=780 anim=slide
+clip src=raw/p_high1.mp4 len=2 in=0.4 tr=flash td=0.3
+clip src=raw/p_vault1.mp4 len=2 in=1.0 tr=whip td=0.3
+clip src=raw/p_vault2.mp4 len=1.5 in=1.0 tr=whip td=0.3
+clip src=raw/p_low1.mp4 len=1.5 in=0.9 tr=whip td=0.3
+clip src=raw/p_vault3.mp4 len=2 in=1.1 tr=whip td=0.3
+over src=cap/park.rgba t0=52.2 t1=60.85 x=70 y=700 anim=slide
+clip src=raw/prone.mp4 len=3 in=1.4 tr=zoom td=0.3
+over src=cap/prone.rgba t0=61.15 t1=63.85 x=70 y=700 anim=slide
+clip src=raw/lean.mp4 len=3 speed=0.9 in=0.5 tr=whip td=0.3
+over src=cap/lean.rgba t0=64.15 t1=66.85 x=70 y=700 anim=slide
+clip src=raw/mainmenu.mp4 len=2 z0=1.0 z1=1.08 vol=0.5 in=2 tr=zoom td=0.3
+over src=cap/menu.rgba t0=67.15 t1=68.9 x=70 y=700 anim=slide
+clip src=raw/hud.mp4 len=2 z0=1 z1=1.9 cx=1 cy=0 in=0.5 tr=whip td=0.3
+over src=cap/hud.rgba t0=69.15 t1=70.9 x=70 y=700 anim=slide
+clip src=raw/o_pda.mp4 len=3 split=raw/pda_eptMap.mp4 speed=0.5 vol=0.4 tr=zoom td=0.3
+over src=cap/was.rgba t0=71.1 t1=72.9 x=70 y=60 anim=slide
+over src=cap/now.rgba t0=71.4 t1=73.9 x=1560 y=60 anim=slide
+clip src=raw/pda_eptFactions.mp4 len=1.5 vol=0.4 in=0.5 tr=whip td=0.3
+clip src=raw/pda_eptRanking.mp4 len=1.5 vol=0.4 in=0.5 tr=whip td=0.3
+over src=cap/pda.rgba t0=71.2 t1=76.85 x=70 y=860 anim=slide
+clip src=raw/ng.mp4 len=2 vol=0.4 in=0.3 tr=whip td=0.3
+clip src=raw/ng_portraits.mp4 len=2 vol=0.4 in=0.3 tr=whip td=0.3
+over src=cap/ng.rgba t0=77.15 t1=80.85 x=1130 y=60 anim=slide
+clip src=raw/ng_modes.mp4 len=2 vol=0.4 z0=1.05 z1=1.15 cx=0.3 in=0.3 tr=whip td=0.3
+over src=cap/modes.rgba t0=81.15 t1=82.9 x=1130 y=800 anim=slide
+clip src=raw/diff.mp4 len=1.5 vol=0.4 in=0.3 tr=whip td=0.3
+over src=cap/diff.rgba t0=83.1 t1=84.45 x=70 y=860 anim=slide
+clip src=raw/editor.mp4 len=2 vol=0.4 in=0.3 tr=whip td=0.3
+over src=cap/editor.rgba t0=84.6 t1=86.45 x=1180 y=860 anim=slide
+clip src=raw/repair.mp4 len=1.5 vol=0.4 z0=1.1 z1=1.3 in=0.3 tr=whip td=0.3
+over src=cap/repair.rgba t0=86.6 t1=87.95 x=70 y=800 anim=slide
+clip src=raw/war2.mp4 len=4 in=5.4 tr=zoom td=0.3
+over src=cap/war.rgba t0=88.15 t1=92 x=70 y=700 anim=slide
+clip src=raw/n_pan.mp4 len=4 speed=0.5 z0=1.1 z1=1.0 vol=0.3 in=2.2 tr=flash td=0.3
+over src=cap/end.rgba t0=92.2 t1=95.9 x=0 y=0 anim=up
+music src=music.f32 t=0 len=96 vol=0.55

@@ -126,6 +126,7 @@ void CActor::IR_OnKeyboardPress(int dik)
 #endif //DEBUG
 
 	if (!g_Alive()) return;
+	if (GwParkourActive()) return; // [GW] hands are busy
 
 	auto bindRadial = get_binded_action(dik, agUIRadialWeapon);
 	auto bindAim = get_binded_action(dik, agAiming);
@@ -161,8 +162,16 @@ void CActor::IR_OnKeyboardPress(int dik)
 
 	switch(bind)
 	{
+	case kPARKOUR: // [GW]
+		GwParkourPress();
+		break;
 	case kJUMP:		
 		{
+			if (mstate_wishful & mcProne) // [GW] lying: the jump key only gets up
+			{
+				mstate_wishful &= ~(mcProne | mcCrouch);
+				break;
+			}
 			mstate_wishful |= mcJump;
 		}break;
 	case kSPRINT_TOGGLE:	
@@ -172,8 +181,20 @@ void CActor::IR_OnKeyboardPress(int dik)
 		}break;
 	case kCROUCH:	
 		{
-		if( psActorFlags.test(AF_CROUCH_TOGGLE) )
+		if (mstate_wishful & mcProne) // [GW] from lying to a crouch
+			mstate_wishful = (mstate_wishful & ~mcProne) | mcCrouch;
+		else if( psActorFlags.test(AF_CROUCH_TOGGLE) )
 			mstate_wishful ^= mcCrouch;
+		}break;
+	case kPRONE: // [GW] lie down / get up
+		{
+			if (Holder() == nullptr && !(mstate_real & mcClimb))
+			{
+				if (mstate_wishful & mcProne)
+					mstate_wishful &= ~(mcProne | mcCrouch);
+				else
+					mstate_wishful |= mcProne | mcCrouch;
+			}
 		}break;
 	case kCAM_1:	cam_Set			(eacFirstEye);				break;
 	case kCAM_2:	
@@ -348,6 +369,13 @@ void CActor::IR_OnMouseWheel(int direction)
 	{
 		g_player_hud->tune({ 0.f,0.f,float(direction) });
 		return;
+	}
+
+	// [GW compat] optics with variable power: wheel up brings closer
+	if (PIItem Item = inventory().ActiveItem())
+	{
+		if (CWeapon* Weapon = Item->cast_weapon(); Weapon && Weapon->GwScopeZoomable())
+			direction = -direction;
 	}
 
 	if (inventory().Action(direction > 0 ? (u16)kWPN_ZOOM_DEC : (u16)kWPN_ZOOM_INC, CMD_START))
@@ -714,7 +742,7 @@ void CActor::IR_OnMouseMoveCorrectMouseSense(int& p_dx, int& p_dy, float& sense)
 
 void CActor::IR_OnMouseMove(int dx, int dy)
 {
-	if (IsCameraFocusInputLocked())
+	if (IsCameraFocusInputLocked() || GwParkourActive())
 	{
 		return;
 	}
@@ -1126,7 +1154,11 @@ void CActor::IR_GamepadKeyPress(int id)
 		}
 		case kCROUCH:
 		{
-			if (mstate_real & mcCrouch && mstate_real & mcAccel)
+			if (mstate_wishful & mcProne)
+			{
+				mstate_wishful &= ~mcProne;
+			}
+			else if (mstate_real & mcCrouch && mstate_real & mcAccel)
 			{
 				mstate_wishful &= mcAccel;
 			}
@@ -1399,7 +1431,7 @@ void CActor::IR_GamepadKeyHold(int id)
 		{
 			if (Device.dwTimeContinual > (gamepad_crouch_time_global + 1000))
 			{
-				mstate_wishful |= mcAccel;
+				mstate_wishful |= mcCrouch | mcProne; // [GW] a long press lies down
 			}
 			break;
 		}
@@ -1914,7 +1946,8 @@ float CActor::GetLookFactor()
 	
 	static bool use_weapon_factor = EngineExternal()[EEngineExternalGame::EnableWeaponAffectsOnMouseSensitivity];
 
-	if (pItem && use_weapon_factor)
+	extern int g_gw_fast_aim;
+	if (pItem && use_weapon_factor && !g_gw_fast_aim)		// [GW compat] same mouse speed with any gun
 	{
 		factor *= pItem->GetControlInertionFactor();
 	}

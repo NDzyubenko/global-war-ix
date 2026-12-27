@@ -13,6 +13,8 @@ public:
 	virtual void Load() override;
 	void Update();
 	void StartAnimator(const shared_str& section);
+	void Finish() { if (IsActive()) OnAnimationEnd(); } // [GW] now, the weapon comes back
+	void SetSpeed(float speed) { m_gw_speed = speed; } // [GW] for the next start only
 	float WorldPhase() const
 	{
 		if (!m_bIsPlaying || !m_bStopAtEndAnimIsRunning || m_dwMotionEndTm == m_dwMotionStartTm)
@@ -31,6 +33,7 @@ private:
 	void UpdateAnimation();
 	void PlayMotion();
 
+	float m_gw_speed = 1.f;
 	bool m_bBlend = false;
 	Fvector4 Dof = {-1.0f, -1.0f, -1.0f, -1.0f};
 };

@@ -1,0 +1,236 @@
+-- War core: points and squads on the PDA map. Icons follow the owner at once; the hint texts are
+-- built only while the PDA is open (all of them within a few frames of opening it).
+
+local SHOW_ENEMIES = true -- squads of hostile factions are on the map too
+local gs = GetString
+local REFRESH_PER_FRAME = 40
+local END = "\\n"
+
+local RELATIONS = { { 3000, "aa", "0,255,0" }, { 1000, "a", "0,255,0" }, { -500, "n", "255,255,0" }, { -1000, "nf", "255,0,0" },
+	{ -3000, "ff", "255,0,0" }, { -math.huge, "ffff", "255,0,0" } }
+local DEFENSE = { { 2, "ff" }, { 4, "f" }, { 7, "n" }, { 17, "a" }, { 25, "aa" }, { math.huge, "close" } }
+
+local queue, queue_pos, was_shown = {}, 1, false
+
+local function relation_text(rel, with_label)
+	for _, r in ipairs(RELATIONS) do
+		if rel >= r[1] then
+			return "%c[255," .. r[3] .. "]" .. (with_label and gs("st_sim_smart_relation") .. ": " or "")
+				.. gs("st_sim_smart_relation_" .. r[2]) .. "%c[default]"
+		end
+	end
+	return ""
+end
+
+local function level_text(obj)
+	return gs(war_util.level_name(war_util.level_id(obj)))
+end
+
+---------------------------------------------------------------------------------------------- points
+local function timer_text(out, label, timers, wait, id)
+	if not timers[id] or not wait[id] then return end
+	out[#out + 1] = gs(label) .. " " .. math.max(0, math.floor(wait[id] - war_util.now():diffSec(timers[id]) / 60)) .. END
+end
+
+function smart_text(smart)
+	local s = war_util.smart_info(smart)
+	local owner = smart.owning_faction or "none"
+	local out = { gs(smart:name()) .. (DEV_DEBUG and " (" .. smart:name() .. ")" or "") .. END }
+	if DEV_DEBUG then out[2] = "ID: " .. smart.id .. (smart.online and " (online)" or " (offline)") .. END end
+	local kind = s and s.type and gs(s.type) or ""
+	if owner == "none" then
+		out[#out + 1] = kind .. END
+	else
+		out[#out + 1] = kind .. ", " .. gs("st_sim_smart_smart_under_faction") .. " " .. ui_mm_faction_editor.GetName(owner) .. END
+		out[#out + 1] = relation_text(war_util.relation(owner, alife():actor():community()) or 0, true) .. END
+		if owner == sim_brain.actor_faction then
+			out[#out + 1] = gs("st_sim_smart_squad_count") .. " " .. sim_smart.get_squad_count_without_unique(smart, owner) .. END
+		end
+		local n = sim_smart.npc_count(smart, owner)
+		for _, d in ipairs(DEFENSE) do
+			if n <= d[1] then out[#out + 1] = gs("st_sim_smart_def_level_" .. d[2]) .. " " .. END break end
+		end
+	end
+	local head
+	for id in pairs(smart.target_smarts or {}) do
+		local b = SIMBOARD.smarts[id]
+		if b then
+			if not head then head = true out[#out + 1] = gs("st_sim_smart_targets") .. END end
+			out[#out + 1] = gs(b.smrt:name()) .. END
+		end
+	end
+	if s and s.base and not war_util.opt("enable_disable_spawn_attack", 1, false) then
+		timer_text(out, "st_sim_smart_attack_squad_timer", sim_smart.attack_timers, sim_smart.attack_next_update, s.id)
+	end
+	if s and (s.base or s.camp) then
+		timer_text(out, "st_sim_smart_def_squad_timer", sim_smart.defense_timers, sim_smart.defense_next_update, s.id)
+	end
+	if s and s.lair then
+		timer_text(out, "st_sim_smart_mutant_squad_timer", sim_smart.mutant_timers, sim_smart.mutant_next_update, s.id)
+	end
+	return table.concat(out)
+end
+
+local function map_owner(smart)
+	local f = smart.owning_faction
+	if not f or f == "none" then f = sim_smart.smart_owners[smart.id] end
+	if not f or f == "trader" or f == "monster" then f = "none" end
+	return f
+end
+
+function show_smart(smart, force)
+	local faction = map_owner(smart)
+	local changed = force or smart.simulation_spot ~= faction
+	if not changed and not war_util.map_shown() then return end
+	local id, spot, text = smart.id, getSenderPdaIcon(faction, smart), smart_text(smart)
+	if not changed then
+		level.map_change_spot_hint(id, spot, text)
+		return
+	end
+	smart.simulation_spot = faction
+	local size = war_util.opt("pda_smart_icons_size", 2, 24)
+	level.map_set_object_spot(id, spot, text)
+	if faction ~= "none" then
+		level.map_change_spot_texture(id, spot, (string.gsub(ui_mm_faction_editor.GetIcon(faction), "ui\\", "")))
+	end
+	level.map_change_spot_texture_rect(id, spot, Frect():set(0, 0, 512, 512))
+	level.map_change_spot_size(id, spot, size, size)
+	if faction == "none" then
+		local kind = utils.get_smart_type_name(smart)
+		local r, g, b = 255, 255, 255
+		if war_util.opt("enable_pda_smart_" .. kind .. "_enabled_color", 1, false) then
+			r = war_util.opt("pda_smart_" .. kind .. "_color_r", 2, 255)
+			g = war_util.opt("pda_smart_" .. kind .. "_color_g", 2, 255)
+			b = war_util.opt("pda_smart_" .. kind .. "_color_b", 2, 255)
+		end
+		level.map_change_spot_texture(id, spot, string.format("icons\\empty_smarts\\%s\\%s", war_util.opt("pda_smart_icons_color", 2, 0), kind))
+		level.map_change_spot_color(id, spot, GetARGB(255, r, g, b))
+	end
+end
+
+---------------------------------------------------------------------------------------------- squads
+function squad_text(squad_or_id)
+	local squad = war_util.squad_by_id(type(squad_or_id) == "number" and squad_or_id or squad_or_id and squad_or_id.id)
+	if not squad or not db.actor then return gs("st_sim_squad_no_data") end
+	local faction, n = squad:get_squad_community(), squad:npc_count()
+	local kind = war_util.squad_kind(squad)
+	local power = sim_offline_control.ocs_power_table[squad.id]
+	local commander = squad:commander_id() and alife_object(squad:commander_id())
+	local name = commander and commander.character_name and commander:character_name()
+	local faction_name = ui_mm_faction_editor.GetName(faction)
+	local rel = is_squad_monster[squad.player_id] and -2000 or war_util.relation(faction, alife():actor():community()) or 0
+	local rank = gs(kind.rank and "st_sim_squad_type_" .. kind.rank or "st_sim_squad_no_type")
+	local out = {}
+	local function add(...) out[#out + 1] = table.concat({ ... }) .. END end
+
+	if DEV_DEBUG then add(squad:section_name(), " (", squad.id, ") ", squad.online and "online" or "offline") end
+	if n == 1 then
+		add("- ", gs("st_sim_squad_npc_count_1"), " ", name or gs("st_sim_squad_no_data"), " ", gs("st_sim_squad_npc_count_1_1"), " ", faction_name)
+		add("- ", gs("st_sim_smart_relation"), ": ", relation_text(rel))
+		add("- ", gs("st_sim_squad_npc_rank"), ": ", rank)
+		if power then add("- ", gs("st_sim_squad_npc_power"), ": ", power) end
+	else
+		add("- ", gs("st_sim_squad_faction"), ": ", faction_name)
+		add("- ", gs("st_sim_smart_relation"), ": ", relation_text(rel))
+		add("- ", gs("st_sim_squad_in"), ": ", n, " ", n >= 5 and gs("st_sim_squad_npc_count_5") or n >= 2 and gs("st_sim_squad_npc_count_2") or "")
+		add("- ", gs("st_sim_squad_npc_rank"), ": ", rank)
+		if power then add(gs("st_sim_squad_power"), ": ", power) end
+		if name and IsStalker(commander) then add(gs("st_sim_squad_commander"), ": ", name) end
+	end
+
+	local lead = sim_squad.followers[squad.id] and war_util.squad_by_id(sim_squad.followers[squad.id])
+	local goal = squad.current_action == 0 and squad.current_target_id and alife_object(squad.current_target_id)
+	if lead then
+		add(gs("st_sim_smart_target"), " ", level_text(lead), ", ", lead:name())
+	elseif goal then
+		add(gs("st_sim_smart_target"), " ", level_text(goal), ", ", gs(goal:name()))
+	elseif gm_actor_hunter.isHuntersSquad(squad) then
+		add(gs("st_sim_smart_target"), " ", gs("st_sim_smart_target_player"))
+	end
+	local at = squad.smart_id and SIMBOARD.smarts[squad.smart_id]
+	add(gs("st_sim_squad_pos"), ": ", at and gs(at.smrt:name()) or "")
+	add(gs("st_sim_squad_state"), ":")
+	if squad.sim_combat_manager then add("- ", gs("st_sim_squad_state_combat"))
+	elseif squad.current_action == 1 then add("- ", gs("st_sim_squad_state_rest"))
+	elseif squad.current_action == 0 then add("- ", gs("st_sim_squad_state_move")) end
+	return table.concat(out)
+end
+
+local function squad_color(faction)
+	return GetARGB(255, ui_mm_faction_editor.GetSpotColorR(faction), ui_mm_faction_editor.GetSpotColorG(faction),
+		ui_mm_faction_editor.GetSpotColorB(faction))
+end
+
+function hide_squad(squad)
+	if not squad.simulation_spot then return end
+	level.map_remove_object_spot(squad.id, squad.simulation_spot)
+	squad.simulation_spot = nil
+end
+
+function show_squad(squad)
+	if squad.show_disabled then return hide_squad(squad) end
+	local id, faction, ours = squad.id, squad:get_squad_community(), sim_brain.actor_faction
+	local friend = faction == ours or game_relations.is_faction_not_enemy_to_actor(faction)
+
+	local kind = war_util.squad_kind(squad)
+	if friend and kind.spot and level.map_has_object_spot(id, kind.spot) == 0 then
+		local text = gs(kind.spot_text)
+		if kind.leader then text = strformat(text, ui_mm_faction_editor.GetName(faction)) end
+		level.map_add_object_spot(id, kind.spot, text)
+	end
+
+	if not squad.registered_in_simultaion and not gm_actor_hunter.hunters_squads[id] then return end
+	local visible = friend or SHOW_ENEMIES or not game_relations.is_factions_enemies(ours, faction)
+	if not visible then return hide_squad(squad) end
+	local spot = sim_tables.squad_icons[faction]
+	if squad.simulation_spot and squad.simulation_spot ~= spot then hide_squad(squad) end
+	if not spot then return end
+	if not squad.simulation_spot then
+		level.map_add_object_spot(id, spot, squad_text(squad))
+		level.map_change_spot_color(id, spot, squad_color(faction))
+		squad.simulation_spot = spot
+	elseif war_util.map_shown() then
+		level.map_change_spot_hint(id, spot, squad_text(squad))
+		level.map_change_spot_color(id, spot, squad_color(faction))
+	end
+end
+
+------------------------------------------------------------------------------------------- refreshing
+-- options of the icons were changed
+function redraw_smarts()
+	for _, b in pairs(SIMBOARD and SIMBOARD.smarts or {}) do
+		if b.smrt.simulation_spot then show_smart(b.smrt, true) end
+	end
+end
+
+local function actor_on_update()
+	local shown = war_util.map_shown()
+	if shown and not was_shown then
+		queue, queue_pos = {}, 1
+		for id, b in pairs(SIMBOARD.smarts) do
+			if b.smrt.simulation_spot then queue[#queue + 1] = id end
+			for squad_id in pairs(b.squads) do queue[#queue + 1] = -squad_id end
+		end
+	end
+	was_shown = shown
+	if not shown or not queue[queue_pos] then return end
+	for _ = 1, REFRESH_PER_FRAME do
+		local id = queue[queue_pos]
+		if not id then break end
+		queue_pos = queue_pos + 1
+		if id > 0 then
+			show_smart(SIMBOARD.smarts[id].smrt)
+		else
+			local squad = war_util.squad_by_id(-id)
+			if squad and squad.simulation_spot then show_squad(squad) end
+		end
+	end
+end
+
+sim_squad_scripted.sim_squad_scripted.show = show_squad
+sim_squad_scripted.sim_squad_scripted.hide = hide_squad
+smart_terrain.se_smart_terrain.show = function(smart) show_smart(smart) end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+end

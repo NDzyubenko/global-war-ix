@@ -447,6 +447,20 @@ void CUIActorMenuBase::PropertiesBoxForAddon(PIItem item, bool& b_show)
 	if (!item_in_slot_2 && !item_in_slot_3 && !item_in_slot_pistol_new)
 		return;
 
+	if (gw_mods::SlotOf(item->object().cNameSect().c_str()) >= 0)		// [GW compat] weapon module
+	{
+		for (PIItem gun : { item_in_slot_2, item_in_slot_3, item_in_slot_pistol_new })
+		{
+			if (!gun || !gun->CanAttach(item))
+				continue;
+			string512 text;
+			xr_sprintf(text, "%s %s", g_pStringTable->translate("gw_mod_attach_to").c_str(), gun->m_name.c_str());
+			m_UIPropertiesBox->AddItem(text, (void*)gun, INVENTORY_ATTACH_ADDON);
+			b_show = true;
+		}
+		return;
+	}
+
 	if (pScope)
 	{
 		if (item_in_slot_pistol_new && item_in_slot_pistol_new->CanAttach(pScope))
@@ -589,6 +603,17 @@ void CUIActorMenuBase::PropertiesBoxForWeapon(CUICellItem* cell_item, PIItem ite
 		else
 		{
 		}
+	}
+	for (int i = 0; i < eGwModCount; ++i)		// [GW compat] weapon modules
+	{
+		const shared_str module = pWeapon->GwModule(i);
+		if (!module.size())
+			continue;
+		string512 text;
+		xr_sprintf(text, "%s %s", g_pStringTable->translate("gw_mod_detach").c_str(),
+			g_pStringTable->translate(pSettings->r_string(module, "inv_name")).c_str());
+		m_UIPropertiesBox->AddItem(text, (void*)(size_t)(i + 1), INVENTORY_DETACH_GW_MODULE);
+		b_show = true;
 	}
 	if (pWeapon->cast_weapon_magazined() != nullptr && IsGameTypeSingleCompatible())
 	{
@@ -918,6 +943,21 @@ void CUIActorMenuBase::ProcessPropertiesBoxClicked(CUIWindow* w, void* d)
 			
 			break;
 		}
+	case INVENTORY_DETACH_GW_MODULE:
+		if (weapon)
+		{
+			const int slot = (int)(size_t)m_UIPropertiesBox->GetClickedItem()->GetData() - 1;
+			const shared_str module = weapon->GwModule(slot);
+			for (u32 i = 0; i < cell_item->ChildsCount(); ++i)
+			{
+				PIItem child = (PIItem)cell_item->Child(i)->m_pData;
+				if (CWeapon* gun = child ? child->cast_weapon() : nullptr; gun && gun->GwModule(slot).size())
+					DetachAddon(gun->GwModule(slot).c_str(), child);
+			}
+			if (module.size())
+				DetachAddon(module.c_str());
+		}
+		break;
 	case INVENTORY_DETACH_SCOPE_ADDON:
 		if ( weapon )
 		{

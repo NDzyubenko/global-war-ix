@@ -154,6 +154,7 @@ void CUIMessagesWindow::AddIconedPdaMessage(GAME_NEWS_DATA* news)
 
 	float h1 = std::max( pItem->UIIcon.GetHeight(), pItem->UIMsgText.GetWndPos().y + pItem->UIMsgText.GetHeight() );
 	pItem->SetHeight( h1 + 3.0f );
+	pItem->FitBack(); // [GW]
 
 	m_pGameLog->SendMessage(pItem,CHILD_CHANGED_SIZE);
 }

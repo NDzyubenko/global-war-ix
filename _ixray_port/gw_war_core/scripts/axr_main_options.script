@@ -1,0 +1,239 @@
+-- Values of the war's options window (gw_war_options): reading, defaults, applying. Stored in axr_main.config [mm_options],
+-- or where menu.<tab>_config / menu.<tab>_config_section say. Kinds of rows: check, track, list, listbox, radio, input.
+
+local SMART_ICONS = { pda_smart_icons_size = 24, pda_smart_icons_color = 0 }
+
+function get_config(menu, tab)
+	if type(tab) == "string" and menu[tab .. "_config"] ~= nil and menu[tab .. "_config_section"] ~= nil then
+		return { file = menu[tab .. "_config"], section = menu[tab .. "_config_section"] }
+	end
+	return { file = axr_main.config, section = "mm_options" }
+end
+
+-- A row of a tab is one option or a list of options side by side
+local function each_option(tab, fn, ...)
+	for _, row in ipairs(tab) do
+		if #row > 0 then
+			for _, v in ipairs(row) do fn(v, ...) end
+		else
+			fn(row, ...)
+		end
+	end
+end
+
+local function is_option(v)
+	return not v.disabled and not v.not_option and v.typ ~= "label"
+end
+
+local function is_active(v)
+	return is_option(v) and (type(v.precondition) ~= "function" or v.precondition())
+end
+
+local function key_of(v)
+	return v.typ == "check" and not v.check_store_direct_int and "enable_" .. v.id or v.id
+end
+
+-- ---------------------------------------------------------------- texts of the lists
+function get_list_text_str(option, key)
+	return strformat("ui_mm_list_%s_item_%s", option, key)
+end
+
+function set_list_text_str(v, value, id)
+	local str_id = get_list_text_str(id or v.list_pref or v.id, value)
+	local text = GetString(str_id)
+	return text == str_id and value or text
+end
+
+function get_list_key(v, ctrl)
+	local c, list = v.ctrl or ctrl, v.list
+	local selected = c:GetText()
+	if type(list) ~= "table" then return selected end
+	if type(list.from) == "number" and type(list.to) == "number" then return tonumber(selected) or v.default end
+	-- the combo returns UTF-8 while GetString is cp1251: compare with the combo's own items, they go in the order of the list
+	if c:GetSize() == #list then
+		for i, value in ipairs(list) do
+			if c:GetTextOf(i - 1) == selected then return value end
+		end
+	end
+	local option, by_default = v.list_pref or v.id, nil
+	for _, value in pairs(list) do
+		local text = GetString(get_list_text_str(option, value))
+		if text == selected or value == selected then return value end
+		if text == v.default then by_default = value end
+	end
+	return by_default or list[1]
+end
+
+-- ---------------------------------------------------------------- defaults of new options
+local function write_default(v, config, changed)
+	if not is_option(v) or v.default == nil or v.typ == "line" or v.typ == "image" then return end
+	local key = key_of(v)
+	if config.file:line_exist(config.section, key) then return end
+	local value = v.default
+	if v.typ == "check" and v.check_store_direct_int then
+		value = value and 1 or 0
+	elseif v.typ == "track" and v.track_float_scale then
+		value = value / v.track_float_scale
+	elseif v.typ == "listbox" then
+		value = table.concat(value, ", ")
+	end
+	config.file:w_value(config.section, key, value)
+	changed.yes = true
+end
+
+function opt_menu_on_init(menu)
+	for name, tab in pairs(menu.options) do
+		local config, changed = get_config(menu, name), {}
+		each_option(tab, write_default, config, changed)
+		if changed.yes then config.file:save() end
+	end
+end
+
+-- ---------------------------------------------------------------- window -> file
+local READ = {
+	check = function(v)
+		local on = v.ctrl:GetCheck()
+		if v.check_store_direct_int then return on and 1 or 0 end
+		return on
+	end,
+	radio = function(v) return v.ctrl:GetActiveId() or v.default end,
+	input = function(v) return v.ctrl:GetText() or v.default end,
+	track = function(v)
+		local n = v.ctrl:GetIValue()
+		return v.track_float_scale and n / v.track_float_scale or n
+	end,
+	listbox = function(v)
+		local t = {}
+		for i = 0, v.ctrl:GetSize() - 1 do -- IX counts from 0
+			local item = v.ctrl:GetItemByIndex(i)
+			if item then t[#t + 1] = item:GetTextItem():GetText() end
+		end
+		return table.concat(#t > 0 and t or v.default, ", ")
+	end,
+	list = function(v)
+		local kind = type(v.default)
+		if kind == "boolean" then return v.ctrl:GetText() == "true" end
+		if kind == "number" then return tonumber(v.ctrl:GetText()) or v.default end
+		return get_list_key(v)
+	end
+}
+
+local function accept(v, menu, opt, config, icons)
+	if v.ctrl == nil or not is_active(v) then return end -- no ctrl: the tab was never opened
+	local read = READ[v.typ]
+	if read then
+		local value = read(v)
+		if SMART_ICONS[v.id] then
+			sim_smart[v.id .. "_old"] = config.file:r_value(config.section, v.id, 2, SMART_ICONS[v.id])
+			sim_smart[v.id .. "_new"] = value
+			icons.changed = true
+		end
+		config.file:w_value(config.section, key_of(v), value)
+	end
+	if v.on_accept then v.on_accept(menu, opt, v) end
+end
+
+function opt_menu_on_accept(menu, opt, console)
+	local icons = {}
+	for name, tab in pairs(menu.options) do
+		local config = get_config(menu, name)
+		each_option(tab, accept, menu, opt, config, icons)
+		config.file:save()
+	end
+	if icons.changed then sim_smart.rerender_smart_icons() end -- once, not for every option
+end
+
+-- ---------------------------------------------------------------- file -> window
+local WRITE = {
+	check = function(v, value) v.ctrl:SetCheck(value) end,
+	radio = function(v, value) v.ctrl:SetActiveTab(tostring(value)) end,
+	input = function(v, value) v.ctrl:SetText(tostring(value)) end,
+	track = function(v, value)
+		v.ctrl:SetIValue(value)
+		if v.value_ctrl then
+			v.value_ctrl:TextControl():SetText(v.track_float_scale and string.format("%g", value / v.track_float_scale)
+				or tostring(value))
+		end
+	end,
+	listbox = function(v, value)
+		v.ctrl:RemoveAll()
+		for _, item in ipairs(type(value) == "string" and alun_utils.split(value, ", ") or value) do
+			v.ctrl:AddTextItem(item)
+		end
+	end,
+	list = function(v, value)
+		local by_value = type(v.default) == "boolean" or type(v.default) == "number" or type(v.default) == "function"
+		if not by_value or v.value_from_game then value = set_list_text_str(v, value) end
+		v.ctrl:SetText(tostring(value))
+	end
+}
+
+-- 0 string, 1 boolean, 2 number: types of r_value
+local function stored(v, config, def)
+	local file, section, key = config.file, config.section, key_of(v)
+	if v.typ == "check" then
+		if v.check_store_direct_int then return file:r_value(section, key, 2, def and 1 or 0) ~= 0 end
+		return file:r_value(section, key, 1, def)
+	elseif v.typ == "track" then
+		local scale = v.track_float_scale
+		if scale then return math.floor(file:r_value(section, key, 2, def / scale) * scale + 0.5) end
+		return file:r_value(section, key, 2, def)
+	end
+	local kind = type(v.default)
+	if v.typ == "list" and kind == "boolean" then return file:r_value(section, key, 1, def) end
+	if v.typ == "list" and (kind == "number" or kind == "function") then return file:r_value(section, key, 2, def) end
+	return file:r_value(section, key, 0, def)
+end
+
+function set_values(menu, opt, v, config, from_default)
+	if v.ctrl == nil or not is_active(v) or not WRITE[v.typ] then return end
+	local value = v.default
+	if type(value) == "function" then value = value() end
+	v.value_from_game = false
+	-- "Defaults" shows the default even where the value comes from the game; the lists, inputs and radios never did
+	if type(v.get_value) == "function" and not (from_default and (v.typ == "check" or v.typ == "track")) then
+		value, v.value_from_game = v.get_value(), true
+	elseif not from_default then
+		value = stored(v, config, value)
+	end
+	WRITE[v.typ](v, value)
+end
+
+function emit_on_set_values(menu, opt, v)
+	if v.ctrl ~= nil and is_option(v) and v.on_set_values then v.on_set_values(menu, opt, v) end
+end
+
+-- The tabs are built when first opened: each gets its values right after that
+function apply_tab_values(menu, name)
+	local tab = menu.options[name]
+	if not tab then return end
+	local config = get_config(menu, name)
+	each_option(tab, function(v) set_values(menu, nil, v, config) end)
+	each_option(tab, function(v) emit_on_set_values(menu, nil, v) end)
+end
+
+function opt_menu_on_set_values(menu, opt)
+	for name, tab in pairs(menu.options) do
+		local config = get_config(menu, name)
+		each_option(tab, function(v) set_values(menu, opt, v, config) end)
+	end
+	for _, tab in pairs(menu.options) do
+		each_option(tab, function(v) emit_on_set_values(menu, opt, v) end)
+	end
+end
+
+-- ---------------------------------------------------------------- portraits of the player's faction
+local portraits = {}
+function get_character_icon_list()
+	local faction = character_community(db.actor):sub(7)
+	if not portraits[faction] then
+		local t = { "ui_inGame2_Strelok" }
+		local ini, section = ini_file("plugins\\faction_portraits.ltx"), faction .. "_portraits"
+		for i = 0, (ini:section_exist(section) and ini:line_count(section) or 0) - 1 do
+			local _, id = ini:r_line(section, i, "", "")
+			t[#t + 1] = id
+		end
+		portraits[faction] = t
+	end
+	return portraits[faction]
+end
