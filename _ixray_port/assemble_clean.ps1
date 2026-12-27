@@ -9,7 +9,7 @@ param(
     [string]$IxRoot  = "D:\Games\ixray-1.6-stcop",
     [string]$OutRoot = "D:\Games\Global War IX Clean",
     [string]$IxBin   = "D:\Games\Global War IX\bin",
-    [string]$GammaMods = ""   # folder with the unpacked graphics mods for gen_gw_gamma.py; empty = without them
+    [string]$GammaMods = ""   # folder with the unpacked graphics mods for gen_gw_gamma.py and gen_gw_gamma_textures.py; empty = without them
 )
 $ErrorActionPreference = "Stop"
 $PortDir = Join-Path $GwRoot "_ixray_port"
@@ -380,10 +380,12 @@ if (Test-Path $staffLayer) { Remove-Item $staffLayer -Recurse -Force }
 Copy-Item (Join-Path $PortDir "gw_base_staff") $staffLayer -Recurse -Force
 Write-Host "gw_base_staff copied"
 
-# 4h. graphics mods made for Anomaly/GAMMA: layers 50-52 (gen_gw_gamma.py)
+# 4h. graphics mods made for Anomaly/GAMMA: layers 50-52 (gen_gw_gamma.py) and 53-57 (gen_gw_gamma_textures.py)
 if ($GammaMods) {
     python (Join-Path $PortDir "gen_gw_gamma.py") $GammaMods (Join-Path $OutRoot "ixr_addons") (Join-Path $gd "particles.xr")
     if ($LASTEXITCODE) { throw "gen_gw_gamma.py failed" }
+    python (Join-Path $PortDir "gen_gw_gamma_textures.py") $GammaMods $OutRoot
+    if ($LASTEXITCODE) { throw "gen_gw_gamma_textures.py failed" }
 }
 
 # 5. engine binaries
