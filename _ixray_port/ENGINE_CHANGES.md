@@ -433,6 +433,7 @@ Tests: `autotest_ui('<parts of screen names>')` photographs the windows; `main_m
   (0.20 for eyepieces with a wide cup: 1P78, PN23, PSO, FN2000) with every model; it comes from `gw_scope_glass.json`.
 - To measure again: `gw_scope_fov 20` paints the glass magenta, `autotest_optics("sec:20,sec:20", true)` takes a picture of each gun,
   `tools/scope_glass.py` turns the pictures into the json.
+- `upright()` in the same script: the lens of FN2000 leans by 21 degrees, `parralax_fade` took it for a look from aside and closed most of the glass. Now it is a flat disc across the barrel.
 - `see_through()` in `gen_gw_sights_assets.py`: an opaque dummy lens stood before the working one (M16, Bizon...), and the Bizon had only a splinter of it.
 - At the hip the lens is dark glass (`GwScopeGlass`), it opens while aiming; with the grenade launcher it stays closed (gw_reticle.w = 2).
 - `mod_system_gw_scope_parents.ltx` (same generator): M16 and SG-550 Lucky Gun variants named a foreign gun as parent, so their scope was not attached.

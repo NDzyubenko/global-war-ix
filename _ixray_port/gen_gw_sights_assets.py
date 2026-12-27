@@ -266,9 +266,50 @@ def see_through():
     return n
 
 
+TILT = 0.12           # about 7 degrees
+EDGE = 0.43           # uv radius of the glass: a dark rim as thin as in other sights, the eye is close to this one
+
+
+def upright():
+    """optics: the shader takes a tilted lens for one looked at from aside and hides most of the picture (FN2000, 21 degrees)"""
+    n = 0
+    for f in glob.glob(os.path.join(SRC, GUNS, '**', '*_hud.ogf'), recursive=True):
+        out = os.path.join(OUT, os.path.relpath(f, SRC))
+        b = bytearray(open(out if os.path.isfile(out) else f, 'rb').read())
+        done = False
+        for i, p, s in chunks(b, 0, len(b)):
+            if i != 9:
+                continue
+            for _, q, t in chunks(b, p, p + s):
+                d = {k: (o, z) for k, o, z in chunks(b, q, q + t)}
+                if not (2 in d and 3 in d) or not bytes(b[d[2][0]:d[2][0] + d[2][1]]).lower().split(b'\0')[1].startswith(b'models\\zoom'):
+                    continue
+                o = d[3][0] + 8
+                cnt = struct.unpack_from('<I', b, o - 4)[0]
+                if cnt < 8 or (d[3][1] - 8) // cnt != 60:
+                    continue
+                V = [struct.unpack_from('<3f', b, o + k * 60) for k in range(cnt)]
+                lo, hi = [min(v[k] for v in V) for k in (0, 1, 2)], [max(v[k] for v in V) for k in (0, 1, 2)]
+                low, top = min(V, key=lambda v: v[1]), max(V, key=lambda v: v[1])
+                if abs(top[2] - low[2]) < TILT * (top[1] - low[1]):
+                    continue
+                mid = [(lo[k] + hi[k]) / 2 for k in (0, 1)]
+                R = max(hi[k] - lo[k] for k in (0, 1)) / 2
+                for k, v in enumerate(V):       # a flat disc across the barrel, inside the rim, before the details of the tube
+                    struct.pack_into('<6f', b, o + k * 60, v[0], v[1], hi[2] - .2 * (hi[2] - lo[2]), 0, 0, -1)
+                    struct.pack_into('<2f', b, o + k * 60 + 48, .5 + (v[0] - mid[0]) * EDGE / R, .5 - (v[1] - mid[1]) * EDGE / R)
+                done = True
+        if done:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            open(out, 'wb').write(b)
+            n += 1
+    return n
+
+
 os.makedirs(OUT, exist_ok=True)
 open(os.path.join(OUT, 'addon.init'), 'w').write('name: gw_sights\n')
 glass()
 print('gw_sights: %d holographic sights' % frame())
 print('gw_sights: %d sights with a thinner frame' % thin())
 print('gw_sights: %d optical sights without a dummy lens' % see_through())
+print('gw_sights: %d optical sights with an upright lens' % upright())
