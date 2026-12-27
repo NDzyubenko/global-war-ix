@@ -5,6 +5,7 @@
 #define GW_HAZE_LIMIT 0.35f     // the most that the haze can cover
 #define GW_SHADE_CLEAR 0.62f    // light of the shade under the sun; 1 = as it was
 #define GW_SHADE_OVERCAST 0.7f  // the same under clouds
+#define GW_SKY_CLEAR 0.75f      // brightness of a fair sky: at 1 its clouds burn out to plain white
 #define GW_SKY_OVERCAST 2.1f    // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
 #define GW_GRADE 1.0f           // 0 = the colours as they were
 
@@ -28,7 +29,7 @@ float GwClear()
 
 float GwSkyGain()
 {
-	return lerp(1.0f, GW_SKY_OVERCAST, GwDay() * (1.0f - GwClear()));
+	return lerp(1.0f, lerp(GW_SKY_OVERCAST, GW_SKY_CLEAR, GwClear()), GwDay());
 }
 
 float GwShade()
@@ -58,10 +59,10 @@ float3 GwGrade(float3 Color)
 	Color = saturate(Color);
 	float Clear = GwClear();
 	float Luma = max(dot(Color, float3(0.3f, 0.59f, 0.11f)), 0.0001f);
-	float Deep = pow(Luma, lerp(1.08f, 1.22f, Clear));
+	float Deep = pow(Luma, lerp(1.14f, 1.22f, Clear));
 	float Curve = saturate(1.12f * lerp(Deep, smoothstep(0.0f, 1.0f, Deep), lerp(0.35f, 0.4f, Clear)));
 	float3 Graded = Color * (Curve / Luma);
-	Graded = max(0.0f, lerp(Curve.xxx, Graded, lerp(1.12f, 1.28f, Clear)));
+	Graded = max(0.0f, lerp(Curve.xxx, Graded, lerp(1.26f, 1.28f, Clear)));
 	float3 Warm = lerp(float3(1.03f, 1.0f, 0.92f), float3(1.03f, 1.0f, 0.94f), smoothstep(0.05f, 0.75f, Curve));
 	Graded *= lerp(1.0f, Warm, lerp(0.25f, 1.0f, Clear));
 	return lerp(Color, saturate(Graded), GW_GRADE * GwDay());
