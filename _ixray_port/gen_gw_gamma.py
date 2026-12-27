@@ -225,6 +225,9 @@ def puddles():
           ('\tM.Gloss = saturate(0.8f * s + M.Gloss);\n', PUDDLE_OLD_LIGHT),
           (old_mask, PUDDLE_PBR))
     patch('combine_1.ps.hlsl', *water)
+    scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
+    os.makedirs(scripts)
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_puddles.script'), scripts)
 
     # its own copy of the puddles: any of the two layers can be deleted
     print('58_gw_light')

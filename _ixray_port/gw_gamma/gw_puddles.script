@@ -1,0 +1,11 @@
+-- Global War IX: the rain shader wets the ground up to 30 metres by default, puddles need more.
+local function first_update()
+	local console = get_console()
+	console:execute("r3_dynamic_wet_surfaces on")
+	console:execute("r3_dynamic_wet_surfaces_far 100")
+	console:execute("r3_dynamic_wet_surfaces_near 70")
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", first_update)
+end
