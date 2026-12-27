@@ -3,7 +3,7 @@
 # usage: python gen_gw_gamma.py <dir with the unpacked mods> <ixr_addons dir of the game> [particles.xr of the game]
 #   50_gw_anomalies  "Arrival": particles, textures, sounds and lights of the anomalies; damage and timing stay ours
 #   51_gw_marsh_fog  "Man I Love Fog": fog patches over the Marsh
-#   52_gw_puddles    puddles that reflect the place, after "Glossy Puddles", written anew for IX-Ray
+#   52_gw_puddles    puddles that reflect the place, after "Glossy Puddles", written anew for IX-Ray; rings of rain drops on open water
 #   58_gw_light      haze that glows around the sun and calmer colours, as in GAMMA; written for IX-Ray, no files of mods
 import glob, os, re, shutil, struct, sys
 
@@ -240,6 +240,11 @@ def puddles():
           ('\tM.Gloss = saturate(0.8f * s + M.Gloss);\n', PUDDLE_OLD_LIGHT),
           (old_mask, PUDDLE_PBR))
     patch('combine_1.ps.hlsl', *water)
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_water_rain.hlsli'), out)
+    patch('water.ps.hlsl',
+          ('uniform float3 water_intensity;\n', 'uniform float3 water_intensity;\nuniform float4 rain_params;\n\n#include "gw_water_rain.hlsli"\n'),
+          ('Navg).xyz);\n', WATER_DROPS),
+          ('\tfloat fog_fade = GammaToLinear(', WATER_CRESTS + '\tfloat fog_fade = GammaToLinear('))
     scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
     os.makedirs(scripts)
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_puddles.script'), scripts)
@@ -268,6 +273,23 @@ LIGHT_HAZE = '''	// [GW IX] haze
 		float3 SkyThere = CompureSpecularIrradance(O.View, 1.0f, 0.6f) * GwSkyGain();
 		Color = lerp(Color, GwHazeColor(SkyThere, Ldynamic_color.xyz, -dot(O.View, Ldynamic_dir.xyz)), GwHaze(O.ViewDist, O.Hemi));
 	}
+
+'''
+WATER_DROPS = '''Navg).xyz);
+
+	// [GW IX] rain; none under a roof, where the sky does not reach
+	float3 Drops = 0.0f;
+	float2 DropsX = ddx(I.pos.xz), DropsY = ddy(I.pos.xz);
+	float OpenSky = rain_params.x * smoothstep(0.05f, 0.2f, I.c0.w);
+	[branch]
+	if (OpenSky > 0.01f)
+	{
+		Drops = GwWaterRain(I.pos.xz, DropsX, DropsY, OpenSky) * (1.0f - base.w);
+		Nw = normalize(Nw - float3(Drops.x, 0.0f, Drops.y) * GW_RING_SLOPE);
+	}
+'''
+WATER_CRESTS = '''	final += color * Drops.z * GW_RING_LIGHT;
+	alpha = max(alpha, saturate(Drops.z * GW_RING_LIGHT));
 
 '''
 PUDDLE_SCREEN = '''
