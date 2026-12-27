@@ -1,0 +1,85 @@
+-- films every kind of weather from one place (not shipped): run_string gw_weather_film.run()
+-- cmd.txt in $logs$\gw_film drives gwcap.exe (one file for each scene), film.log there says when each scene starts and which hour it shows
+local SCENES = { -- cycle, first hour, hours, seconds
+	{"gw_clear_1", 5, 16, 15}, {"gw_clear_2", 5, 16, 15}, {"gw_partly_1", 5, 16, 15},
+	{"gw_cloudy_1", 5, 16, 15}, {"gw_cloudy_2", 5, 16, 15},
+	{"gw_rain_1", 5, 16, 15}, {"gw_rain_2", 5, 16, 15},
+	{"gw_storm_1", 5, 16, 15}, {"gw_storm_2", 5, 16, 15},
+	{"af3_slight_clear_4", 18, 17, 28}, {"af3_slight_cloudy", 20, 9, 12},
+}
+local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
+local dir, started, cmds = nil, 0, 0
+
+local function write(name, mode, text)
+	local f = io.open(dir .. name, mode)
+	f:write(text .. "\n")
+	f:close()
+end
+local function say(text) write("film.log", "a", (time_global() - started) .. " " .. text) end
+local function cmd(text) write("cmd.txt", "w", text) end
+local function con(text) get_console():execute(text) end
+
+local function quiet_zone()
+	for _, m in ipairs({{"surge_manager", "SurgeManager", "last_surge_time"}, {"psi_storm_manager", "PsiStormManager", "last_psi_storm_time"}}) do
+		pcall(function() _G[m[1]][m[2]][m[3]] = game.get_game_time() end)
+	end
+	db.actor.health, db.actor.power, db.actor.radiation, db.actor.bleeding = 1, 1, -1, 1
+	pcall(function() db.actor.satiety = 1 end)
+end
+
+local function set_hour(hour)
+	local minutes = (hour * 60 - level.get_time_hours() * 60 - level.get_time_minutes()) % 1440
+	level.change_game_time(0, math.floor(minutes / 60), minutes % 60)
+end
+
+local function prepare(s)
+	con("al_time_factor 10")
+	set_hour(s[2])
+	-- a night with the thickest fog
+	for _ = 1, 8 do
+		if level.name() ~= "k00_marsh" or gw_marsh_fog.fog_of_night() == 1 then break end
+		level.change_game_time(1, 0, 0)
+	end
+	level.set_weather(s[1], true)
+end
+
+function run()
+	dir = getFS():update_path("$logs$", "gw_film") .. "\\"
+	started = time_global()
+	pcall(function() game_object.give_game_news = function() end end)
+	-- the weather manager would change the cycle every game hour
+	level_weathers.level = setmetatable({set_weather = function() end}, {__index = level})
+	for _, c in ipairs({"g_god on", "hud_draw off", "hud_crosshair off", "hud_weapon off", "rs_fps off", "rs_fps_show off", "rs_stats off"}) do con(c) end
+	level.disable_input()
+	say("run " .. level.name())
+	local n, stage, t0 = 0, "next", 0
+	level.add_call(function()
+		local now = time_global()
+		quiet_zone()
+		if stage == "next" then
+			n = n + 1
+			if not SCENES[n] then
+				say("end")
+				stage, t0 = "last", now
+			else
+				prepare(SCENES[n])
+				stage, t0 = "pre", now
+			end
+		elseif stage == "pre" and now - t0 > PRE then
+			local s = SCENES[n]
+			cmd(string.format("rec s%02d", n))
+			con("al_time_factor " .. string.format("%.2f", s[3] * 3600 / s[4]))
+			say(string.format("scene %d %s from %02d:%02d hours %d seconds %d weather %s", n, s[1], level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
+			stage, t0 = "roll", now
+		elseif stage == "roll" and now - t0 > SCENES[n][4] * 1000 then
+			say(string.format("done %d at %02d:%02d weather %s", n, level.get_time_hours(), level.get_time_minutes(), level.get_weather()))
+			cmd("stop")
+			stage = "next"
+		elseif stage == "last" and now - t0 > 2000 then
+			cmd("quit")
+			con("quit")
+			return true
+		end
+		return false
+	end, function() end)
+end

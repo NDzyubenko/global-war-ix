@@ -35,7 +35,7 @@ local function build_grid()
 end
 
 -- the same night always gets the same fog, so that a loaded save looks as it did
-local function fog_of_night()
+function fog_of_night()
 	if not first_noon then
 		first_noon = game.CTime()
 		first_noon:set(2012, 1, 1, 12, 0, 0, 0)
@@ -71,7 +71,8 @@ end
 local function fade(now)
 	if now < next_fade then return end
 	next_fade = now + FADE_STEP
-	local much, most = density(), FADE_STEP / FADE
+	-- a player who speeds the day up sees the fog keep pace
+	local much, most = density(), FADE_STEP / FADE * math.max(1, level.get_time_factor() / 100)
 	shown = shown and shown + math.max(-most, math.min(most, much - shown)) or much
 	send(shown)
 end
