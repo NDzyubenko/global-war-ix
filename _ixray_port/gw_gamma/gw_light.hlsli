@@ -4,9 +4,9 @@
 #define GW_HAZE_DENSITY 0.002f // per metre; 0 = no haze
 #define GW_HAZE_LIMIT 0.35f     // the most that the haze can cover
 #define GW_SHADE_CLEAR 0.62f    // light of the shade under the sun; 1 = as it was
-#define GW_SHADE_OVERCAST 0.7f  // the same under clouds
+#define GW_SHADE_OVERCAST 0.9f  // the same under clouds
 #define GW_SKY_CLEAR 0.75f      // brightness of a fair sky: at 1 its clouds burn out to plain white
-#define GW_SKY_STORM 2.1f       // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
+#define GW_SKY_STORM 1.6f       // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
 #define GW_NIGHT 0.55f          // brightness of the night; 1 = as it was, lamps and torches keep theirs
 #define GW_GRADE 1.0f           // 0 = the colours as they were
 
