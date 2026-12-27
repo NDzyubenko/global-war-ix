@@ -1,0 +1,141 @@
+-- PDA page "Contacts": stalkers around the player who are not his enemies.
+
+local COLUMNS, ROWS = 5, 10
+local REFRESH = 5000
+local P = war_pda_people
+local SINGLETON
+
+function get_ui()
+	SINGLETON = SINGLETON or pda_contacts_tab()
+	SINGLETON:Reset()
+	return SINGLETON
+end
+
+class "pda_contacts_tab" (CUIScriptWnd)
+function pda_contacts_tab:__init() super()
+	self.cells = {}
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("pda_contacts.xml")
+	xml:InitFrame("frame1", self)
+	xml:InitFrame("frame2", self)
+	self.auto_chk = self:InitOption(xml, "auto_check", "check_refresh", false)
+	self.show_all = self:InitOption(xml, "show_all", "check_show_known", true)
+	self.listbox = xml:InitListBox("listbox", self)
+	self.listbox:SetItemHeight(140)
+	self:Register(self.listbox, "listbox")
+	for row = 1, ROWS do
+		self.listbox:AddExistingItem(ui_contact_row(self, row, xml))
+	end
+	P.init_hint(self, xml)
+end
+
+function pda_contacts_tab:InitOption(xml, node, option, def)
+	local check = xml:InitCheck(node, self)
+	check:SetCheck(axr_main.config:r_value("pda_contacts", option, 1, def))
+	self:Register(check, option)
+	self:AddCallback(option, ui_events.BUTTON_CLICKED, self.OnOption, self)
+	return check
+end
+
+function pda_contacts_tab:OnOption()
+	axr_main.config:w_value("pda_contacts", "check_refresh", self.auto_chk:GetCheck())
+	axr_main.config:w_value("pda_contacts", "check_show_known", self.show_all:GetCheck())
+	axr_main.config:save()
+	self:Reset()
+end
+
+function pda_contacts_tab:Update()
+	CUIScriptWnd.Update(self)
+	if self.auto_chk:GetCheck() then
+		local now = time_global()
+		if now > (self.next_refresh or 0) then
+			self.next_refresh = now + REFRESH
+			self:Reset()
+		end
+	end
+	P.update_hint(self, self.cells)
+end
+
+function pda_contacts_tab:Collect()
+	local list, seen = {}, {}
+	local radius = (system_ini():r_float_ex("device_pda", "radius") or 68) ^ 2
+	local here = db.actor:position()
+	local known = self.show_all:GetCheck() and (alife_storage_manager.get_state().actor_contacts or {}) or nil
+	local function add(id, always)
+		if not id or seen[id] or #list >= COLUMNS * ROWS then return end
+		local st = db.storage[id]
+		local npc = st and st.object or level.object_by_id(id)
+		if not (npc and IsStalker(npc) and npc:alive()) or here:distance_to_sqr(npc:position()) > radius then return end
+		if always or (npc:relation(db.actor) ~= game_object.enemy and (not known or known[id])) then
+			seen[id] = true
+			list[#list + 1] = npc
+		end
+	end
+	for i = 1, #db.OnlineStalkers do add(db.OnlineStalkers[i]) end
+	local sids = story_objects.get_story_objects_registry()
+	add(sids:get("esc_m_trader"), true)
+	add(sids:get("red_tech_forester"), true)
+	return list
+end
+
+function pda_contacts_tab:Reset()
+	local list = self:Collect()
+	for i, cell in ipairs(self.cells) do cell:Fill(list[i]) end
+end
+
+local function fill_cell(cell, npc)
+	cell.icon:Show(npc ~= nil)
+	cell.hint = nil
+	if not npc then
+		for _, t in ipairs(cell.texts) do t:SetText("") end
+		return
+	end
+	local community, reputation = npc:character_community(), npc:character_reputation()
+	cell.icon:InitTexture(P.icon(npc:character_icon()))
+	cell.name:SetText(P.short_name(npc:character_name()))
+	cell.rank_label:SetText(GetString("ui_st_rank") .. ": ")
+	cell.rank:SetText(GetString("st_rank_" .. ranks.get_obj_rank_name(npc)))
+	cell.rept_label:SetText(GetString("ui_st_reputation") .. ": ")
+	cell.rept:SetText(GetString(alun_utils.get_reputation_name(reputation)))
+	cell.rept:SetTextColor(reputation >= 500 and P.GREEN or reputation <= -500 and P.RED or P.YELLOW)
+	cell.comm_label:SetText(GetString("ui_st_community") .. ": ")
+	cell.comm:SetText(GetString(community))
+	local sides = { community, character_community(db.actor) }
+	cell.comm:SetTextColor(xr_conditions.is_factions_friends(nil, nil, sides) and P.GREEN
+		or xr_conditions.is_factions_enemies(nil, nil, sides) and P.RED or P.YELLOW)
+
+	local se_obj = alife_object(npc:id())
+	local m_data = se_obj and alife_storage_manager.get_se_obj_state(se_obj)
+	if m_data then
+		cell.hint = "%c[255,255,160,255]" .. npc:character_name() .. "%c[default] \\n"
+			.. P.header("st_mm_pda_statistics")
+			.. P.row("st_mm_pda_stalkers_killed", m_data.stalkers_killed or 0)
+			.. P.row("st_mm_pda_mutants_killed", m_data.mutants_killed or 0)
+			.. P.row("st_mm_pda_artes_found", m_data.artefacts_found or 0)
+			.. P.row("st_mm_pda_items_sold", m_data.items_sold or 0)
+	end
+end
+
+class "ui_contact_row" (CUIListBoxItem)
+function ui_contact_row:__init(owner, row, xml) super(owner, row, xml)
+	self:GetTextItem():SetText("")
+	self:SetWndSize(vector2():set(740, 140))
+	local wide = utils.is_widescreen()
+	local font = GetFontLetterica16Russian()
+	local x = wide and 40 or 55
+	for _ = 1, COLUMNS do
+		local cell = { Fill = fill_cell }
+		cell.icon = P.picture(self, "ui\\ui_noise", x, 0, 64, 64)
+		cell.name = P.text(self, font, x, 65)
+		cell.rank_label = P.text(self, font, x, 80)
+		cell.rank = P.text(self, font, x + (wide and 25 or 34), 80)
+		cell.rept_label = P.text(self, font, x, 95)
+		cell.rept = P.text(self, font, x + (wide and 51 or 68), 95)
+		cell.comm_label = P.text(self, font, x, 110)
+		cell.comm = P.text(self, font, x + (wide and 36 or 49), 110)
+		cell.texts = { cell.name, cell.rank_label, cell.rank, cell.rept_label, cell.rept, cell.comm_label, cell.comm }
+		owner.cells[#owner.cells + 1] = cell
+		x = x + (wide and 150 or 180)
+	end
+end

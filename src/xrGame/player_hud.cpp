@@ -53,6 +53,11 @@ void LogInvalid(IKinematicsAnimated* Model, const MotionID& Motion, const char* 
 }
 
 
+// [GW compat] quick aiming: raise animations fit into the time of aiming, blends into the aiming pose are short
+extern int g_gw_fast_aim;
+static bool s_gw_fast_blend = false;
+static constexpr float GW_FAST_BLEND = 14.f;
+
 float CalcMotionSpeed(const shared_str& anim_name)
 {
 	if (!IsGameTypeSingle() && (anim_name == "anm_show" || anim_name == "anm_hide"))
@@ -527,6 +532,12 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
 
 		Fmatrix& fire_mat								= m_model->LL_GetTransform(m_measures.m_fire_bone);
 		fire_mat.transform_tiny							(fd.vLastFP, m_measures.m_fire_point_offset);
+		if (CWeapon* gw_gun = m_parent_hud_item ? m_parent_hud_item->cast_weapon() : nullptr)
+		{
+			const auto& show = gw_gun->m_gw_mod_show[1];
+			if (show.Ready && show.HasMuzzle && show.Model == m_visual_name)		// [GW compat] the flash comes out of the module
+				m_model->LL_GetBoneInstance(show.Bone).mRenderTransform.transform_tiny(fd.vLastFP, show.Muzzle);
+		}
 		m_item_transform.transform_tiny					(fd.vLastFP);
 
 		fd.vLastFD.set									(m_item_transform.k);
@@ -667,8 +678,13 @@ bool attachable_hud_item::need_renderable()
 
 void attachable_hud_item::render()
 {
+	CWeapon* gw_gun = m_parent_hud_item ? m_parent_hud_item->cast_weapon() : nullptr;
+	if (gw_gun)		// [GW compat] modules are seen on the gun
+		gw_gun->GwModShowMags(true, m_visual_name, m_model);
 	::Render->set_Transform		(&m_item_transform);
 	::Render->add_Visual		(m_model->dcast_RenderVisual(), true);
+	if (gw_gun)
+		gw_gun->GwModShowRender(true, m_model, m_item_transform);
 	debug_draw_firedeps			();
 	m_parent_hud_item->render_hud_mode();
 }
@@ -1029,6 +1045,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, EHudMixType bMi
 	}
 
 	float speed = CalcMotionSpeed(anm_name_b) * anm->m_anim_speed;
+	const bool gw_aim = g_gw_fast_aim && !strncmp(anm_name_b.c_str(), "anm_idle_aim", 12);
 
 	bool need_mix_hands = bMixIn >= EHudMixType::eMixHands;
 
@@ -1037,7 +1054,21 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, EHudMixType bMi
 	u32 ret = 0;
 	if (IsValid(HandsModel, M.mid))
 	{
+		CWeapon* gw_weapon = gw_aim && m_parent_hud_item ? m_parent_hud_item->cast_weapon() : nullptr;
+		if (gw_weapon && (strstr(anm_name_b.c_str(), "aim_start") || strstr(anm_name_b.c_str(), "aim_end")))
+		{
+			const CMotionDef* def = nullptr;
+			const float length = 0.001f * g_player_hud->motion_length(M.mid, def, speed, HandsModel);
+			speed *= clampr(length / gw_weapon->GwAimTime(), 1.f, 10.f);
+		}
+		if (CWeapon* weapon = m_parent_hud_item ? m_parent_hud_item->cast_weapon() : nullptr;
+			weapon && !strncmp(anm_name_b.c_str(), "anm_reload", 10))
+		{
+			speed *= weapon->m_gw_mods.Reload;
+		}
+		s_gw_fast_blend = gw_aim;
 		ret = g_player_hud->anim_play(m_attach_place_idx, M.mid, need_mix_hands, md, speed, kaModel);
+		s_gw_fast_blend = false;
 	}
 	else
 	{
@@ -1357,6 +1388,8 @@ void attachable_hud_item::GetCurrentTargetOffset(weapon_inertion& inertion_param
 	}
 }
 
+extern int g_gw_fast_aim;
+
 void attachable_hud_item::UpdateInertion(u32 delta, CActor* actor)
 {
 	CHudItem* itm = m_parent_hud_item;
@@ -1440,6 +1473,11 @@ void attachable_hud_item::UpdateInertion(u32 delta, CActor* actor)
 	{
 		GetCurrentTargetOffset_aim(current_params, targetpos, targetrot, factor, real);
 		factor = current_params.move_unzoom_factor;
+		if (g_gw_fast_aim)		// [GW compat] steps do not push the sight off the point of aim
+		{
+			targetpos.set(zero_vel);
+			targetrot.set(zero_vel);
+		}
 	}
 	else
 	{
@@ -1460,6 +1498,10 @@ void attachable_hud_item::UpdateInertion(u32 delta, CActor* actor)
 	{
 		speed_rot = current_params.move_speed_rot * factor / 100.0f;
 		speed_pos = current_params.move_speed_pos * factor / 100.0f;
+		if (g_gw_fast_aim && IsZooming)
+		{
+			speed_rot = speed_pos = 0.2f;
+		}
 	}
 	else
 	{
@@ -1805,16 +1847,175 @@ void player_hud::render_item_ui()
 		m_attached_items[1]->render_item_ui();
 }
 
+int g_gw_hand_dump = 0;
+
+void player_hud::UpdateWatches()
+{
+	if (m_watches_bone != BI_NONE)
+	{
+		Fmatrix AttachBone = m_model->dcast_PKinematics()->LL_GetTransform(m_watches_bone);
+		m_watches_transform.mul_43(m_transform, AttachBone);
+		m_watches_attach_offset.setHPB(VPUSH(Fvector(m_watches_rot).mul(PI / 180.0f)));
+		m_watches_attach_offset.c.set(m_watches_pos);
+		m_watches_transform.mulB_43(m_watches_attach_offset);
+
+		{
+			Fmatrix m = Fidentity;
+			m.scale(m_watches_scale, m_watches_scale, m_watches_scale);
+			m_watches_transform.mulB_43(m);
+		}
+	}
+}
+
+// The animations keep the left hand on the handguard. With a grip module on the gun the arm is taken over to the grip;
+// when an animation takes the hand away from its place (reload, bolt, medicine), it goes back to the animation.
+// The pose is that of a gun made with a foregrip: generated/gw_grip_hold.ltx (tools/gen_grip_hold.py)
+void player_hud::GwHoldGrip()
+{
+	SGwHold& hold = m_gw_hold;
+	attachable_hud_item* item = m_attached_items[0];
+	CWeapon* gun = item && !item->m_model_combined && item->m_parent_hud_item ? item->m_parent_hud_item->cast_weapon() : nullptr;
+	IKinematics* hands = m_model ? m_model->dcast_PKinematics() : nullptr;
+	Fmatrix grip;
+	const int kind = gun && hands && pSettings->section_exist("gw_grip_hold") ? gun->GwGripFrame(item->m_model, item->m_item_transform, grip) : 0;
+	if (kind <= 0)
+	{
+		hold.Weight = 0.f;
+		return;
+	}
+	hold.Hold = kind;
+
+	if (hold.Model != hands)
+	{
+		hold.Model = hands;
+		hold.Bones.clear();
+		for (const auto& [name, value] : pSettings->r_section("gw_grip_hold").Data)
+		{
+			SGwHold::SBone bone;
+			bone.Id = hands->LL_BoneID(name);
+			if (bone.Id == BI_NONE)
+				continue;
+			Fmatrix& m = bone.Place;
+			m.identity();
+			sscanf(value.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &m.i.x, &m.i.y, &m.i.z, &m.j.x, &m.j.y, &m.j.z, &m.k.x, &m.k.y, &m.k.z, &m.c.x, &m.c.y, &m.c.z);
+			bone.Done.identity();
+			hold.Bones.push_back(bone);
+		}
+		hold.Hand = hands->LL_BoneID("l_hand");
+		hold.Palm = hands->LL_BoneID("bip01_l_finger2");
+	}
+	if (hold.Hand == BI_NONE || hold.Palm == BI_NONE || hold.Bones.empty())
+		return;
+	if (!memcmp(&hold.Bones[0].Done, &hands->LL_GetBoneInstance(hold.Bones[0].Id).mRenderTransform, sizeof(Fmatrix)))
+		return;		// the bones have not been calculated anew since
+
+	// where the animation has the hand, seen from the grip
+	Fmatrix to_grip, to_hands;
+	to_grip.invert(grip);
+	to_grip.mulB_43(m_transform);
+	to_hands.invert(to_grip);
+	Fvector palm;
+	palm.lerp(hands->LL_GetTransform(hold.Hand).c, hands->LL_GetTransform(hold.Palm).c, 0.5f);
+	to_grip.transform_tiny(palm);
+
+	if (hold.Frame != Device.dwFrame)
+	{
+		hold.Frame = Device.dwFrame;
+		if (hold.Gun != item->m_sect_name)
+		{
+			hold.Gun = item->m_sect_name;
+			hold.Weight = hold.Still = 0.f;
+		}
+		const bool still = gun->GetState() == CHUDState::eIdle && palm.distance_to(hold.Last) < 0.05f * Device.fTimeDelta && Device.fTimeDelta > EPS;
+		hold.Still = still ? hold.Still + Device.fTimeDelta : 0.f;
+		hold.Last = palm;
+		if (hold.Still > 0.25f)
+			hold.Rest[hold.Gun] = palm;
+
+		float want = 0.f;
+		const auto rest = hold.Rest.find(hold.Gun);
+		if (rest != hold.Rest.end() && !m_attached_items[1] && !(m_animator_item && m_animator_item->IsPlaying))
+			want = 1.f - clampr((palm.distance_to(rest->second) - 0.02f) / 0.05f, 0.f, 1.f);
+		const float step = Device.fTimeDelta / 0.18f;
+		hold.Weight += clampr(want - hold.Weight, -step, step);
+		if (g_gw_hand_dump == 2)
+			Msg("[gw_hand] t %u dt %.4f state %u weight %.2f want %.2f hand %.3f %.3f %.3f", Device.dwTimeGlobal, Device.fTimeDelta, gun->GetState(), hold.Weight, want, VPUSH(palm));
+	}
+	if (hold.Weight <= 0.f)
+		return;
+
+	const float w = hold.Weight * hold.Weight * (3.f - 2.f * hold.Weight);
+	for (auto& bone : hold.Bones)
+	{
+		CBoneInstance& b = hands->LL_GetBoneInstance(bone.Id);
+		const Fmatrix old = b.mTransform;
+		Fmatrix now;
+		if (hold.Hold == 1)
+		{
+			Fmatrix to;
+			to.mul_43(to_hands, bone.Place);
+			Fquaternion qa, qb, q;
+			qa.set(old);
+			qb.set(to);
+			q.slerp(qa, qb, w);
+			now.rotation(q);
+			now.c.lerp(old.c, to.c, w);
+		}
+		else
+		{
+			// from below: the same hand, moved along the gun to the grip and down by its height
+			Fvector shift = { 0.f, -0.022f * w, -(palm.z + 0.015f) * w };
+			to_hands.transform_dir(shift);
+			now = old;
+			now.c.add(shift);
+		}
+		Fmatrix delta;
+		delta.invert(old);
+		delta.mulA_43(now);
+		b.mTransform = now;
+		b.mRenderTransform.mulA_43(delta);
+		bone.Done = b.mRenderTransform;
+	}
+	UpdateWatches();
+}
+
+
+// [GW compat] tests: the left arm in the space of the gun, for tools (gw_hand_dump 1)
+static void GwDumpHand(IKinematics* hands, const Fmatrix& hands_xform, attachable_hud_item* item)
+{
+	Fmatrix gun = item->m_item_transform;
+	if (CWeapon* weapon = smart_cast<CWeapon*>(item->m_parent_hud_item))
+		weapon->GwGripFrame(item->m_model, item->m_item_transform, gun);
+	gun.invert();
+	gun.mulB_43(hands_xform);
+	Msg("[gw_hand] gun %s", item->m_sect_name.c_str());
+	for (u16 i = 0; i < hands->LL_BoneCount(); ++i)
+	{
+		const u16 parent = hands->LL_GetData(i).GetParentID();
+		Fmatrix m = hands->LL_GetTransform(i);
+		m.mulA_43(gun);
+		Msg("[gw_hand] %s < %s : %.5f %.5f %.5f  %.5f %.5f %.5f  %.5f %.5f %.5f  %.5f %.5f %.5f", hands->LL_BoneName_dbg(i), parent == BI_NONE ? "-" : hands->LL_BoneName_dbg(parent),
+			VPUSH(m.i), VPUSH(m.j), VPUSH(m.k), VPUSH(m.c));
+	}
+}
+
 void player_hud::render_hud()
 {
 	bool b_r0 = (m_attached_items[0] && m_attached_items[0]->need_renderable());
 	bool b_r1 = (m_attached_items[1] && m_attached_items[1]->need_renderable());
 	bool animatorPlaying = m_animator_item && m_animator_item->IsPlaying;
 
+	if (g_gw_hand_dump == 1 && b_r0 && m_model)
+	{
+		g_gw_hand_dump = 0;
+		GwDumpHand(m_model->dcast_PKinematics(), m_transform, m_attached_items[0]);
+	}
+
 	if ((b_r0 && !m_attached_items[0]->m_model_combined) || b_r1 || animatorPlaying || m_bhands_visible)
 	{
 		if (m_model || animatorPlaying)
 		{
+			GwHoldGrip();
 			::Render->set_Transform(&m_transform);
 			::Render->add_Visual(m_model->dcast_RenderVisual(), true);
 		}
@@ -1999,6 +2200,8 @@ void angle_inertion(Fvector& c_hpb, const Fvector& t_hpb, float speed)
 	c_hpb.x = angle_inertion(c_hpb.x, t_hpb.x, speed, PI, Device.fTimeDelta);
 }
 
+int g_gw_hud_turn = 0;
+
 void player_hud::update(const Fmatrix& cam_trans)
 {
 	if(!m_attached_items[0] && !m_attached_items[1] && !m_animator_item)
@@ -2050,6 +2253,19 @@ void player_hud::update(const Fmatrix& cam_trans)
 		attach_offset.setHPB(VPUSH(Fvector(left_hand_active ? m_attached_items[1]->hands_attach_rot() : attach_rot()).mul(PI / 180.f)));//generate and set Euler angles
 		attach_offset.c.set(left_hand_active ? m_attached_items[1]->hands_attach_pos() : attach_pos());
 		m_transformL.mul_43(trans_2, m_attach_offsetl.set(attach_offset));
+	}
+
+	if (g_gw_hud_turn)		// [GW compat] tests: look at the hands and the gun from the side
+	{
+		Fvector pivot;
+		pivot.mad(cam_trans.c, cam_trans.k, 0.45f).mad(cam_trans.j, -0.12f);
+		Fmatrix turn, back;
+		turn.rotation(cam_trans.j, deg2rad(float(g_gw_hud_turn)));
+		back.translate(-pivot.x, -pivot.y, -pivot.z);
+		turn.mulB_43(back);
+		turn.c.add(pivot).mad(cam_trans.k, 0.3f);
+		m_transform.mulA_43(turn);
+		m_transformL.mulA_43(turn);
 	}
 
 	for (script_layer* anm : m_script_layers)
@@ -2150,22 +2366,7 @@ void player_hud::update(const Fmatrix& cam_trans)
 		m_model->dcast_PKinematics()->CalculateBones(true);
 	}
 
-	{
-		if (m_watches_bone != BI_NONE)
-		{
-			Fmatrix AttachBone = m_model->dcast_PKinematics()->LL_GetTransform(m_watches_bone);
-			m_watches_transform.mul_43(m_transform, AttachBone);
-			m_watches_attach_offset.setHPB(VPUSH(Fvector(m_watches_rot).mul(PI / 180.0f)));
-			m_watches_attach_offset.c.set(m_watches_pos);
-			m_watches_transform.mulB_43(m_watches_attach_offset);
-
-			{
-				Fmatrix m = Fidentity;
-				m.scale(m_watches_scale, m_watches_scale, m_watches_scale);
-				m_watches_transform.mulB_43(m);
-			}
-		}
-	}
+	UpdateWatches();
 
 	if(m_attached_items[0])
 		m_attached_items[0]->update(true);
@@ -2228,8 +2429,21 @@ u32 player_hud::anim_play(u16 part, const MotionID& M, bool bMixIn, const CMotio
 					continue;
 				}
 
+				if (s_gw_fast_blend)
+				{
+					for (u32 n = 0; n < m_model->LL_PartBlendsCount(pid); ++n)
+					{
+						CBlend* old = m_model->LL_PartBlend(pid, n);
+						old->blendFalloff = std::max(old->blendFalloff, GW_FAST_BLEND);
+					}
+				}
+
 				if (CBlend* B = m_model->PlayCycle(pid, M, part == 0 && pid == 0 && attached_item(1) ? true : bMixIn))
 				{
+					if (s_gw_fast_blend)
+					{
+						B->blendAccrue = std::max(B->blendAccrue, GW_FAST_BLEND);
+					}
 					B->speed *= speed;
 				}
 			}
@@ -3186,7 +3400,7 @@ u32 animator_item::anim_play(const shared_str& anm_name_b, bool bMixIn, const CM
 
 	u8 rnd_idx = (u8)Random.randI(anm->m_animations.size());
 	const motion_descr& M = anm->m_animations[rnd_idx];
-	float speed = anm->m_anim_speed;
+	float speed = anm->m_anim_speed * m_gw_speed;
 
 	u32 ret = m_parent->anim_play(0, M.mid, bMixIn, md, speed, nullptr);
 	

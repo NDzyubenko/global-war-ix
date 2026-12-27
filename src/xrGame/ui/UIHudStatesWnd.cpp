@@ -290,6 +290,18 @@ void CUIHudStatesWnd::InitFromXml( CUIXml& xml, const char* path )
 
     m_back_v = UIHelper::CreateStatic(xml, "back_v", this, false);
     m_static_armor = UIHelper::CreateStatic(xml, "static_armor", this, false);
+    HealthValue = UIHelper::CreateStatic(xml, "static_health_value", this, false);
+    ArmorValue = UIHelper::CreateStatic(xml, "static_armor_value", this, false);
+    StanceIcon = UIHelper::CreateStatic(xml, "static_stance", this, false);
+    AmmoName = UIHelper::CreateStatic(xml, "static_ammo_name", this, false);
+    IsWeaponNamed = xr_strcmp(xml.ReadAttrib("static_weapon", 0, "show", ""), "weapon") == 0;
+    if (StanceIcon)
+    {
+        StanceTextures[0] = xml.ReadAttrib("static_stance", 0, "stand", "");
+        StanceTextures[1] = xml.ReadAttrib("static_stance", 0, "crouch", "");
+        StanceTextures[2] = xml.ReadAttrib("static_stance", 0, "prone", "");
+    }
+    HealthShown = ArmorShown = StanceShown = -1;
 
     m_resist_back[ALife::infl_rad]  = UIHelper::CreateStatic( xml, "resist_back_rad", this, false );
     m_resist_back[ALife::infl_fire] = UIHelper::CreateStatic( xml, "resist_back_fire", this, false );
@@ -342,6 +354,7 @@ void CUIHudStatesWnd::InitFromXml( CUIXml& xml, const char* path )
     {
         m_use_adaptive_ammo_widget = true;
         xr_strcpy(m_adaptive_total_separator, xml.ReadAttrib("static_ammo_adaptive", 0, "separator", "/"));
+        m_adaptive_total_gap = xml.ReadAttribFlt("static_ammo_adaptive", 0, "total_gap", -1.f);
         XmlAmmoReserve = xr_strcmp(xml.ReadAttrib("static_ammo_adaptive", 0, "reserve", "rounds"), "mags") == 0 ? EAmmoReserveView::Mags : EAmmoReserveView::Rounds;
         MagsSuffix = xml.ReadAttrib("static_ammo_adaptive", 0, "mags_suffix", "");
         CUIWindow* adaptiveContainer = new CUIWindow();
@@ -561,8 +574,42 @@ void CUIHudStatesWnd::Update()
     ApplyScriptVisibility();
 }
 
+void CUIHudStatesWnd::UpdateStance(CActor* actor)
+{
+    if (!StanceIcon)
+    {
+        return;
+    }
+    const u32 State = actor->mstate_real;
+    const int Stance = (State & mcProne) ? 2 : (State & mcCrouch) ? 1 : 0;
+    if (Stance == StanceShown)
+    {
+        return;
+    }
+    StanceShown = Stance;
+    StanceIcon->Show(StanceTextures[Stance].size() != 0);
+    if (StanceTextures[Stance].size())
+    {
+        StanceIcon->InitTexture(StanceTextures[Stance].c_str());
+    }
+}
+
 void CUIHudStatesWnd::UpdateHealth( CActor* actor )
 {
+    const auto ShowPercent = [](CUIStatic* Wnd, int& Shown, float Value)
+    {
+        const int Percent = iFloor(clampr(Value, 0.f, 1.f) * 100.f + 0.5f);
+        if (Wnd && Percent != Shown)
+        {
+            Shown = Percent;
+            string16 Text;
+            xr_sprintf(Text, "%d", Percent);
+            Wnd->SetText(Text);
+        }
+    };
+    ShowPercent(HealthValue, HealthShown, actor->GetfHealth());
+    UpdateStance(actor);
+
 	if (m_ui_health_bar && !m_ui_health_bar->IsExpressionSystem)
     {
         float cur_health = actor->GetfHealth();
@@ -603,10 +650,15 @@ void CUIHudStatesWnd::UpdateHealth( CActor* actor )
         }
 
         m_ui_armor_bar->SetProgressPos(ArmorSteps.Pos(*m_ui_armor_bar, cur_armor));
+        ShowPercent(ArmorValue, ArmorShown, cur_armor);
     }
 
     CCustomOutfit* outfit = actor->GetOutfit();
     CHelmet* helmet = actor->GetHelmet();
+    if (ArmorValue)
+    {
+        ArmorValue->Show(outfit || helmet);
+    }
     if ((outfit || helmet) && m_static_armor && m_ui_armor_bar)
     {
         m_static_armor->Show(true);
@@ -896,6 +948,10 @@ void CUIHudStatesWnd::HideLegacyAmmoWidgets(bool includeSign)
 
 void CUIHudStatesWnd::HideAdaptiveAmmoWidgets()
 {
+    if (AmmoName)
+    {
+        AmmoName->SetText("");
+    }
     for (CUIStatic* wnd : {m_ui_adaptive_clip, m_ui_adaptive_total})
     {
         if (wnd)
@@ -1138,7 +1194,11 @@ void CUIHudStatesWnd::ShowEquippedItem(CInventoryItem& item, EHudItemKind kind)
     if (m_static_weapon)
     {
         string256 ammoName;
-        if (m_item_info.fire_mode.size())
+        if (IsWeaponNamed)
+        {
+            xr_strcpy(ammoName, item.NameShort());
+        }
+        else if (m_item_info.fire_mode.size())
         {
             xr_sprintf(ammoName, sizeof(ammoName), "%s (%s)", m_item_info.name.c_str(), m_item_info.fire_mode.c_str());
         }
@@ -1147,6 +1207,10 @@ void CUIHudStatesWnd::ShowEquippedItem(CInventoryItem& item, EHudItemKind kind)
             xr_sprintf(ammoName, "%s", m_item_info.name.c_str());
         }
         m_static_weapon->SetText(ammoName);
+    }
+    if (AmmoName && IsWeaponNamed)
+    {
+        AmmoName->SetText(kind == EHudItemKind::Firearm ? m_item_info.name.c_str() : "");
     }
 
     UpdateFireModeWidgets(item);
@@ -1435,6 +1499,15 @@ void CUIHudStatesWnd::SetAdaptiveAmmoText(const SHudAmmoCount& count)
 
     m_ui_adaptive_clip->SetText(clipBuf);
     m_ui_adaptive_clip->Show(true);
+    CGameFont* clipFont = m_ui_adaptive_clip->TextItemControl()->GetFont();
+    if (m_adaptive_total_gap >= 0.f && clipFont)
+    {
+        float clipWidth = clipFont->SizeOf_(clipBuf);
+        UI().ClientToScreenScaledWidth(clipWidth);
+        Fvector2 totalPos = m_ui_adaptive_total->GetWndPos();
+        totalPos.x = m_ui_adaptive_clip->GetWndPos().x + clipWidth + m_adaptive_total_gap;
+        m_ui_adaptive_total->SetWndPos(totalPos);
+    }
     m_ui_adaptive_total->SetText(totalBuf);
     m_ui_adaptive_total->Show(true);
 }

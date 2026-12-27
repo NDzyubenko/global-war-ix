@@ -1,0 +1,201 @@
+-- [GW compat] Territory economy (see configs\misc\gw_territory_economy.ltx).
+-- Points held by the player's faction (smart.owning_faction == sim_brain.actor_faction) pay money every
+-- period, and once a day resource points send supplies and bases send a free squad.
+
+local ini = nil
+local cfg = nil
+local state = { last_income = nil, last_supply = nil }
+
+local function load_cfg()
+	if cfg then return cfg end
+	ini = ini_file("misc\\gw_territory_economy.ltx")
+	local function num(sec, key, def)
+		local v = ini:section_exist(sec) and ini:line_exist(sec, key) and ini:r_float(sec, key)
+		return v or def
+	end
+	cfg = {
+		enabled = not (ini:line_exist("settings", "enabled") and ini:r_bool("settings", "enabled") == false),
+		period = num("settings", "period_hours", 6),
+		supply = num("settings", "supply_hours", 24),
+		max_packs = num("settings", "max_supply_packs", 5),
+		max_recruits = num("settings", "max_recruits", 3),
+		income = {},
+		pack = {
+			medkit = num("supply_pack", "medkit", 1),
+			bandage = num("supply_pack", "bandage", 2),
+			ammo_boxes = num("supply_pack", "ammo_boxes", 2),
+		},
+	}
+	for _, t in ipairs({ "base", "resource", "territory", "camp", "point", "lair" }) do
+		cfg.income[t] = num("income", t, 0)
+	end
+	return cfg
+end
+
+-- held points of the player's faction, by type
+function held_points()
+	local faction = sim_brain and sim_brain.actor_faction
+	local res = { faction = faction, by_type = {}, list = {} }
+	if not faction or not SIMBOARD or not SIMBOARD.smarts then return res end
+	for _, sm in pairs(SIMBOARD.smarts) do
+		local s = sm.smrt
+		if s and s.owning_faction == faction and s.props then
+			local ok, t = pcall(utils.get_smart_type_name, s)
+			if ok and t then
+				res.by_type[t] = (res.by_type[t] or 0) + 1
+				res.list[#res.list + 1] = { smart = s, type = t, squads = sm.squads }
+			end
+		end
+	end
+	return res
+end
+
+-- times are kept as game.time() milliseconds (plain numbers): a CTime stored in the save data came back from
+-- marshal as a broken object and diffSec on it crashed the actor update on load
+local function now_ms()
+	return game.time()
+end
+
+local function hours_since(t)
+	if type(t) ~= "number" then return nil end
+	return (now_ms() - t) / 3600000
+end
+
+local function news(text_id, ...)
+	local faction = sim_brain.actor_faction
+	local ok, icon = pcall(getSenderSmsIcon, faction)
+	utils.news_faction(game.translate_string("st_gw_econ_title"), string.format(game.translate_string(text_id), ...),
+		ok and icon or nil, faction, 0, 12000)
+end
+
+local function pay_income(h)
+	local c = load_cfg()
+	local total = 0
+	for t, n in pairs(h.by_type) do total = total + (c.income[t] or 0) * n end
+	if total <= 0 then return end
+	db.actor:give_money(total)
+	news("st_gw_econ_income", total, h.by_type.base or 0, h.by_type.resource or 0,
+		(h.by_type.territory or 0) + (h.by_type.camp or 0) + (h.by_type.point or 0))
+end
+
+local function actor_ammo_sections()
+	local res, seen = {}, {}
+	for _, slot in ipairs({ 2, 3 }) do
+		local w = db.actor:item_in_slot(slot)
+		if w and IsWeapon(w) then
+			local list = system_ini():r_string_ex(w:section(), "ammo_class")
+			local first = list and list:match("([^,%s]+)")
+			if first and not seen[first] and system_ini():section_exist(first) then
+				seen[first] = true
+				res[#res + 1] = first
+			end
+		end
+	end
+	return res
+end
+
+local function give(sec, n)
+	if n <= 0 or not system_ini():section_exist(sec) then return 0 end
+	for _ = 1, n do
+		alife():create(sec, db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
+	end
+	return n
+end
+
+local function deliver_supplies(h)
+	local c = load_cfg()
+	local packs = math.min(h.by_type.resource or 0, c.max_packs)
+	if packs > 0 then
+		give("medkit", c.pack.medkit * packs)
+		give("bandage", c.pack.bandage * packs)
+		for _, ammo in ipairs(actor_ammo_sections()) do
+			give(ammo, c.pack.ammo_boxes * packs)
+		end
+		news("st_gw_econ_supplies", packs)
+	end
+
+	-- every held base sends one free squad to the held point with the fewest squads
+	local recruits = math.min(h.by_type.base or 0, c.max_recruits)
+	local sent = 0
+	for _ = 1, recruits do
+		local best, best_n = nil, nil
+		for _, p in ipairs(h.list) do
+			if p.type ~= "base" and p.type ~= "lair" then
+				local n = 0
+				for _ in pairs(p.squads or {}) do n = n + 1 end
+				if not best or n < best_n then best, best_n = p.smart, n end
+			end
+		end
+		if best then
+			local ok, sq = pcall(sim_squad.create_squad, best, h.faction, nil, nil, nil, 1)
+			log1(string.format("[gw_econ] recruit squad for %s: %s", best:name(), ok and tostring(sq and sq:name()) or ("error " .. tostring(sq))))
+			if ok and sq then
+				sent = sent + 1
+				best_n = (best_n or 0) + 1
+			end
+		end
+	end
+	if sent > 0 then news("st_gw_econ_recruits", sent) end
+end
+
+local function tick()
+	local c = load_cfg()
+	if not c.enabled or not db.actor or not sim_brain or not sim_brain.actor_faction then return end
+	local now = now_ms()
+	if type(state.last_income) ~= "number" or state.last_income > now then state.last_income = now end
+	if type(state.last_supply) ~= "number" or state.last_supply > now then state.last_supply = now end
+	local hi = hours_since(state.last_income)
+	local hs = hours_since(state.last_supply)
+	if hi < c.period and hs < c.supply then return end
+	local h = held_points()
+	if hi >= c.period then
+		state.last_income = now
+		pay_income(h)
+	end
+	if hs >= c.supply then
+		state.last_supply = now
+		deliver_supplies(h)
+	end
+end
+
+-- for the autotest and for players curious about it: the console can call gw_territory_economy.report()
+function report()
+	local c = load_cfg()
+	local h = held_points()
+	local total = 0
+	for t, n in pairs(h.by_type) do
+		total = total + (c.income[t] or 0) * n
+		log1(string.format("[gw_econ] held %s: %d", t, n))
+	end
+	log1(string.format("[gw_econ] faction %s, income %d per %d h, last income %.1f h ago, last supply %.1f h ago",
+		tostring(h.faction), total, c.period, hours_since(state.last_income) or -1, hours_since(state.last_supply) or -1))
+end
+
+-- autotest: pretend the periods have passed
+function force_tick()
+	local c = load_cfg()
+	state.last_income = nil
+	state.last_supply = nil
+	tick() -- initialises the clocks
+	local h = held_points()
+	pay_income(h)
+	deliver_supplies(h)
+end
+
+local function save_state(m_data)
+	m_data.gw_territory_economy = { last_income = state.last_income, last_supply = state.last_supply }
+end
+
+local function load_state(m_data)
+	local d = m_data.gw_territory_economy
+	if type(d) == "table" then
+		state.last_income = type(d.last_income) == "number" and d.last_income or nil
+		state.last_supply = type(d.last_supply) == "number" and d.last_supply or nil
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update_slow", function() pcall(tick) end, 5000)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

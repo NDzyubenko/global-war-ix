@@ -1,0 +1,70 @@
+-- War core: what each level has and who holds it.
+
+level_information = {} -- level id -> smarts, lair_smarts, base_smarts, camp_smarts, faction_stats, counters
+
+local COUNT_EVERY_S = 800 -- game seconds
+local COUNTERS = { base = "base_count", territory = "territory_count", resource = "resource_count", lair = "lair_count",
+	camp = "camp_count", point = "point_count" }
+local KINDS = { "base", "territory", "resource", "lair", "camp", "point" }
+local counted = {}
+
+local function empty_stats()
+	return { base_count = 0, territory_count = 0, resource_count = 0, lair_count = 0, camp_count = 0, point_count = 0, total_power = 0 }
+end
+
+function build()
+	level_information, counted = {}, {}
+	for _, lvl in ipairs(sim_tables.active_levels) do
+		level_information[lvl] = { smarts = {}, lair_smarts = {}, base_smarts = {}, camp_smarts = {}, faction_stats = {},
+			faction_priority = {}, base_count = 0, resource_count = 0, territory_count = 0, lair_count = 0 }
+	end
+	for _, smart in pairs(SIMBOARD.smarts_by_names) do
+		local s = war_util.smart_info(smart)
+		local l = s and level_information[s.level]
+		if l then
+			l.smarts[#l.smarts + 1] = s.id
+			if s.base then l.base_smarts[#l.base_smarts + 1] = s.id l.base_count = l.base_count + 1
+			elseif s.territory then l.territory_count = l.territory_count + 1 end
+			if s.resource then l.resource_count = l.resource_count + 1 end
+			if s.camp then l.camp_smarts[#l.camp_smarts + 1] = s.id end
+			if s.lair then l.lair_smarts[#l.lair_smarts + 1] = s.id l.lair_count = l.lair_count + 1 end
+			for _, f in ipairs(sim_tables.factions) do
+				local v = tonumber(s.props[f])
+				if v and v > 0 then l.faction_priority[f] = (l.faction_priority[f] or 0) + v end
+			end
+		end
+	end
+end
+
+-- points of every faction on a level
+function count(lvl)
+	local l = level_information[lvl]
+	local stats = { none = empty_stats() }
+	for _, id in ipairs(l.smarts) do
+		local smart = SIMBOARD.smarts[id] and SIMBOARD.smarts[id].smrt
+		local owner = smart and smart.owning_faction
+		if owner then
+			local st = stats[owner]
+			if not st then st = empty_stats() stats[owner] = st end
+			local s = war_util.smart_info(smart)
+			for _, k in ipairs(KINDS) do
+				if s[k] then
+					st[COUNTERS[k]] = st[COUNTERS[k]] + 1
+					st.total_power = st.total_power + (smart.defense_power or 0)
+					break
+				end
+			end
+		end
+	end
+	l.faction_stats = stats
+end
+
+function update(force)
+	local now = war_util.now()
+	for lvl in pairs(level_information) do
+		if force or not counted[lvl] or now:diffSec(counted[lvl]) >= COUNT_EVERY_S then
+			counted[lvl] = now
+			count(lvl)
+		end
+	end
+end

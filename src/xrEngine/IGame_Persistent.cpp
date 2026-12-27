@@ -183,24 +183,50 @@ void IGame_Persistent::OnAssetsChanged()
 namespace
 {
 	xrCriticalSection GWPrefetchLock;
-	xr_deque<xr_string> GWPrefetchQueue;
+	xr_deque<xr_string> GWPrefetchQueue, GWPrefetchUrgent;
 	xr_set<xr_string> GWPrefetchSeen;
+	xr_set<xr_string> GWPrefetchFinished;
 }
 
-void GW_PrefetchVisual(const char* Name)
+void GW_PrefetchVisual(const char* Name, bool Urgent)
 {
 	if (!Name || !Name[0]) return;
 	string_path n; xr_strcpy(n, Name); _strlwr(n);
 	xrCriticalSectionGuard g(GWPrefetchLock);
-	if (GWPrefetchSeen.insert(n).second) GWPrefetchQueue.push_back(n);
+	const bool New = GWPrefetchSeen.insert(n).second;
+	if (Urgent)
+	{
+		// even if it was read before: the file may have been dropped for newer ones
+		if (std::find(GWPrefetchUrgent.begin(), GWPrefetchUrgent.end(), xr_string(n)) == GWPrefetchUrgent.end())
+		{
+			GWPrefetchUrgent.push_back(n);
+			GWPrefetchFinished.erase(n);
+		}
+	}
+	else if (New) GWPrefetchQueue.push_back(n);
 }
 
-bool GW_PrefetchPop(xr_string& Name)
+void GW_PrefetchDone(const xr_string& Name)
 {
 	xrCriticalSectionGuard g(GWPrefetchLock);
-	if (GWPrefetchQueue.empty()) return false;
-	Name = GWPrefetchQueue.front();
-	GWPrefetchQueue.pop_front();
+	GWPrefetchFinished.insert(Name);
+}
+
+bool GW_PrefetchReady(const char* Name)
+{
+	string_path n; xr_strcpy(n, Name); _strlwr(n);
+	xrCriticalSectionGuard g(GWPrefetchLock);
+	return GWPrefetchFinished.count(n) != 0;
+}
+
+bool GW_PrefetchPop(xr_string& Name, bool& Urgent)
+{
+	xrCriticalSectionGuard g(GWPrefetchLock);
+	Urgent = !GWPrefetchUrgent.empty();
+	auto& Queue = GWPrefetchUrgent.empty() ? GWPrefetchQueue : GWPrefetchUrgent;
+	if (Queue.empty()) return false;
+	Name = Queue.front();
+	Queue.pop_front();
 	return true;
 }
 
@@ -208,5 +234,7 @@ void GW_PrefetchReset()
 {
 	xrCriticalSectionGuard g(GWPrefetchLock);
 	GWPrefetchQueue.clear();
+	GWPrefetchUrgent.clear();
 	GWPrefetchSeen.clear();
+	GWPrefetchFinished.clear();
 }

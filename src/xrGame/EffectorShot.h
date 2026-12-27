@@ -37,6 +37,17 @@ protected:
 	// Флаг использования паттерна
 	bool			m_using_pattern; 
 
+	// [GW compat] climb-and-control recoil
+	bool			m_gw = false;
+	bool			m_gw_track = false;			// m_gw_base_* hold the view before the burst
+	bool			m_gw_recovering = false;
+	float			m_gw_base_pitch = 0.f, m_gw_base_yaw = 0.f;
+	float			m_gw_recover = 0.f, m_gw_recover_speed = 0.f;
+	Fvector4		m_gw_punch = { 0.f, 0.f, 0.f, 0.f }, m_gw_punch_vel = { 0.f, 0.f, 0.f, 0.f };	// pitch, yaw, roll, fov
+	float			m_gw_punch_k = 900.f, m_gw_punch_d = 24.f;
+	void			GwShot(CWeapon* weapon);
+	void			GwUpdate(float dt);
+
 	float			m_delta_vert;
 	float			m_delta_horz;
 

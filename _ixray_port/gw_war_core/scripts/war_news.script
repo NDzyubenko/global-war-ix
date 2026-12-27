@@ -1,0 +1,127 @@
+-- War core: radio messages of the player's faction about the war.
+
+local gs = GetString
+local next_send = {}
+local SEND_EVERY_MS = 20000
+
+local RAID_LEVELS = { labx8 = true, jupiter_underground = true, l03u_agr_underground = true, l04u_labx18 = true,
+	l08u_brainlab = true, l10u_bunker = true, l12u_sarcofag = true, l12u_control_monolith = true, l13u_warlab = true }
+local MUTANTS = { snork = "snork", gigant = "gigant", chimera = "chimera", bloodsucker = "blood", burer = "burer",
+	controller = "controller", poltergeist = "poltergeist" }
+
+-- the strings <id>_1, <id>_2 ... as many as there are
+local variants = {}
+local function any(id, from, to)
+	local n = variants[id]
+	if not n then
+		n = 0
+		while gs(id .. "_" .. n + 1) ~= id .. "_" .. n + 1 do n = n + 1 end
+		variants[id] = n
+	end
+	from, to = from or 1, math.min(to or n, n)
+	return from <= to and gs(id .. "_" .. math.random(from, to)) or ""
+end
+
+-- a faction as the one attacked ("we go against ..."); the player's own factions have only their name
+local function whom(faction)
+	local id = "st_gw_whom_" .. faction
+	local s = gs(id)
+	return s ~= id and s or ui_mm_faction_editor.GetName(faction) or faction
+end
+
+local function in_level(name)
+	local id = "st_level_name_s_" .. name
+	local s = gs(id)
+	return s ~= id and s or gs(name)
+end
+
+local function place(obj)
+	return dynamic_news_helper.GetPointDescription(obj) or ""
+end
+
+local function level_of(obj)
+	return war_util.level_name(war_util.level_id(obj))
+end
+
+local function silent()
+	return not db.actor or sim_brain.actor_faction == nil
+end
+
+local function send(sender, text, faction)
+	local t = time_global()
+	if t < (next_send[faction] or 0) then return end
+	next_send[faction] = t + SEND_EVERY_MS
+	utils.news_faction(sender, text, getSenderSmsIcon(faction), faction, 0, 15000)
+	xr_sound.set_sound_play(db.actor:id(), "pda_tips")
+end
+
+local function sender_of(squad)
+	local id = squad:commander_id()
+	local npc = id and alife_object(id)
+	local faction = squad:get_squad_community()
+	return table.concat({ npc and npc.character_name and npc:character_name() or "", gs("st_sim_faction_channel"),
+		ui_mm_faction_editor.GetName(faction) or faction }, ", ")
+end
+
+-- a scout of ours has seen fresh mutants
+function mutant_spawn(mutant, smart)
+	if silent() or war_util.is_night() then return end
+	local about
+	for key, list in pairs(MUTANTS) do
+		if string.find(mutant:name(), key, 1, true) then about = any("st_mutants_" .. list) break end
+	end
+	if not about or about == "" then return end
+	for id in pairs(sim_offline_control.squads_by_level[war_util.level_id(smart)] or {}) do
+		local squad = war_util.squad_by_id(id)
+		if squad and squad:get_squad_community() == sim_brain.actor_faction then
+			return send(sender_of(squad), table.concat({ any("st_mutants_phrase_1"), about, place(mutant),
+				any("st_mutants_phrase_2") }, " "), sim_brain.actor_faction)
+		end
+	end
+end
+
+-- a squad of ours goes to take a point
+function target(squad, smart, goal)
+	if silent() or squad:get_squad_community() ~= sim_brain.actor_faction then return end
+	local owner = goal.owning_faction
+	if not owner or owner == "none" then return end
+	local from = level_of(smart)
+	local text
+	if RAID_LEVELS[from] then
+		text = { gs("st_sim_faction_raid_text_1"), gs(level_of(goal)) .. ",", gs("st_sim_faction_raid_text_2"), gs(smart:name()) }
+	else
+		text = { any("st_sender_" .. sim_brain.actor_faction), any("st_sender2_" .. sim_brain.actor_faction), whom(owner),
+			place(goal), ",", any("st_target_phrase_1"), in_level(from) .. ",",
+			gs("st_sim_faction_raid_text_3"), gs(smart:name()) }
+	end
+	send(sender_of(squad), table.concat(text, " "), sim_brain.actor_faction)
+end
+
+-- a squad of ours is attacked
+function under_attack(attacker, squad)
+	local f1, f2 = attacker:get_squad_community(), squad:get_squad_community()
+	if silent() or f2 ~= sim_brain.actor_faction or f1 == "monster" then return end
+	send(sender_of(squad), table.concat({ any("st_community_" .. f2, 3, 6), any("st_enemy_word"), any("st_community_" .. f1, 1, 2),
+		place(squad) .. "!" }, " "), sim_brain.actor_faction)
+end
+
+-- a point has changed hands: ours was lost, or we took one
+function control(smart, old_owner, new_owner)
+	local ours = sim_brain.actor_faction
+	if silent() or old_owner == new_owner then return end
+	local head
+	if new_owner == ours then
+		head = "st_sim_control_text_3"
+		sim_smart.priorityReset(smart.id)
+	elseif old_owner == ours then
+		head = "st_sim_control_text_1"
+	else
+		return
+	end
+	local mode = util_relations.new_game_relations or axr_main.config:r_value("character_creation", "new_game_relations", "default")
+	if mode == "all_vs_actor" then return end
+	local info = war_util.smart_info(smart)
+	send(gs("st_sim_faction_channel_2") .. " " .. (ui_mm_faction_editor.GetName(ours) or ""), table.concat({ gs(head),
+		gs("st_sim_control_" .. (info and info.type or "lair")), gs(smart:name()), gs("st_sim_control_text_2"),
+		gs(level_of(smart)) }, " "), ours)
+end

@@ -1,0 +1,210 @@
+--[[
+	Conditions and effects of the war for logic, dialog and task files, on top of IX's xr_conditions and xr_effects.
+]]
+
+local function level_of(sim, se) return sim:level_name(game_graph():vertex(se.m_game_vertex_id):level_id()) end
+local function mine() return sim_brain.actor_faction end
+local function relation(a, b) return game_relations.get_factions_community(a, b) end
+local function plain(community)
+	return community and #community > 6 and community:sub(1, 6) == "actor_" and community:sub(7) or community
+end
+
+-- enemy points of the player's level that are in play
+local function points_to_attack(actor)
+	local sim, r = alife(), {}
+	local here = level_of(sim, sim:actor())
+	for _, smart in pairs(SIMBOARD.smarts_by_names) do
+		local rel = smart.owning_faction ~= "none" and (relation(mine(), smart.owning_faction) or -1000)
+		if rel and rel < -500 and level_of(sim, smart) == here
+			and (smart.sim_avail == nil or xr_logic.pick_section_from_condlist(actor, smart, smart.sim_avail) == "true") then
+			r[#r + 1] = smart.id
+		end
+	end
+	return r
+end
+
+-- own squads on ordinary points of other levels
+local function squads_to_supply()
+	local sim, r = alife(), {}
+	local here = level_of(sim, sim:actor())
+	for _, smart in pairs(SIMBOARD.smarts_by_names) do
+		if smart.owning_faction == mine() and level_of(sim, smart) ~= here and not sim_smart.isBase(smart) then
+			for _, squad in pairs(SIMBOARD.smarts[smart.id].squads) do
+				if IsSquad(squad) and squad:get_squad_community() == mine() then r[#r + 1] = squad.id end
+			end
+		end
+	end
+	return r
+end
+
+-------------------------------------------------------------------------------
+-- conditions
+-------------------------------------------------------------------------------
+local SAKHAROV_1 = { af_cristall_flower = 2, af_dummy_battery = 1, af_medusa = 1, af_mincer_meat = 2, af_electra_sparkler = 1,
+	af_baloon = 1, af_gravi = 1, af_eye = 1, af_electra_moonlight = 1 }
+local SAKHAROV_2 = { jup_b1_half_artifact = 2, af_quest_b14_twisted = 2, af_oasis_heart = 1, af_compass = 1 }
+
+local function conditions()
+	local C = xr_conditions
+
+	local function has_all(list)
+		return function()
+			for sec, n in pairs(list) do
+				if not C.actor_has_item_count(db.actor, nil, { sec, n }) then return false end
+			end
+			return true
+		end
+	end
+	local function task_at_start(id)
+		return function()
+			local t = task_manager.get_task_manager().task_info[id]
+			return t ~= nil and t.stage == 0
+		end
+	end
+
+	local count = C.actor_has_item_count
+	C.actor_has_item_count = function(actor, npc, p)
+		actor = actor or db.actor
+		return actor ~= nil and count(actor, npc, p)
+	end
+	C.actor_has_artefacts_for_find_transmutation_artefacts_task = has_all(SAKHAROV_1)
+	C.actor_has_artefacts_for_find_transmutation_artefacts_task_2 = has_all(SAKHAROV_2)
+	C.actor_has_all_artefacts_for_find_transmutation_artefacts_task = task_at_start("yan_stalker_sakharov_find_transmutation_artefacts")
+	C.actor_has_all_artefacts_for_find_transmutation_artefacts_task_2 = task_at_start("yan_stalker_sakharov_find_transmutation_artefacts_2_2")
+	for i = 1, 5 do
+		C["heavy_pockets_functor_" .. i] = function() return has_alife_info("achieved_heavy_pockets_" .. i) end
+	end
+
+	C.sim_was_initialized = function() return sim_brain.initialized end
+	C.chech_actor_faction = function(_, _, p) return p[1] == mine() end
+	C.sameFaction = function(a, b)
+		return sim_brain.initialized and plain(a:character_community()) == plain(b:character_community()) or false
+	end
+	C.npc_same_community_as_actor = function(actor, npc)
+		if not (npc and npc:alive() and db.actor and db.actor:alive()) then return false end
+		local f = npc:character_community()
+		return f == mine() or f == plain(alife():actor():community()) or f == plain((actor or db.actor):character_community())
+	end
+	C.is_npc_explorer = function(_, npc)
+		local name = npc:name()
+		return name ~= nil and name:find("sim_default_" .. npc:community() .. "_explorer", 1, true) ~= nil
+	end
+	C.is_npc_match = function(_, npc, p)
+		local name = npc:name()
+		return name ~= nil and p[1] ~= nil and name:match(p[1]) ~= nil
+	end
+
+	C.has_smart_for_attack = function(actor) return #points_to_attack(actor) > 0 end
+	C.has_squads_for_delivery = function() return #squads_to_supply() > 0 end
+	C.delivery_task_squad_exist = function(_, _, p)
+		local id = db.actor and utils.load_var(db.actor, p[1])
+		return IsSquad(id and alife_object(id))
+	end
+
+	-- the war decides who is whose enemy
+	local function at_war(npc)
+		local r = relation(npc:character_community(), mine())
+		return r == nil or r <= -500
+	end
+	local enemy = C.actor_enemy
+	C.actor_enemy = function(actor, npc) return at_war(npc) and enemy(actor, npc) end
+	C.is_factions_enemies = function(actor, npc, p)
+		if p and p[1] and p[2] then return game_relations.is_factions_enemies(p[1], p[2]) end
+		return at_war(npc) and game_relations.is_factions_enemies(actor:character_community(), npc:character_community())
+	end
+	local near = C.pure_enemy_dist_le
+	C.pure_enemy_dist_le = function(actor, npc, p)
+		return npc:character_community() == mine() or near(actor, npc, p)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- effects
+-------------------------------------------------------------------------------
+local ARTEFACTS = { "af_eye", "af_fire", "af_dummy_glassbeads", "af_fireball", "af_cristall", "af_gravi", "af_night_star",
+	"af_cristall_flower", "af_medusa", "af_vyvert" }
+local WEAPONS = { "wpn_bm16", "wpn_toz34", "wpn_wincheaster1300", "wpn_spas12", "wpn_protecta", "wpn_ak74u_isg", "wpn_mp5",
+	"wpn_ak74", "wpn_abakan_n", "wpn_l85", "wpn_lr300", "wpn_sig550", "wpn_groza", "wpn_val", "wpn_vintorez", "wpn_svu",
+	"wpn_svd", "wpn_rg-6", "wpn_rpg7", "wpn_g36", "wpn_fn2000", "wpn_pkm" }
+
+local function effects()
+	local E = xr_effects
+
+	-- a task whose goal is chosen in the dialog: asking the same person again gives the same goal
+	local last_asked
+	local function chosen(name, valid, choose, describe)
+		E[name] = function(actor, npc, p)
+			local who = inventory_upgrades.victim_id
+			local goal = last_asked and last_asked == who and utils.load_var(db.actor, p[1])
+			last_asked = who
+			if not (goal and valid(goal)) then
+				goal = choose(actor, p)
+				if not goal then return end
+				utils.save_var(db.actor, p[1], goal)
+			end
+			describe(goal)
+		end
+	end
+	local function item(sec) return system_ini():section_exist(sec) end
+	local function item_name(sec) dialogs._FETCH_TEXT = GetString(system_ini():r_string_ex(sec, "inv_name") or "") end
+	local function one_of(list)
+		return function()
+			local t = {}
+			for _, sec in ipairs(list) do if item(sec) then t[#t + 1] = sec end end
+			return t[math.random(#t)]
+		end
+	end
+	chosen("setup_find_artefact_fetch_task", item, one_of(ARTEFACTS), item_name)
+	chosen("setup_weapon_fetch_task", item, one_of(WEAPONS), item_name)
+	chosen("setup_attack_smart_fetch_task", function(id) return IsSmart(alife_object(id)) end, function(actor)
+		local t = points_to_attack(actor or db.actor)
+		return #t > 0 and t[math.random(#t)]
+	end, function(id) dialogs._FETCH_TEXT = GetString(alife_object(id):name()) end)
+	chosen("setup_delivery_items_fetch_task", function(id) return IsSquad(alife_object(id)) end, function(_, p)
+		utils.save_var(db.actor, p[1] .. "_items", "supplies_container_weapons,1")
+		local t = squads_to_supply()
+		return #t > 0 and t[math.random(#t)]
+	end, function(id)
+		local squad = alife_object(id)
+		local lead, smart = alife_object(squad:commander_id()), squad.smart_id and alife_object(squad.smart_id)
+		if lead and lead.character_name then dialogs._FETCH_TEXT = lead:character_name() end
+		if smart and IsSmart(smart) then dialogs._FETCH_THRID_TEXT = GetString(smart:name()) end
+	end)
+
+	-- ammo for the gun the player uses most, or the one in his hands
+	E.reward_ammo_for_actor_weapon = function(_, npc, p)
+		local favourite = xr_statistic.actor_statistic.favorite_weapon_sect
+		local a, b = db.actor:item_in_slot(3), db.actor:item_in_slot(2)
+		local gun = a or b
+		if a and b and favourite and b:section():find(favourite, 1, true) then gun = b end
+		local ammo = gun and alun_utils.parse_list(system_ini(), gun:section(), "ammo_class")
+		dialogs.relocate_item_section(npc, ammo and ammo[1] or "ammo_5.56x45_ss190", "in", p[1])
+	end
+	E.reward_artefact_random_money = function(_, _, p)
+		local af = utils.load_var(db.actor, "yan_stalker_sakharov_task_2_fetch")
+		local cost = af and system_ini():r_float_ex(af, "cost") or 6000
+		dialogs.relocate_money(db.actor, cost + math.random(tonumber(p[1] or 5000), tonumber(p[2] or 8000)), "in")
+	end
+
+	-- monsters are nobody's friends: the relation of a person only
+	for _, name in ipairs({ "actor_friend", "actor_neutral", "actor_enemy" }) do
+		local old = E[name]
+		if old then E[name] = function(actor, npc, ...) if npc and IsStalker(npc) then return old(actor, npc, ...) end end end
+	end
+	-- a dead man keeps silent
+	local play = E.play_sound
+	E.play_sound = function(actor, obj, p)
+		if obj and IsStalker(obj) and not obj:alive() then return end
+		return play(actor, obj, p)
+	end
+	local sleep = E.sleep
+	E.sleep = function(actor, npc)
+		if utils.npc_in_zone(db.actor, "hgr_baza2_sleep_zone") then
+			ui_sleep_dialog.sleep()
+			return give_info("sleep_active")
+		end
+		return sleep(actor, npc)
+	end
+end
+
+function install() conditions() effects() end

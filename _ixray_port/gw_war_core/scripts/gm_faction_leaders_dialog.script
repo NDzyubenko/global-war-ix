@@ -1,0 +1,26 @@
+-- War: buying the leader's place. The xml of a faction calls dlg_init_leader_<faction>.
+
+local COST = 1000000
+
+local function buy(faction)
+	return function(a, b)
+		war_dialog.pay(COST)
+		local outfit = "leader_" .. faction .. "_outfit"
+		if system_ini():section_exist(outfit) then dialogs.relocate_item_section_to_actor(a, b, outfit) end
+		gm_faction_leaders.renameLeader(faction, db.actor_binder.actor_name)
+		utils.news(GetString("st_leader_dead_caption"), GetString("st_leader_actor_buy_leader"))
+		give_info("actor_bought_leader")
+		give_info("actor_leader_" .. faction)
+	end
+end
+
+function on_game_start()
+	for _, f in pairs(sim_tables.factions) do
+		if f ~= "monster" then
+			local s = "st_dialog_laeder_" .. f
+			war_dialog.register("leader_" .. f, { text = s .. "_start", next = { { text = s .. "_start_answer", next = {
+				{ text = s .. "_acept", cond = war_dialog.can_pay(COST), act = buy(f) },
+				{ text = s .. "_cancel" } } } } }, "dlg_init_leader_" .. f)
+		end
+	end
+end

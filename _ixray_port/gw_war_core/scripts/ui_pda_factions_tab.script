@@ -1,0 +1,314 @@
+-- PDA, page "Factions": who is still in the war, strongest first, what they own, and the player's relations with them.
+
+local gs = GetString
+local ROWS = 6
+local BASE_POINTS, RESOURCE_POINTS = 4, 2
+local ZONES = { "base", "resource", "territory", "point", "camp", "lair" }
+local OFFERS = {
+	{ value = -4000, cost = 0 }, { value = -2000, cost = 0 }, { value = -1000, cost = 0 }, { value = -500, cost = 0 },
+	{ value = 500, cost = 50000 }, { value = 1000, cost = 100000 }, { value = 2000, cost = 200000 }, { value = 4000, cost = 400000 },
+}
+local OFFER_DEFAULT = 5
+local WAR = -10000
+local NOBODY = { none = true, trader = true, monster = true }
+
+local ui
+local dirty = true
+leaders = {}		-- faction -> { dead = the leader was killed }, kept in the save
+
+for _, f in ipairs(sim_tables.factions) do
+	if not NOBODY[f] then leaders[f] = { dead = false } end
+end
+
+function get_ui()
+	ui = ui or pda_factions_tab()
+	dirty = true
+	return ui
+end
+
+local function name_of(faction) return ui_mm_faction_editor.GetName(faction) end
+
+-- the factions still in the war, strongest first: { name, points, people, squads }
+function ranking()
+	local list, listed = {}, {}
+	for faction, i in pairs(sim_factions.faction_information) do
+		if not NOBODY[faction] then
+			local people = (i.active_npc or 0) + (i.passive_npc or 0)
+			local points = people + (i.base_count or 0) * BASE_POINTS + (i.resource_count or 0) * RESOURCE_POINTS
+			if points > 0 then
+				list[#list + 1] = { name = faction, points = points + 1, people = people, squads = i.squad_count or 0 }
+				listed[faction] = true
+			end
+		end
+	end
+	-- the war is won: a destroyed faction can be raised again
+	for _, faction in ipairs(gw_faction_switch.leadable_factions()) do
+		if not listed[faction] then list[#list + 1] = { name = faction, points = 0, people = 0, squads = 0 } end
+	end
+	table.sort(list, function(a, b)
+		if a.points ~= b.points then return a.points > b.points end
+		return a.name < b.name
+	end)
+	return list
+end
+
+class "pda_factions_tab" (CUIScriptWnd)
+
+function pda_factions_tab:__init() super()
+	self.page, self.list, self.rows = 1, {}, {}
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("pda_factions.xml")
+	xml:InitFrame("frame1", self)
+	self.btn_next = self:Button(xml, "button_next", self, function() self:Turn(1) end)
+	self.btn_back = self:Button(xml, "button_back", self, function() self:Turn(-1) end)
+	xml:InitFrame("frame2", self)
+	self.line = xml:InitStatic("hr_1", self)
+
+	local bar = xml:InitStatic("relation_bar", self)
+	self.bar = bar
+	self.talks = {
+		xml:InitStatic("relation_bar:relation_text", bar),
+		xml:InitStatic("relation_bar:relation_cost", bar),
+		self:Button(xml, "relation_bar:button_declare_war", bar, self.AskWar),
+		self:Button(xml, "relation_bar:button_change_relation", bar, self.ChangeRelation),
+		xml:InitComboBox("relation_bar:list_relations", bar),
+	}
+	self.cost, self.offers = self.talks[2], self.talks[5]
+	self.offers:SetAutoDelete(true)
+	for i, o in ipairs(OFFERS) do self.offers:AddItem(string.format("%+d", o.value), i) end
+	self.offers:SetCurrentID(OFFER_DEFAULT - 1)
+	self:Register(self.offers, "list_relations")
+	self:AddCallback("list_relations", ui_events.LIST_ITEM_SELECT, function() self:PickOffer(self.offers:CurrentID()) end, self)
+	self:PickOffer(OFFER_DEFAULT)
+	self.btn_lead = self:Button(xml, "relation_bar:button_declare_war", bar, self.AskLead, "button_lead")
+	self.btn_lead:TextControl():SetText(gs("st_gw_lead_faction"))
+	self.btn_lead:SetWndSize(vector2():set(160, self.btn_lead:GetHeight()))
+
+	local area = xml:InitStatic("visible_area", self)
+	self.area = area
+	local scroll = xml:InitScrollView("visible_area:scroll_view", area)
+	self.texts = {}
+	for _, n in ipairs({ "faction_name", "faction_leader", "faction_text" }) do
+		self.texts[n] = xml:InitStatic("visible_area:" .. n, area):TextControl()
+	end
+	for _, n in ipairs({ "faction_statistics", "faction_members", "faction_squads", "faction_power", "faction_relation" }) do
+		self.texts[n] = xml:InitStatic("visible_area:scroll_view:" .. n, scroll):TextControl()
+	end
+	xml:InitStatic("visible_area:hr_2", area)
+	self.zones = xml:InitListBox("visible_area:bases_list", area)
+	self.zones:ShowSelectedItem(true)
+	self:Register(self.zones, "bases_list")
+
+	for i = 1, ROWS do
+		local id = "vkladka_general_" .. i
+		local wnd = self:Button(xml, id, self, function() self:Select(i) end)
+		local icon = xml:InitStatic(id .. ":Static_icon_" .. i, wnd)
+		self.rows[i] = {
+			wnd = wnd,
+			mark = xml:InitStatic(id .. ":selection_" .. i, wnd),
+			name = xml:InitStatic(id .. ":Static_name_" .. i, wnd):TextControl(),
+			people = xml:InitStatic(id .. ":Static_info_" .. i .. "1", wnd):TextControl(),
+			points = xml:InitStatic(id .. ":Static_info_" .. i .. "2", wnd):TextControl(),
+			back = icon,
+			icon = xml:InitStatic(id .. ":Static_icon_" .. i .. ":icon", icon),
+		}
+	end
+	self.box = CUIMessageBoxEx()
+	self:Register(self.box, "msg_box")
+	self:AddCallback("msg_box", ui_events.MESSAGE_BOX_YES_CLICKED, self.OnYes, self)
+	self:Refresh()
+end
+
+function pda_factions_tab:__finalize() ui = nil end
+
+function pda_factions_tab:Button(xml, path, parent, action, id)
+	id = id or path:match("[^:]+$")
+	local b = xml:Init3tButton(path, parent)
+	self:Register(b, id)
+	self:AddCallback(id, ui_events.BUTTON_CLICKED, action, self)
+	return b
+end
+
+function pda_factions_tab:Pages() return math.max(1, math.ceil(#self.list / ROWS)) end
+
+function pda_factions_tab:Turn(by)
+	self.page = (self.page - 1 + by) % self:Pages() + 1
+	self:ShowRows()
+end
+
+function pda_factions_tab:Select(row)
+	local f = self.list[(self.page - 1) * ROWS + row]
+	if not f then return end
+	self.selected = f.name
+	self:ShowRows()
+	self:ShowFaction()
+end
+
+function pda_factions_tab:Refresh()
+	if sim_brain.initialized then
+		local list = ranking()
+		-- nothing is counted yet right after a loading: what is shown stays, and it looks again on the next update
+		if #list > 0 then
+			dirty = false
+			self.list = list
+		end
+	end
+	self.page = math.min(self.page, self:Pages())
+	self:ShowRows()
+	self:ShowFaction()
+end
+
+function pda_factions_tab:ShowRows()
+	local any = #self.list > 0
+	self.line:Show(any)
+	self.btn_next:Show(any)
+	self.btn_back:Show(any)
+	for i, row in ipairs(self.rows) do
+		local n = (self.page - 1) * ROWS + i
+		local f = self.list[n]
+		row.wnd:Show(f ~= nil)
+		if f then
+			row.mark:Show(f.name == self.selected)
+			row.name:SetText(n .. ". " .. name_of(f.name))
+			row.people:SetText(gs("pda_last") .. " " .. f.people)
+			row.points:SetText(gs("pda_points") .. " " .. f.points)
+			if row.faction ~= f.name then
+				row.faction = f.name
+				row.back:InitTexture(ui_mm_faction_editor.GetSmsBg(f.name))
+				row.icon:InitTexture(ui_mm_faction_editor.GetIcon(f.name))
+			end
+		end
+	end
+end
+
+local function leader_text(faction)
+	local dead = leaders[faction] and leaders[faction].dead
+	local name = gm_faction_leaders.getLeaderName(faction) or gs("st_gw_leader_absent")
+	if db.actor_binder and db.actor_binder.leaders == "disabled" then name = "-" end
+	return strformat(gs(dead and "ui_mm_pda_factions_tab_leader_dead" or "ui_mm_pda_factions_tab_leader"), name)
+end
+
+function pda_factions_tab:ShowFaction()
+	local f
+	for _, it in ipairs(self.list) do
+		if it.name == self.selected then f = it break end
+	end
+	self.area:Show(f ~= nil)
+	self.bar:Show(f ~= nil and f.name ~= sim_brain.actor_faction)
+	if not f then return end
+	local t, faction = self.texts, f.name
+	t.faction_name:SetText(name_of(faction))
+	t.faction_leader:SetText(leader_text(faction))
+	t.faction_members:SetText(strformat(gs("ui_mm_pda_factions_tab_members"), f.people))
+	t.faction_squads:SetText(strformat(gs("ui_mm_pda_factions_tab_squads_all"), f.squads))
+	t.faction_power:SetText(strformat(gs("ui_mm_pda_factions_tab_power"), f.points))
+	t.faction_relation:SetText(strformat(gs("ui_mm_pda_factions_tab_relation"),
+		game_relations.get_factions_community(sim_brain.actor_faction, faction)))
+	-- the war is won and the others are gone: leading one of them instead of talks
+	local lead = self:CanLead(faction)
+	self.btn_lead:Show(lead)
+	for _, w in ipairs(self.talks) do w:Show(not lead) end
+	self:ShowZones(faction)
+end
+
+function pda_factions_tab:ShowZones(faction)
+	local zones = {}
+	for _, k in ipairs(ZONES) do zones[k] = {} end
+	for _, b in pairs(SIMBOARD.smarts) do
+		local smart = b.smrt
+		local info = smart and smart.owning_faction == faction and war_util.smart_info(smart)
+		if info and zones[info.type] then
+			table.insert(zones[info.type], string.format("  %s (%s)", gs(smart:name()), gs(war_util.level_name(info.level))))
+		end
+	end
+	self.zones:RemoveAll()
+	for _, k in ipairs(ZONES) do
+		table.sort(zones[k])
+		self.zones:AddTextItem(gs("st_gw_zones_" .. k) .. ":  " .. #zones[k])
+		for _, text in ipairs(zones[k]) do self.zones:AddTextItem(text) end
+	end
+end
+
+------------------------------------------- talks
+
+function pda_factions_tab:PickOffer(i)
+	self.offer = OFFERS[i] or OFFERS[OFFER_DEFAULT]
+	self.cost:TextControl():SetText(strformat(gs("ui_mm_pda_factions_tab_relation_cost"), self.offer.cost))
+end
+
+function pda_factions_tab:CanLead(faction)
+	return faction ~= nil and faction ~= sim_brain.actor_faction and gw_faction_switch.war_over() and gw_faction_switch.can_lead(faction)
+		or false
+end
+
+function pda_factions_tab:Ask(box, text, answer)
+	self.answer = answer
+	self.box:InitMessageBox(box)
+	self.box:SetText(text)
+	self.box:ShowDialog(true)
+end
+
+function pda_factions_tab:OnYes()
+	local answer = self.answer
+	self.answer = nil
+	if answer then answer() end
+	self:Refresh()
+end
+
+-- what the faction thinks of the player: its feelings for his faction and for him as a member
+local function shift(faction, value, absolute)
+	local own = sim_brain.actor_faction
+	local t = util_relations.full_relation_table[faction]
+	for _, key in ipairs({ own, "actor_" .. own }) do
+		if t then t[key] = absolute and value or (t[key] or 0) + value end
+	end
+	game_relations.change_relation(own, faction, value)
+end
+
+function pda_factions_tab:AskWar()
+	local faction = self.selected
+	if not faction or faction == sim_brain.actor_faction then return end
+	self:Ask("message_box_declare_war_confirm", strformat(gs("ui_mm_declare_war_confirm"), name_of(faction)), function()
+		utils.news(gs("st_gw_war_declared"), gs("st_gw_war_declared_text"), name_of(sim_brain.actor_faction), name_of(faction))
+		shift(faction, WAR, true)
+	end)
+end
+
+function pda_factions_tab:ChangeRelation()
+	local faction, offer = self.selected, self.offer
+	if not faction or faction == sim_brain.actor_faction then return end
+	if not actor_has_money(offer.cost) then
+		utils.news(gs("st_gw_relation_change"), gs("st_gw_relation_no_money"))
+		return
+	end
+	if offer.cost > 0 then db.actor:give_money(-offer.cost) end
+	shift(faction, offer.value)
+	utils.news(gs("st_gw_relation_change"), gs("st_gw_relation_changed"), name_of(faction))
+	self:ShowFaction()
+end
+
+function pda_factions_tab:AskLead()
+	local faction = self.selected
+	if not self:CanLead(faction) then return end
+	self:Ask("message_box_yes_no", strformat(gs("st_gw_lead_faction_confirm"), name_of(faction), name_of(sim_brain.actor_faction)),
+		function() gw_faction_switch.lead_faction(faction) end)
+end
+
+function pda_factions_tab:Update()
+	CUIScriptWnd.Update(self)
+	if dirty then self:Refresh() end
+end
+
+------------------------------------------- the game
+
+function on_game_start()
+	RegisterScriptCallback("save_state", function(data) data.leaders = leaders end)
+	RegisterScriptCallback("load_state", function(data)
+		for faction, l in pairs(data.leaders or {}) do leaders[faction] = l end
+		data.leaders = nil
+		-- GW kept a copy of the page itself in the save
+		for _, k in ipairs({ "points", "base", "res", "last", "level", "name" }) do data["start_" .. k] = nil end
+	end)
+	RegisterScriptCallback("on_after_factions_update", function() dirty = true end)
+end

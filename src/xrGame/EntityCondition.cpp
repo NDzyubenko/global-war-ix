@@ -295,6 +295,14 @@ void CEntityCondition::UpdateConditionTime()
 	{
 		if (_cur_time > m_iLastTimeCalled){
 			float x					= float(_cur_time-m_iLastTimeCalled)/1000.0f;
+			// [GW compat] a stall (the end of loading takes 12-15 s) is not lived through: bleeding took it all at once.
+			// Skipped game time (sleep) takes no real time and still counts
+			if (IsGameTypeSingle())
+			{
+				const u32 gap = Device.dwTimeGlobal - m_gw_last_real, usual = m_object->cast_actor() ? 500 : 3000;
+				if (gap > usual)
+					x = std::max(0.f, x - float(gap - usual) / 1000.f * Level().GetGameTimeFactor());
+			}
 			SetConditionDeltaTime	(x);
 
 		}else 
@@ -313,6 +321,7 @@ void CEntityCondition::UpdateConditionTime()
 	}
 
 	m_iLastTimeCalled			= _cur_time;
+	m_gw_last_real				= Device.dwTimeGlobal;
 }
 
 //вычисление параметров с ходом игрового времени

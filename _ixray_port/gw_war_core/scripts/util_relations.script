@@ -1,0 +1,85 @@
+-- War core: relations of the factions chosen on the new game screen.
+
+local HATE, LOVE = -4000, 4000
+
+new_game_relations = nil
+full_relation_table = {}
+firstUpdate = true
+local defaults
+
+local function read_defaults()
+	defaults = {}
+	utils.iterFactionMatx(function(a, b)
+		local r = tonumber(game_relations.get_factions_community(a, b))
+		defaults[a] = defaults[a] or {}
+		defaults[a][b], defaults[a]["actor_" .. b] = r, r
+	end)
+	war_relations.overlay(defaults)
+	full_relation_table = utils.copy_relation_table(defaults)
+end
+
+-- mode -> relation between factions a and b, relation of a to the player of faction b
+local MODES = {
+	all_vs_all = function() return HATE, HATE end,
+	battle_royale = function() return HATE, LOVE end,
+	all_vs_actor = function() return LOVE, HATE end,
+}
+
+function apply_relations()
+	for a, row in pairs(full_relation_table) do
+		for b, value in pairs(row) do
+			if a ~= "monster" and b ~= "monster" then
+				game_relations.set_factions_community_num_save(a, b, value)
+				game_relations.set_factions_community_num_save(b, a, value)
+			end
+		end
+	end
+end
+
+function initialize()
+	relation_registry.reset_relations_to_default()
+	if not defaults then read_defaults() end
+	new_game_relations = new_game_relations or axr_main.config:r_value("character_creation", "new_game_relations", 0, "default")
+	local mode = MODES[new_game_relations]
+	if not mode then
+		local enemy = string.match(new_game_relations, "^all_vs_(.+)")
+		if not enemy or not utils.isValidFactionName(enemy) then return end
+		mode = function(a, b)
+			local r = (a == enemy or b == enemy) and HATE or LOVE
+			return r, r
+		end
+	end
+	utils.iterFactionMatx(function(a, b)
+		local row = full_relation_table[a]
+		row[b], row["actor_" .. b] = mode(a, b)
+		if new_game_relations == "all_vs_actor" then row["actor_" .. a] = HATE end
+	end)
+end
+
+local function actor_on_first_update()
+	if not firstUpdate then return end
+	initialize()
+	apply_relations()
+end
+
+local function save_state(m_data)
+	m_data.new_game_relations = new_game_relations
+	m_data.full_relation_table = full_relation_table
+	m_data.full_relation_table_default = defaults
+	m_data.firstUpdate = false
+end
+
+local function load_state(m_data)
+	if m_data.new_game_relations == nil then return end
+	new_game_relations = m_data.new_game_relations
+	full_relation_table = m_data.full_relation_table or {}
+	defaults = m_data.full_relation_table_default
+	firstUpdate = m_data.firstUpdate
+	m_data.new_game_relations, m_data.full_relation_table, m_data.full_relation_table_default, m_data.firstUpdate = nil, nil, nil, nil
+end
+
+function on_game_start()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+end

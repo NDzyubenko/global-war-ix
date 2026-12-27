@@ -1,0 +1,108 @@
+-- War core: the player takes a free point by standing on it.
+-- manual: pays (or gets) money and a squad appears; slow: a squad comes from the nearest base.
+
+local gs = GetString
+local CAPTURE_MS, CAPTURE_PERK_MS = 25000, 16250
+local PRICE = { base = 3000, camp = 1500, territory = -3000, point = -3000, resource = -1000, lair = -5000 }
+
+capture_time = CAPTURE_MS
+capture_dist = 1500 -- metres squared
+
+local told_no_money, told_no_base = {}, {}
+local has_base = false
+
+local function say(smart, what, ...)
+	local kind = war_util.smart_info(smart).type
+	utils.smart_capture_news(gs("st_smart_capture_title"), strformat(gs("st_smart_capture_" .. what .. "_" .. kind), ...))
+end
+
+local function can_pay(smart, price)
+	if price >= 0 or db.actor:money() >= -price then return true end
+	if not told_no_money[smart.id] then
+		told_no_money[smart.id] = true
+		say(smart, "fast_no_money", gs(smart:name()), -price)
+	end
+	return false
+end
+
+local function can_send_squad(smart, info)
+	local own = sim_factions.faction_information[sim_brain.actor_faction]
+	has_base = has_base or own and own.base_count > 0 or false
+	if not has_base and not info.base then
+		local now = war_util.now()
+		if not told_no_base[smart.id] or now:diffSec(told_no_base[smart.id]) > 200 then
+			told_no_base[smart.id] = now
+			say(smart, "slow_no_bases", gs(smart:name()))
+		end
+		return false
+	end
+	return not sim_smart.already_captured_smarts[smart.id]
+end
+
+local function start(smart)
+	if has_alife_info("achieved_smart_capture") then capture_time = CAPTURE_PERK_MS end
+	smart.manual_capture = time_global() + capture_time
+	say(smart, "start", gs(smart:name()))
+	SendScriptCallback("smart_terrain_on_capture_start", smart)
+end
+
+local function abort(smart)
+	smart.manual_capture = nil
+	say(smart, "abort", gs(smart:name()))
+	SendScriptCallback("smart_terrain_on_capture_aborted", smart)
+end
+
+local function finish_manual(smart, price)
+	say(smart, "fast_finish", gs(smart:name()), math.abs(price))
+	sim_squad.create_squad(smart, sim_brain.actor_faction)
+	db.actor:give_money(price)
+end
+
+local function finish_slow(smart)
+	local ours = sim_brain.actor_faction
+	sim_smart.already_captured_smarts[smart.id] = true
+	if not has_base then
+		has_base = true
+		sim_squad.create_squad(smart, ours)
+		say(smart, "slow_finish_first", gs(smart:name()))
+		return
+	end
+	local base = sim_smart.nearest_base(smart, ours)
+	local squad = base and sim_squad.create_squad(base, ours, smart)
+	if squad then
+		local commander = squad:commander_id() and alife_object(squad:commander_id())
+		say(smart, "slow_finish", gs(smart:name()), commander and commander:character_name() or "", gs(base:name()))
+	end
+end
+
+function smart_terrain_on_update(smart)
+	if not smart.online then
+		if smart.manual_capture then smart.manual_capture = nil end
+		return
+	end
+	local info = war_util.smart_info(smart)
+	if not info or not info.type then return end
+	local near = db.actor:position():distance_to_sqr(smart.position) < capture_dist
+	if not near then told_no_money[smart.id] = nil end
+	if not smart.manual_capture then
+		if not near or (smart.owning_faction or "none") ~= "none" then return end
+	elseif not near then
+		return abort(smart)
+	end
+	if not war_util.opt("enable_capture_" .. info.type, 1, true) then return end
+
+	local manual, price = war_util.opt("enable_manual_capture", 1, true), PRICE[info.type]
+	if manual then
+		if not can_pay(smart, price) then return end
+	elseif not can_send_squad(smart, info) then
+		return
+	end
+	if not smart.manual_capture then return start(smart) end
+
+	SendScriptCallback("smart_terrain_on_capture_progress", smart)
+	if time_global() < smart.manual_capture then return end
+	smart.manual_capture = nil
+	if manual then finish_manual(smart, price) else finish_slow(smart) end
+	SendScriptCallback("smart_terrain_on_capture_finished", smart)
+	xr_statistic.inc_smart()
+end

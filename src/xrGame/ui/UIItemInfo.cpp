@@ -297,7 +297,7 @@ void CUIItemInfo::InitItem(CUICellItem* pCellItem, CInventoryItem* pCompareItem,
 	{
 		UIDesc->SetWidth(BaseDescriptionWidth);
 		float ExtraWidth = 0.0f;
-		if (UIProperties && pInvItem->upgardes().size())
+		if (UIProperties && pInvItem->has_any_upgrades())
 		{
 			const float ContentWidth = UIDesc->GetDesiredChildWidth();
 			UIProperties->SetAvailableWidth(ContentWidth, true);
@@ -432,6 +432,25 @@ void CUIItemInfo::InitItem(CUICellItem* pCellItem, CInventoryItem* pCompareItem,
 			pItem->SetWidth						(UIDesc->GetDesiredChildWidth());
 			pItem->SetTextComplexMode			(true);
 			pItem->SetText((pInvItem->IsUsedPrependDescription() || pInvItem->IsUsedAdditionalDescription()) ? *pInvItem->GetExtendedUnionDescription() : *pInvItem->ItemDescription());
+			if (CWeapon* weapon = pInvItem->cast_weapon())		// [GW compat] installed modules
+			{
+				string2048 text;
+				xr_strcpy(text, pItem->GetText());
+				bool any = false;
+				for (int i = 0; i < eGwModCount; ++i)
+				{
+					const shared_str module = weapon->GwModule(i);
+					if (!module.size())
+						continue;
+					if (!any)
+						xr_strcat(text, g_pStringTable->translate("gw_mod_installed").c_str());
+					any = true;
+					xr_strcat(text, "\\n - ");
+					xr_strcat(text, g_pStringTable->translate(pSettings->r_string(module, "inv_name")).c_str());
+				}
+				if (any)
+					pItem->SetText(text);
+			}
 			pItem->AdjustHeightToText			();
 			UIDesc->AddWindow					(pItem, true);
 		}
@@ -585,7 +604,7 @@ void CUIItemInfo::TryAddOutfitInfo(CInventoryItem& pInvItem, CInventoryItem* pCo
 
 void CUIItemInfo::TryAddUpgradeInfo(CInventoryItem& pInvItem)
 {
-	if (pInvItem.upgardes().size() && UIProperties)
+	if (pInvItem.has_any_upgrades() && UIProperties)
 	{
 		if (!m_b_FitToHeight)
 		{

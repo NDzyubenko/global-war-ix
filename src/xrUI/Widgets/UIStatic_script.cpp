@@ -1,6 +1,9 @@
 #include "stdafx.h"
 #include "UIStatic.h"
 #include "UIAnimatedStatic.h"
+#include "UI3dStatic.h"
+#include "../../Include/xrRender/RenderVisual.h"
+#include "../../Include/xrRender/KinematicsAnimated.h"
 
 #include <luabind/luabind.hpp>
 
@@ -78,6 +81,41 @@ void CUIStatic::script_register(lua_State *L)
 		.def("SetVTextAlignment",	&CUIStatic::SetVTextAlignment)
 		.def("SetTextComplexMode",	&CUIStatic::SetTextComplexMode)
 		.def("GetFont",				&CUIStatic::GetFont)
-		.def("SetTextOffset",		&CUIStatic::SetTextOffset)
+		.def("SetTextOffset",		&CUIStatic::SetTextOffset),
+
+		// a model in the UI: previews of characters in the faction editor
+		class_<CUI3dStatic, CUIStatic>("CUI3dStatic")
+		.def(						constructor<>())
+		.def("SetVisual",			+[](CUI3dStatic* self, const char* name)
+			{
+				string_path file, path;
+				if (!name || !name[0])
+				{
+					self->SetVisual(static_cast<IRenderVisual*>(nullptr));
+					return false;
+				}
+				xr_sprintf(file, strext(name) ? "%s" : "%s.ogf", name);
+				if (!FS.exist(path, "$game_meshes$", file))
+				{
+					self->SetVisual(static_cast<IRenderVisual*>(nullptr));
+					return false;
+				}
+				self->SetVisual(shared_str(name));
+				return self->GetVisual() != nullptr;
+			})
+		.def("PlayCycle",			+[](CUI3dStatic* self, const char* name)
+			{
+				auto* Visual = self->GetVisual();
+				auto* Animated = Visual ? Visual->dcast_PKinematicsAnimated() : nullptr;
+				const MotionID Motion = Animated ? Animated->ID_Cycle_Safe(name) : MotionID();
+				if (!Motion)
+				{
+					return false;
+				}
+				Animated->PlayCycle(Motion, false);
+				return true;
+			})
+		.def("SetHPB",				(void (CUI3dStatic::*)(float, float, float)) &CUI3dStatic::SetHPB)
+		.def("SetScaleFactor",		&CUI3dStatic::SetScaleFactor)
 	];
 }

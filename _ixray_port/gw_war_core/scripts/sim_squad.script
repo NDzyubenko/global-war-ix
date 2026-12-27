@@ -1,0 +1,329 @@
+-- War core: squads: creating, sending, leaders who stay at home, arriving.
+
+followers = {}                   -- squad id -> id of the squad it follows
+leader_spawn_smart_by_squad = {} -- leader squad id -> id of the point it was placed on
+spawn_table = {}                 -- faction -> steps by resources: { need, total, { rank, weight }... }
+
+local LEADER_CHECK_MS = 8000
+local next_leader_check = {}
+
+local function registered(faction)
+	local t = sim_tables.registered_squads
+	if not t[faction] then t[faction] = {} end
+	return t[faction]
+end
+
+local function ignored(squad)
+	return sim_tables.ignore[squad:section_name()]
+end
+
+--------------------------------------------------------------------------------------------- leaders
+function register_leader_home_smart(squad, smart_id)
+	if squad and smart_id and IsLeaderSquad(squad) and not ignored(squad) then leader_spawn_smart_by_squad[squad.id] = smart_id end
+end
+
+function get_leader_home_smart_id(squad)
+	return squad and leader_spawn_smart_by_squad[squad.id]
+end
+
+local function go(squad, target)
+	local id = target.id
+	if followers[squad.id] then squad:reset_follow_logic() end
+	squad.current_action = 0
+	squad.scripted_target = ""
+	squad.current_target_id = id
+	squad.assigned_target_id = id
+	squad.latest_target_id = id
+	squad.registered_in_simultaion = true
+	local list = registered(squad:get_squad_community())
+	list[squad.id] = list[squad.id] or {}
+	list[squad.id].target = id
+	target:on_reach_target(squad)
+	for k in squad:squad_members() do
+		local npc = k.object or k.id and alife_object(k.id)
+		if npc then SIMBOARD:setup_squad_and_group(npc) end
+	end
+end
+
+local function goal(id)
+	local o = id and alife_object(id)
+	return o and (IsSmart(o) or IsSquad(o)) and o or nil
+end
+
+function set_leader_home_target(squad, target_id)
+	local target = goal(target_id)
+	if not target or not IsSquad(squad) or not IsLeaderSquad(squad) or ignored(squad) then return end
+	go(squad, target)
+end
+
+function set_target(squad, target_id)
+	local target = goal(target_id)
+	if not target or not IsSquad(squad) or IsLeaderSquad(squad) or ignored(squad) then return end
+	-- the point the squad was going to is already captured by the player: only drop the order
+	local captured, old = sim_smart.already_captured_smarts, squad.current_target_id
+	if old and captured[old] and old ~= target_id and IsSmart(target) then
+		captured[old] = nil
+		return
+	end
+	go(squad, target)
+end
+
+local function keep_leader_home(squad)
+	local home, t = leader_spawn_smart_by_squad[squad.id], time_global()
+	if not home or squad.sim_combat_manager or t < (next_leader_check[squad.id] or 0) then return end
+	next_leader_check[squad.id] = t + LEADER_CHECK_MS
+	local away
+	if squad.current_action == 0 then away = squad.current_target_id elseif squad.current_action == 1 then away = squad.smart_id end
+	if away and away ~= home then set_leader_home_target(squad, home) end
+end
+
+-- saves made before leaders had a home: take it from the start layout. Also drops squads that are gone
+local function actor_on_first_update()
+	local homes
+	for faction, list in pairs(sim_tables.registered_squads) do
+		for id in pairs(list) do
+			local squad = war_util.squad_by_id(id)
+			if not squad then
+				list[id] = nil
+				leader_spawn_smart_by_squad[id] = nil
+			elseif not leader_spawn_smart_by_squad[id] and war_util.squad_kind(squad).leader then
+				homes = homes or start_homes()
+				leader_spawn_smart_by_squad[id] = homes[faction]
+			end
+		end
+	end
+end
+
+function start_homes()
+	local homes, names, where = {}, SIMBOARD.smarts_by_names, sim_brain.sector()
+	local enemy = string.match(where, "vs_(.*)")
+	if enemy then
+		local a, b = names["warlab_common_consciousness_smart_terrain"], names["pre_military_main"]
+		homes[enemy] = a and a.id
+		local own = axr_main.config:r_value("character_creation", "new_game_faction", 0)
+		if own and b then homes[own] = b.id end
+		return homes
+	end
+	local ini = sim_brain.start_ini(where)
+	ini:section_for_each(function(section)
+		if not names[section] then return end
+		for i = 0, ini:line_count(section) - 1 do
+			local _, sq, value = ini:r_line(section, i, "", "")
+			if string.find(sq or "", "_sim_squad_leader", 1, true) then
+				homes[string.match(value or "", ",%s*([%w_]+)") or "trader"] = names[section].id
+			end
+		end
+	end)
+	return homes
+end
+
+---------------------------------------------------------------------------------------------- update
+local function report_switch(squad, faction)
+	local info = registered(faction)[squad.id]
+	if info and info.lastState ~= squad.online then
+		info.lastState = squad.online
+		SendScriptCallback(squad.online and "squad_on_switched_to_online" or "squad_on_switched_to_offline", squad)
+	end
+end
+
+-- false when the squad is gone
+local function control(squad)
+	squad.__lock = true
+	squad.scripted_target = ""
+	local power = sim_offline_control.ocs_power_table[squad.id]
+	if not power then
+		sim_offline_control.calculate_squad_power(squad)
+		power = sim_offline_control.ocs_power_table[squad.id] or 0
+	end
+	squad.assigned_target_id = squad.assigned_target_id or squad.current_target_id
+	if squad.current_action == 1 and squad.protect then squad.protect = nil end
+	squad.rush_to_target = squad.current_action == 0
+	if squad.online and squad.sim_combat_manager then squad.sim_combat_manager:disband() end
+	if (power <= 0 or squad:npc_count() <= 0) and not squad.sim_combat_manager then
+		remove_squad(squad)
+		return false
+	end
+	return true
+end
+
+local function follow_and_arrive(squad)
+	if not squad.current_target_id and not squad.assigned_target_id and squad.latest_target_id then
+		set_target(squad, squad.latest_target_id)
+	end
+	if not squad.current_action then return end
+
+	local lead_id = followers[squad.id]
+	if lead_id then
+		if not war_util.squad_by_id(lead_id) then
+			squad:reset_follow_logic()
+			squad:setRandomTarget()
+		elseif squad.current_target_id ~= lead_id then
+			set_target(squad, lead_id)
+		end
+	end
+
+	local target = squad.current_target_id and simulation_objects.get_sim_obj_registry().objects[squad.current_target_id]
+	if not target or not IsSmart(target) then return end
+	if squad.smart_id ~= target.id then squad:assign_smart(target, squad.smart_id) end
+	if squad.current_action ~= 0 or squad.combat_target_id then return end
+	if game_relations.is_factions_enemies(target.owning_faction or "none", squad:get_squad_community()) then return end
+	if target:am_i_reached(squad) then
+		target:on_after_reach(squad)
+		squad.current_action = 1
+		squad.arrive_time = game.get_game_time()
+		squad.wait_time = squad:get_squad_community() == sim_tables.HORDE and math.random(7200, 14400) or math.random(10, 60)
+	end
+end
+
+function squad_on_update(squad)
+	local id = squad.id
+	squad = war_util.squad_by_id(id)
+	if not squad or ignored(squad) then return end
+	if war_util.squad_kind(squad).leader then keep_leader_home(squad) end
+	report_switch(squad, squad:get_squad_community())
+	-- fights and garrisons may remove the squad: look it up again after each step
+	sim_offline_control.squad_on_update(squad)
+	squad = war_util.squad_by_id(id)
+	if squad and control(squad) then follow_and_arrive(squad) end
+end
+
+------------------------------------------------------------------------------------ creating, removing
+local rangs		-- the rule chosen when the game was started: a save keeps its own
+local function load_spawn_table(faction)
+	local ini = ini_file(string.format("misc\\faction_squad_spawn_logic\\%s\\%s.ltx", rangs, faction))
+	local steps = {}
+	ini:section_for_each(function(section)
+		local step = { need = 0, ranks = {} }
+		for i = 0, ini:line_count(section) - 1 do
+			local _, key, value = ini:r_line(section, i, "", "")
+			if key == "resource_count" then step.need = tonumber(value) or 0
+			elseif key ~= "attak_squads_coff" then step.ranks[#step.ranks + 1] = { key, tonumber(value) or 0 } end
+		end
+		steps[#steps + 1] = step
+	end)
+	table.sort(steps, function(a, b) return a.need < b.need end)
+	spawn_table[faction] = steps
+end
+
+local function set_rangs(set)
+	if rangs == set then return end
+	rangs = set
+	for _, faction in pairs(sim_tables.factions) do
+		if faction ~= "monster" then load_spawn_table(faction) end
+	end
+end
+
+function get_spawn_section_name(faction)
+	local info = sim_factions.faction_information[faction]
+	local rank
+	if info then
+		local step
+		for _, s in ipairs(spawn_table[faction] or {}) do
+			if info.resource_count >= s.need then step = s end
+		end
+		local dice, sum = math.random(100), 0
+		for _, r in ipairs(step and step.ranks or {}) do
+			sum = sum + r[2]
+			if dice <= sum then rank = r[1] break end
+		end
+	end
+	-- the enemy of a "faction against faction" game gets strong squads while it is small
+	local b = db.actor_binder
+	if info and b and faction == b.sector_faction and string.find(sim_brain.sector(), "vs_", 1, true) then
+		if info.base_count < 30 then rank = "legend" elseif info.base_count < 40 then rank = "master" end
+	end
+	return faction .. "_sim_squad_" .. (rank or "rybech")
+end
+
+-- section: nil = a squad of the faction, by its resources; param 2 = do not disturb until it arrives
+function create_squad(smart, faction, target, section, number, param)
+	if axr_main.alife:r_value("alife", "enable_bound_spawn_squads", 1, true)
+		and not alife():has_enough_ids(axr_main.alife:r_value("alife", "bound_spawn_squads_value", 2, 50)) then
+		return nil
+	end
+	local squad = alun_utils.create_squad(section or get_spawn_section_name(faction), smart:name())
+	if not squad then return nil end
+	if param == 2 then squad.protect = true end
+
+	local community = squad:get_squad_community()
+	if community and community ~= "trader" then
+		local list = registered(community)
+		list[squad.id] = list[squad.id] or {}
+	end
+	if community == "monster" then
+		if math.random(100) > 70 then war_news.mutant_spawn(squad, smart) end
+	elseif target and math.random(100) > 80 then
+		war_news.target(squad, smart, target)
+	end
+	set_target(squad, (target or smart).id)
+	return squad
+end
+
+function remove_squad(squad, now)
+	if not squad or not IsSquad(squad) then return end
+	local id, faction = squad.id, squad:get_squad_community()
+	local list = faction and sim_tables.registered_squads[faction]
+	if list then list[id] = nil end
+	leader_spawn_smart_by_squad[id], next_leader_check[id] = nil, nil
+	if squad.sim_combat_manager then squad.sim_combat_manager:leave(squad) end
+	sim_offline_control.forget(id)
+	squad.registered_in_simultaion = false
+	squad:hide()
+	squad:remove_squad(now)
+end
+
+------------------------------------------------------------------------------------------- callbacks
+local function squad_on_npc_death(squad)
+	if squad.current_target_id and squad:npc_count() == 0 then
+		sim_smart.already_captured_smarts[squad.current_target_id] = nil
+	end
+end
+
+local function squad_on_switched_to_offline(squad)
+	if type(squad.pack_offline_inventory) == "function" then squad:pack_offline_inventory() end
+	if followers[squad.id] and war_util.squad_by_id(followers[squad.id]) then set_target(squad, followers[squad.id]) end
+end
+
+local function squad_on_switched_to_online(squad)
+	if type(squad.unpack_online_inventory) == "function" then squad:unpack_online_inventory() end
+	if followers[squad.id] then set_target(squad, followers[squad.id]) end
+end
+
+-- the commander went offline: squads that follow his squad go where it goes
+local function npc_on_switched_to_offline(npc)
+	if next(followers) == nil then return end
+	local squad = get_object_squad(npc)
+	if not squad or squad:commander_id() ~= npc.id then return end
+	for id, lead_id in pairs(followers) do
+		local f = lead_id == squad.id and war_util.squad_by_id(id)
+		if f and f.m_game_vertex_id ~= squad.m_game_vertex_id and f.current_target_id ~= squad.current_target_id then
+			set_target(f, squad.current_target_id or squad.assigned_target_id)
+			followers[id] = squad.id
+			return
+		end
+	end
+end
+
+local function save_state(m_data)
+	m_data.new_game_rangs = rangs
+	m_data.followers = followers
+	m_data.leader_spawn_smart_by_squad = leader_spawn_smart_by_squad
+end
+
+local function load_state(m_data)
+	set_rangs(m_data.new_game_rangs or rangs)
+	followers = m_data.followers or followers
+	leader_spawn_smart_by_squad = m_data.leader_spawn_smart_by_squad or leader_spawn_smart_by_squad
+	m_data.followers, m_data.leader_spawn_smart_by_squad = nil, nil
+end
+
+function on_game_start()
+	RegisterScriptCallback("squad_on_switched_to_online", squad_on_switched_to_online)
+	RegisterScriptCallback("squad_on_switched_to_offline", squad_on_switched_to_offline)
+	RegisterScriptCallback("npc_on_switched_to_offline", npc_on_switched_to_offline)
+	RegisterScriptCallback("squad_on_npc_death", squad_on_npc_death)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	set_rangs(axr_main.config:r_value("character_creation", "new_game_rangs", 0, "default"))
+end

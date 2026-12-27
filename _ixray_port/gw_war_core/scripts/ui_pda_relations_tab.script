@@ -1,0 +1,326 @@
+-- PDA page "Relations": the table of the main factions and the player's companions with their orders.
+
+local FACTIONS = { "stalker", "dolg", "freedom", "csky", "ecolog", "killer", "army", "bandit", "monolith" }
+local COLUMNS, ROWS = 6, 4
+local REFRESH = 2000
+local P = war_pda_people
+local WHITE = GetARGB(200, 255, 255, 255)
+-- one colour of the mark for each squad of companions
+local SQUAD_COLORS = {
+	GetARGB(255, 255, 255, 255), GetARGB(255, 255, 128, 0), GetARGB(255, 0, 255, 255), GetARGB(255, 0, 255, 128),
+	GetARGB(255, 0, 128, 255), GetARGB(255, 255, 0, 128), GetARGB(255, 128, 255, 0), GetARGB(255, 255, 0, 0),
+	GetARGB(255, 0, 255, 0), GetARGB(255, 0, 0, 255), GetARGB(255, 128, 0, 255)
+}
+local SINGLETON
+
+function get_ui()
+	SINGLETON = SINGLETON or pda_relations_tab()
+	SINGLETON:Reset()
+	return SINGLETON
+end
+
+-- ---------------------------------------------------------------- orders
+-- Every order: text, function of axr_companions, mode. A toggle looks at the companion's info for its text and mode.
+local MOVE, DIST, FIGHT, GATHER, LOOT, STEALTH = "set_companion_squad_move_mode", "set_companion_squad_distance_mode",
+	"set_companion_squad_combat_mode", "set_companion_squad_gather_mode", "set_companion_squad_loot_mode",
+	"set_companion_squad_stealth_mode"
+
+local COMBAT_ORDERS = {
+	{ "st_pda_action_1__2_3_2", FIGHT, 2 }, { "st_pda_action_1__2_3_3", FIGHT, 3 }, { "st_pda_action_1__2_3_4", FIGHT, 1 }
+}
+
+local function orders_for_one(npc)
+	local function toggle(text, fn, info, mode_on, mode_off)
+		local on = npc:has_info(info)
+		return { text .. (on and "_on" or "_off"), fn, on and mode_on or mode_off }
+	end
+	return {
+		{ "st_pda_action_1__2_2", menu = {
+			toggle("st_pda_action_1__2_2_2", MOVE, "npcx_beh_wait", 2, 1),
+			toggle("st_pda_action_1__2_2_3", DIST, "npcx_beh_distance_far", 0, 1) } },
+		{ "st_pda_action_1__2_3", menu = COMBAT_ORDERS },
+		{ "st_pda_action_1__2_4", menu = {
+			toggle("st_pda_action_1__2_4_2", GATHER, "npcx_beh_gather_items", 0, 1),
+			toggle("st_pda_action_1__2_4_3", LOOT, "npcx_beh_loot_corpses", 0, 1) } },
+		toggle("st_pda_action_1__2_5", STEALTH, "npcx_beh_substate_stealth", 0, 1)
+	}
+end
+
+local ORDERS_FOR_ALL = {
+	{ "st_pda_action_1__2_2", menu = {
+		{ "st_pda_action_1__2_2_2_on", MOVE, 2 }, { "st_pda_action_1__2_2_2_off", MOVE, 1 },
+		{ "st_pda_action_1__2_2_3_off", DIST, 1 }, { "st_pda_action_1__2_2_3_on", DIST, 2 } } },
+	{ "st_pda_action_1__2_3", menu = COMBAT_ORDERS },
+	{ "st_pda_action_1__2_4", menu = {
+		{ "st_pda_action_1__2_4_2_off", GATHER, 1 }, { "st_pda_action_1__2_4_2_on", GATHER, 2 },
+		{ "st_pda_action_1__2_4_3_off", LOOT, 1 }, { "st_pda_action_1__2_4_3_on", LOOT, 2 } } },
+	{ "st_pda_action_1__2_5_off", STEALTH, 1 }, { "st_pda_action_1__2_5_on", STEALTH, 2 }
+}
+
+-- give(fn, mode) carries the order out; back opens the menu above
+local function open_menu(wnd, pos, items, give, back)
+	local actions = {}
+	if back then actions["st_pda_action_back"] = back end
+	for _, item in ipairs(items) do
+		if item.menu then
+			actions[item[1]] = function()
+				open_menu(wnd, pos, item.menu, give, function() open_menu(wnd, pos, items, give, back) end)
+			end
+		elseif item.run then
+			actions[item[1]] = item.run
+		else
+			actions[item[1]] = function()
+				give(axr_companions[item[2]], item[3])
+				wnd:Reset()
+			end
+		end
+	end
+	ui_dyn_msg_box.context_menu(wnd, pos, actions)
+end
+
+-- ---------------------------------------------------------------- window
+class "pda_relations_tab" (CUIScriptWnd)
+function pda_relations_tab:__init() super()
+	self.cells = {}
+	self.as_text = true
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("pda_relations.xml")
+	xml:InitFrame("frame", self)
+	xml:InitStatic("center_background", self)
+	self:InitTable(xml)
+
+	self.btn_all = xml:Init3tButton("btn_all", self)
+	self:Register(self.btn_all, "btn_all")
+	self:AddCallback("btn_all", ui_events.BUTTON_CLICKED, self.OnAll, self)
+
+	xml:InitFrame("companion_frame", self)
+	xml:InitStatic("companion_background", self)
+	self.companions = xml:InitListBox("companion_wnd", self)
+	self.companions:SetItemHeight(140)
+	self:Register(self.companions, "list_companion")
+	self:AddCallback("list_companion", ui_events.LIST_ITEM_CLICKED, self.OnCompanion, self)
+	self.auto_chk = xml:InitCheck("auto_check", self)
+	self.auto_chk:SetCheck(false)
+	for row = 1, ROWS do
+		self.companions:AddExistingItem(ui_companion_row(self, row, xml))
+	end
+
+	P.init_hint(self, xml)
+	self.msg_wnd = xml:InitFrame("hint_wnd:background", self)
+	self.msg_wnd:SetAutoDelete(false)
+	self.msg_wnd_text = xml:InitTextWnd("hint_wnd:text", self.msg_wnd)
+	self.msg_wnd_text:SetTextAlignment(2)
+	self.msg_wnd:SetColor(GetARGB(255, 0, 0, 0))
+	self.msg_wnd:Show(false)
+end
+
+function pda_relations_tab:InitTable(xml)
+	self.tab = xml:InitStatic("tab", self)
+	xml:InitStatic("tab:caption", self.tab)
+	self.btn = xml:Init3tButton("btn_to_text", self)
+	self:Register(self.btn, "btn")
+	self:AddCallback("btn", ui_events.BUTTON_CLICKED, self.OnTextOrNumbers, self)
+	local wide = utils.is_widescreen()
+	local x0, dx, dy = wide and 40 or 55, wide and 75 or 90, 35
+	local function put(node, text, x, y)
+		local w = xml:InitTextWnd(node, self.tab)
+		w:SetWndPos(vector2():set(x, y))
+		if text then w:SetText(GetString(text)) end
+		return w
+	end
+	self.relations = {}
+	for k = 0, #FACTIONS do -- row 0 is the player's own faction
+		put("tab:faction", FACTIONS[k] or "st_actor_generic_name", x0, 60 + dy * (k + 1))
+	end
+	for i, faction in ipairs(FACTIONS) do
+		put("tab:faction", faction, x0 + dx * i, 65)
+		self.relations[i] = {}
+		for k = 0, #FACTIONS do
+			self.relations[i][k] = put("tab:cell", nil, x0 + dx * i, 60 + dy * (k + 1))
+		end
+	end
+end
+
+function pda_relations_tab:Update()
+	CUIScriptWnd.Update(self)
+	local now = time_global()
+	if self.auto_chk:GetCheck() and now > (self.next_refresh or 0) then
+		self.next_refresh = now + REFRESH
+		self:FillCompanions()
+	end
+	if self.msg_until and now > self.msg_until then
+		self.msg_until = nil
+		self.msg_wnd:Show(false)
+	end
+	if self.disabled then -- a menu is open above
+		self.hint_wnd:Show(false)
+		return
+	end
+	self.under_cursor = P.update_hint(self, self.cells)
+end
+
+function pda_relations_tab:Reset()
+	for i, faction in ipairs(FACTIONS) do
+		for k = 0, #FACTIONS do
+			local value = relation_registry.community_relation(FACTIONS[k] or db.actor:character_community(), faction)
+			local color, text = P.YELLOW, "st_goodwill_indifferent"
+			if value >= game_relations.FRIENDS then
+				color, text = P.GREEN, "st_goodwill_friendly"
+			elseif value <= game_relations.ENEMIES then
+				color, text = P.RED, "st_goodwill_enemy"
+			end
+			self.relations[i][k]:SetTextColor(color)
+			self.relations[i][k]:SetText(self.as_text and GetString(text) or tostring(value))
+		end
+	end
+	self:FillCompanions()
+end
+
+function pda_relations_tab:FillCompanions()
+	local ids, colors, count = axr_companions.list_actor_squad_by_id(), {}, 0
+	local n = 0
+	for _, id in ipairs(ids) do
+		local se_obj = alife_object(id)
+		if se_obj and IsStalker(nil, se_obj:clsid()) and se_obj:alive() and self.cells[n + 1] then
+			n = n + 1
+			if not colors[se_obj.group_id] then
+				count = count + 1
+				colors[se_obj.group_id] = SQUAD_COLORS[count] or SQUAD_COLORS[1]
+			end
+			self.cells[n]:Fill(se_obj, colors[se_obj.group_id])
+		end
+	end
+	for i = n + 1, #self.cells do self.cells[i]:Fill() end
+end
+
+function pda_relations_tab:OnTextOrNumbers()
+	self.as_text = not self.as_text
+	self.btn:TextControl():SetText(GetString(self.as_text and "pda_table_value_off" or "pda_table_value_on"))
+	self:Reset()
+end
+
+function pda_relations_tab:OnCompanion()
+	local cell = self.cells[self.under_cursor]
+	local id = cell and cell.id
+	local st = id and db.storage[id]
+	local npc, se_obj = st and st.object, id and alife_object(id)
+	if not (npc and se_obj) then return end
+	local squad = se_obj.group_id ~= MAX_COUNT_ID_SIZE and alife_object(se_obj.group_id) or nil
+	open_menu(self, GetCursorPosition(), {
+		{ "st_pda_action_1__1", run = function()
+			if utils.se_obj_load_var(id, se_obj:name(), "companion_cannot_dismiss") then
+				self:SetMsg(GetString("st_pda_cant_trade"), 3)
+			else
+				npc:use(db.actor)
+			end
+		end },
+		{ "st_pda_action_1__2", menu = orders_for_one(npc) }
+	}, function(order, mode) order(mode, npc, squad) end)
+end
+
+function pda_relations_tab:OnAll()
+	open_menu(self, GetCursorPosition(), ORDERS_FOR_ALL, function(order, mode)
+		for _, squad in pairs(axr_companions.companion_squads) do order(mode, nil, squad) end
+	end)
+end
+
+function pda_relations_tab:SetMsg(text, sec)
+	if text == "" then return end
+	self.msg_wnd:Show(true)
+	self.msg_wnd_text:SetText(text)
+	self.msg_wnd_text:AdjustHeightToText()
+	self.msg_wnd_text:SetWndSize(vector2():set(820, self.msg_wnd_text:GetHeight() + 10))
+	self.msg_wnd_text:SetWndPos(vector2():set(0, 20))
+	self.msg_wnd:SetWndSize(vector2():set(820, self.msg_wnd_text:GetHeight() + 44))
+	self.msg_wnd:SetWndPos(vector2():set(0, 80))
+	self.msg_until = time_global() + 1000 * sec
+end
+
+-- ---------------------------------------------------------------- one companion
+local function on_off(on, yes, no)
+	return GetString(on and (yes or "st_pda_mode_on") or (no or "st_pda_mode_off"))
+end
+
+local function companion_hint(se_obj, st)
+	local sim, id, name = alife(), se_obj.id, se_obj:name()
+	local function has(info) return sim:has_info(id, "npcx_beh_" .. info) end
+	-- the point's own logic may forbid it for now
+	local function allowed(part, key)
+		local t = st and st.object and st[part]
+		return not (t and t[key] and xr_logic.pick_section_from_condlist(db.actor, st.object, t[key]) == "false")
+	end
+	local move = has("wait") and "wait" or has("patrol_mode") and "patrol" or "follow"
+	local combat = has("ignore_combat") and (has("ignore_actor_enemies") and "ignore_combat" or "attack_only_actor_combat_enemy")
+		or "attack"
+	local gather, loot = has("gather_items"), has("loot_corpses")
+	local text = "%c[255,255,215,255]" .. se_obj:character_name() .. "%c[default] \\n"
+		.. P.header("st_mm_pda_location", GetString(sim:level_name(game_graph():vertex(se_obj.m_game_vertex_id):level_id())))
+		.. P.header("st_mm_pda_states")
+		.. P.row("st_mm_pda_movement", GetString("st_set_companion_to_" .. move .. "_state"))
+		.. P.row("st_mm_pda_combat", GetString("st_set_companion_to_" .. combat .. "_state"))
+		.. P.row("st_mm_pda_pickup_items", gather and not allowed("gather_items", "gather_items_enabled")
+			and GetString("st_pda_mode_disabled") or on_off(gather))
+		.. P.row("st_mm_pda_loot_corpses", loot and not allowed("corpse_detection", "corpse_detection_enabled")
+			and GetString("st_pda_mode_disabled") or on_off(loot))
+		.. P.row("st_mm_pda_keep_distance", on_off(has("distance_far"), "st_pda_mode_dist_far", "st_pda_mode_dist_near"))
+		.. P.row("st_mm_pda_stealth", on_off(has("substate_stealth")))
+		.. P.row("st_mm_pda_dismissable", on_off(utils.se_obj_load_var(id, name, "companion_cannot_dismiss"),
+			"st_pda_mode_false", "st_pda_mode_true"))
+		.. P.row("st_mm_pda_level_travel", on_off(utils.se_obj_load_var(id, name, "companion_cannot_teleport"),
+			"st_pda_mode_disabled", "st_pda_mode_enabled"))
+	local m_data = alife_storage_manager.get_se_obj_state(se_obj) or {}
+	return text .. P.header("st_mm_pda_statistics")
+		.. P.row("st_mm_pda_stalkers_killed", m_data.stalkers_killed or 0)
+		.. P.row("st_mm_pda_mutants_killed", m_data.mutants_killed or 0)
+		.. P.row("st_mm_pda_artes_found", m_data.artefacts_found or 0)
+end
+
+local function fill_cell(cell, se_obj, color)
+	cell.icon:Show(se_obj ~= nil)
+	cell.mark:Show(se_obj ~= nil)
+	cell.id, cell.hint = nil, nil
+	if not se_obj then
+		for _, t in ipairs(cell.texts) do t:SetText("") end
+		return
+	end
+	local st = db.storage[se_obj.id]
+	local npc = st and st.object
+	cell.id = se_obj.id
+	cell.icon:InitTexture(P.icon(npc and npc:character_icon() or se_obj:character_icon()))
+	cell.name:SetText(P.short_name(se_obj:character_name()))
+	cell.comm:SetText(GetString(se_obj:community()))
+	cell.rank:SetText(GetString("st_rank_" .. ranks.get_se_obj_rank_name(se_obj)) .. " (" .. se_obj:rank() .. ")")
+	cell.dist:SetText(string.format("%s: %.2f", GetString("st_distance_to"), se_obj.position:distance_to(db.actor:position())))
+	local squad = se_obj.group_id ~= MAX_COUNT_ID_SIZE and alife_object(se_obj.group_id)
+	cell.mark:InitTexture(squad and squad:commander_id() == se_obj.id and "ui_minimap_squad_leader" or "ui_minimap_point")
+	cell.mark:SetTextureColor(color)
+	local hp = npc and math.floor(npc.health * 100)
+	cell.health:SetText(hp and hp .. "%" or "")
+	if hp then
+		cell.health:SetTextColor(hp > 70 and GetARGB(200, 0, 255, 0) or hp < 30 and GetARGB(200, 255, 0, 0) or WHITE)
+	end
+	cell.hint = companion_hint(se_obj, st)
+end
+
+class "ui_companion_row" (CUIListBoxItem)
+function ui_companion_row:__init(owner, row, xml) super(owner, row, xml)
+	self:GetTextItem():SetText("")
+	self:SetWndSize(vector2():set(740, 140))
+	local wide = utils.is_widescreen()
+	local font = GetFontLetterica16Russian()
+	local x = wide and 20 or 35
+	for _ = 1, COLUMNS do
+		local cell = { Fill = fill_cell }
+		cell.icon = P.picture(self, "ui\\ui_noise", x, 0, 64, 64)
+		cell.mark = P.picture(self, "ui_minimap_squad_leader", x, 0, wide and 8 or 10, 10)
+		cell.name = P.text(self, GetFontLetterica18Russian(), x, 65, 120, 22)
+		cell.comm = P.text(self, font, x, 90)
+		cell.rank = P.text(self, font, x, 105)
+		cell.health = P.text(self, GetFontSmall(), x + 50, 55, 50, 10)
+		cell.dist = P.text(self, font, x, 120)
+		cell.texts = { cell.name, cell.comm, cell.rank, cell.health, cell.dist }
+		owner.cells[#owner.cells + 1] = cell
+		x = x + (wide and 125 or 155)
+	end
+end

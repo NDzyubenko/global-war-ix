@@ -1,0 +1,72 @@
+-- Achievements of the war, on top of IX's dxr_achievements.
+
+local function stat(key) return tonumber(xr_statistic.actor_statistic[key]) or 0 end
+local function money(n) return function() return db.actor:money() >= n end end
+local function at_least(key, n) return function() return stat(key) >= n end end
+
+-- the richer the player, the more hunters he interests
+local function hunters(list)
+	return function()
+		for faction, wanted in pairs(list) do
+			local t = gm_actor_hunter.wantedTable[faction]
+			local r = game_relations.get_factions_community(faction, sim_brain.actor_faction)
+			if t and wanted > (t.level or 0) and (r == nil or r < 0) then
+				SendScriptCallback("on_change_hanter_level", faction, wanted)
+			end
+		end
+	end
+end
+local FIRST_HUNTERS = { bandit = 3, renegate = 3, varyag = 3, killer = 1 }
+
+-- functor = info portion, number of its text, condition, name in the statistics, money, what else happens
+local LIST = {
+	heavy_pockets_functor_2 = { "achieved_heavy_pockets_2", 16, money(100000), "heavy_pockets_2", icon = "heavy_pockets_2" },
+	heavy_pockets_functor_3 = { "achieved_heavy_pockets_3", 17, money(500000), "heavy_pockets_3", icon = "heavy_pockets_3",
+		more = hunters({ bandit = 1, renegate = 1, varyag = 1 }) },
+	heavy_pockets_functor_4 = { "achieved_heavy_pockets_4", 18, money(5000000), "heavy_pockets_4", icon = "heavy_pockets_4" },
+	heavy_pockets_functor_5 = { "achieved_heavy_pockets_5", 19, money(10000000), "heavy_pockets_5", icon = "heavy_pockets_5" },
+	smart_capture_functor = { "achieved_smart_capture", 20, function() return sim_brain.actor_faction and stat("smart_captured") >= 70 end },
+	buy_leader_functor = { "achieved_buy_leader", 21, function() return has_alife_info("actor_bought_leader") end, "buy_leader" },
+	kill_1_leaders_functor = { "achieved_kill_1_leaders", 22, at_least("killed_leaders", 1), "kill_1_leaders", 10000 },
+	kill_5_leaders_functor = { "achieved_kill_5_leaders", 23, at_least("killed_leaders", 5), "kill_5_leaders", 50000 },
+	kill_10_leaders_functor = { "achieved_kill_10_leaders", 24, at_least("killed_leaders", 10), "kill_10_leaders", 100000 },
+	kill_20_leaders_functor = { "achieved_kill_20_leaders", 25, at_least("killed_leaders", 20), "kill_20_leaders", 150000 },
+	kill_29_leaders_functor = { "achieved_kill_29_leaders", 26, at_least("killed_leaders", 29), "kill_29_leaders", 200000 },
+	mutant_killer_1_functor = { "achieved_mutant_killer_1", 27, at_least("killed_monsters", 100), "mutant_killer_1", 25000 },
+	mutant_killer_2_functor = { "achieved_mutant_killer_2", 28, at_least("killed_monsters", 500), "mutant_killer_2", 150000 },
+	mutant_killer_3_functor = { "achieved_mutant_killer_3", 29, at_least("killed_monsters", 1000), "mutant_killer_3", 300000 },
+}
+
+function install()
+	local m = dxr_achievements
+	for name, a in pairs(LIST) do
+		m[name] = function()
+			if not m.can_unlock() then return false end
+			local info, text, met, key, prize = a[1], a[2], a[3], a[4], a[5]
+			if has_alife_info(info) then return true end
+			if not met() then return false end
+			db.actor:give_info_portion(info)
+			news_manager.send_tip(db.actor, "st_achievement_" .. text .. "_unlock", nil, a.icon or info, nil, nil)
+			if prize then dialogs.relocate_money_to_actor(nil, nil, prize) end
+			if a.more then a.more() end
+			if key then xr_statistic.inc_achievement(key) end
+			return true
+		end
+	end
+
+	local rewards = m.heavy_pockets_rewards
+	m.heavy_pockets_rewards = function(...)
+		rewards(...)
+		hunters(FIRST_HUNTERS)()
+	end
+	local all = m.completionist_requirements
+	m.completionist_requirements = function(...)
+		for _, a in pairs(LIST) do if not has_alife_info(a[1]) then return false end end
+		return all(...)
+	end
+	local count
+	m.get_achievements_available = function()
+		count = count or ini_file("misc\\achievements.ltx"):line_count("achievements")
+		return count
+	end
+end

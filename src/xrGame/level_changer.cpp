@@ -116,6 +116,12 @@ void CLevelChanger::shedule_Update(u32 dt)
 #include "patrol_path_storage.h"
 void CLevelChanger::feel_touch_new	(CObject *tpObject)
 {
+	if (strstr(Core.Params, "-autotest")) // [GW] a test must not change the map: that writes the autosave of the player
+	{
+		Msg("! [autotest] a level changer is touched, ignored");
+		return;
+	}
+
 	if (Device.IsEditorMode())
 	{
 		// FX: Отключаем переходы для PIE
@@ -206,6 +212,9 @@ bool CLevelChanger::feel_touch_contact(CObject* object)
 
 void CLevelChanger::update_actor_invitation()
 {
+	if (strstr(Core.Params, "-autotest"))
+		return;
+
 	if (m_bSilentMode || !condWork)
 	{
 		return;

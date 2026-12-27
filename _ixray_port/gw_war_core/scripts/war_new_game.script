@@ -1,0 +1,123 @@
+-- A new game: what was chosen in ui_mm_faction_select goes through [character_creation] of axr_options into the game.
+-- And the hardcore mode: a death takes a life in every save of that game.
+
+local SECTION = "character_creation"
+local STATE = { "campfire", "conditions" }			-- on/off modes kept in the save as enable_<name>_mode
+local WAR_MODES = { "hegemony", "last_stand" }		-- the same as gw_mode_<name>
+local AMMO_BIG_BOX = 30
+
+function key(name) return "new_game_" .. name end
+
+function read(name, typ, def)
+	local v = axr_main.config:r_value(SECTION, key(name), typ, def)
+	if v == "" then return def end
+	return v
+end
+
+function write(name, value) axr_main.config:w_value(SECTION, key(name), value) end
+
+-- used once
+local function take(name, typ)
+	local v = read(name, typ)
+	write(name)
+	return v
+end
+
+local function apply_modes(state)
+	local hardcore, lives, regen = take("hardcore_mode", 1), take("hardcore_mode_lives", 2), take("hardcore_mode_regenerate", 2)
+	if hardcore then
+		state.uuid = string.format("%s_%d_%f_%d", tostring(GAME_VERSION), math.random(100), math.random(), math.random(1000))
+		state.death_limit = lives or 1
+		state.ironman_life_cycle = regen
+		state.ironman_life_feature = regen and true or nil
+	end
+	for _, m in ipairs(STATE) do
+		if take(m .. "_mode", 1) then state["enable_" .. m .. "_mode"] = true end
+	end
+	state.enable_timer_mode = take("timer_mode", 2) or state.enable_timer_mode
+	for _, m in ipairs(WAR_MODES) do state["gw_mode_" .. m] = take(m .. "_mode", 1) == true end
+	if take("azazel_mode", 1) then azazel_mode.enabled = true end
+end
+
+-- a weapon comes with ammo: two boxes when they are small
+local function give_loadout(list)
+	local ini, sim, a = system_ini(), alife(), db.actor
+	local function give(section)
+		sim:create(section, a:position(), a:level_vertex_id(), a:game_vertex_id(), 0)
+	end
+	for _, section in ipairs(alun_utils.str_explode(list or "", ",")) do
+		if section ~= "" and ini:section_exist(section) then
+			give(section)
+			local ammo = ini:r_string_ex(section, "ammo_class")
+			local slot = ammo and ini:r_float_ex(section, "slot")
+			if slot == 1 or slot == 2 then
+				ammo = alun_utils.str_explode(ammo, ",")[1]
+				for _ = 1, (ini:r_float_ex(ammo, "box_size") or 50) < AMMO_BIG_BOX and 2 or 1 do give(ammo) end
+			end
+		end
+	end
+end
+
+local function apply()
+	local faction = read("faction", 0)
+	if not faction then return end
+	local state, b, se = alife_storage_manager.get_state(), db.actor_binder, alife():actor()
+	-- the choice of a game that never started must not get into a save loaded after it
+	if state.gw_mode_hegemony ~= nil then return end
+	write("faction")
+	apply_modes(state)
+
+	local name = take("character_name", 0)
+	if name then
+		b.actor_name = name:gsub("_", " ")
+		se:set_character_name(b.actor_name)
+	end
+	b.character_icon = b.character_icon or take("icon", 0)
+	b.sector = b.sector or take("sector", 0) or "default"
+	b.sector_faction = b.sector:match("^vs_(.+)$")
+	b.leaders = b.leaders or take("leader", 0) or "default"
+	b.start_money = take("money", 2)
+
+	db.actor:set_character_community("actor_" .. faction, 0, 0)
+	for _, c in pairs(alun_utils.get_communities_list()) do relation_registry.set_community_goodwill(c, 0, 0) end
+	give_loadout(take("loadout", 0))
+	se:set_profile_name("actor_" .. faction)
+	axr_main.config:save()
+end
+
+-------------------------------------------------------------------------------
+-- hardcore: the saves of this game know how many times the player has died
+-------------------------------------------------------------------------------
+function count_death()
+	local uuid = alife_storage_manager.get_state().uuid
+	if not uuid then return end
+	local fs = getFS()
+	local dir = fs:update_path("$game_saves$", "")
+	local list = fs:file_list_open_ex("$game_saves$", bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*.scoc")
+	for i = 0, list:Size() - 1 do
+		local name = list:GetAt(i):NameFull():gsub("%.scoc$", "")
+		local path = dir .. name .. ".scoc"
+		local f = io.open(path, "rb")
+		local data = f and f:read("*all")
+		if f then f:close() end
+		local state = data and data:find(uuid, 1, true) and alife_storage_manager.decode(data) -- only this game's saves are unpacked
+		if state and state.uuid == uuid then
+			state.death_count = (state.death_count or 0) + 1
+			if state.death_count >= (state.death_limit or 3) then
+				ui_load_dialog.delete_save_game(name)
+			else
+				local packed = marshal.encode(state)
+				f = packed and io.open(path, "wb")
+				if f then
+					f:write(packed)
+					f:close()
+				end
+			end
+		end
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("on_game_load", apply)
+	RegisterScriptCallback("actor_on_before_death", count_death)
+end

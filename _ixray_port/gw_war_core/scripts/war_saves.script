@@ -1,0 +1,98 @@
+--[[
+	Script data of a save (.scoc). IX's alife_storage_manager collects and hands it out; this one writes the file:
+	encode, check that it reads back, write aside, keep the previous copy as .bak and only then replace it.
+	A save that cannot be written keeps the old data and says so on screen instead of leaving a broken file.
+]]
+
+local EXT = ".scoc"
+local pending			-- a message for the player once he is in the game
+
+local function log(s, ...) log1("[war] " .. string.format(s, ...)) end
+local function saves_dir() return getFS():update_path("$game_saves$", "") end
+
+local function failed(stage, detail)
+	log("! script data NOT written (%s: %s), the previous copy is kept", stage, tostring(detail))
+	if db.actor then news_manager.send_tip(db.actor, "st_gw_scoc_save_failed", nil, nil, 10000) end
+end
+
+local function write(path, data)
+	local tmp, bak = path .. ".tmp", path .. ".bak"
+	local f, err = io.open(tmp, "wb")
+	if not f then return failed("open", err) end
+	local ok = f:write(data)
+	f:close()
+	f = io.open(tmp, "rb")
+	local size = f and f:seek("end") or 0
+	if f then f:close() end
+	if not ok or size ~= #data then
+		os.remove(tmp)
+		return failed("write", size .. " of " .. #data)
+	end
+	os.remove(bak)
+	os.rename(path, bak)
+	ok, err = os.rename(tmp, path)
+	if not ok then
+		os.rename(bak, path)
+		return failed("rename", err)
+	end
+	return true
+end
+
+local function read(path)
+	local f = io.open(path, "rb")
+	if not f then return nil, "missing" end
+	local raw = f:read("*all")
+	f:close()
+	if not raw or raw == "" then return nil, "empty" end
+	local ok, t = pcall(marshal.decode, raw)
+	if not (ok and type(t) == "table") then return nil, "corrupt" end
+	return t
+end
+
+-- IX encodes the table right before it opens the file: the file it is given is ours
+function encode_and_write(fname, m_data)
+	local ok, data = pcall(marshal.encode, m_data)
+	if not (ok and data and data ~= "") then return failed("encode", data) end
+	local back, why = pcall(marshal.decode, data)
+	if not back or type(why) ~= "table" then return failed("verify", why) end
+	local dir = saves_dir()
+	lfs.mkdir(dir)
+	if write(dir .. fname:sub(1, -6):lower() .. EXT, data) then log("script data written: %d bytes", #data) end
+end
+
+function read_and_decode(fname)
+	local path = fname:sub(1, -6) .. EXT
+	local t, why = read(path)
+	if t then return t end
+	local bak, why_bak = read(path .. ".bak")
+	if bak then
+		log("! %s: %s, loaded the backup copy", path, why)
+		pending = "st_gw_scoc_backup_used"
+		return bak
+	end
+	log("! %s: %s (backup: %s), the war state of this save is lost", path, why, why_bak)
+	pending = "st_gw_scoc_missing"
+end
+
+function delete(filename)
+	local dir = saves_dir()
+	for _, tail in ipairs({ "", ".bak", ".tmp" }) do
+		os.remove(dir .. filename:lower() .. EXT .. tail)
+		os.remove(dir .. filename .. EXT .. tail)
+	end
+end
+
+function install()
+	local old = ui_load_dialog.delete_save_game
+	ui_load_dialog.delete_save_game = function(filename)
+		old(filename)
+		delete(filename)
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", function()
+		if pending then news_manager.send_tip(db.actor, pending, nil, nil, 15000) end
+		pending = nil
+	end)
+end

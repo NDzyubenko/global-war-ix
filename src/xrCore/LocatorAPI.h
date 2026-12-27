@@ -9,6 +9,9 @@ class XRCORE_API CStreamReader;
 class XRCORE_API CReaderGuarded;
 class XRCORE_API CWriterGuarded;
 
+XRCORE_API void GW_WarmFilesBegin();
+struct SGWLooseFile { xr_string Name, Real; u32 Size; s64 Modif; };
+XRCORE_API void GW_ListLooseFiles(const char* Ext, xr_vector<SGWLooseFile>& Out);
 class XRCORE_API CLocatorAPI  
 {
 	friend class FS_Path;
@@ -16,6 +19,8 @@ class XRCORE_API CLocatorAPI
 	using PathMap = xr_map<const char*, FS_Path*, pred_str>;
 	using PathPairIt = PathMap::iterator;
 
+	friend void GW_WarmFilesBegin();
+	friend void GW_ListLooseFiles(const char* Ext, xr_vector<SGWLooseFile>& Out);
 public:
 	struct file
 	{
@@ -260,3 +265,11 @@ public:
 	ICF IWriter* operator->() const { return Writer; }
 	ICF operator bool() const { return Writer; }
 };
+
+// [GW] files read ahead by a background thread (Data from xr_alloc), see LocatorAPI.cpp
+XRCORE_API void GW_FileKeep(const char* Name, void* Data, size_t Size);
+XRCORE_API IReader* GW_FileTake(const char* Name);
+XRCORE_API bool GW_FileWanted(const char* Name);
+XRCORE_API void GW_FilesDrop();
+XRCORE_API void GW_WarmFilesBegin();	// opens all loose files once in the background
+XRCORE_API void GW_WarmFilesEnd();

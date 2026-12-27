@@ -1,0 +1,40 @@
+# GW scripts and configs left out of the clean build (IX has its own, or not part of the war).
+# Regex on the path relative to gamedata, case-insensitive.
+^scripts\\ssfx_.*\.script$
+^scripts\\(mask_hud|ui_hitmark|outfit_marauder|flashlight|quickdraw)\.script$
+^scripts\\(lootmoney|taunts|jam|ajam|sound_on_belt_item_use|npc_death_sound)\.script$
+^scripts\\(squad_debug_log|ui_main_menu_debug|command_registry|check_bip01_spine)\.script$
+^scripts\\(ui_mm_opt_optimizations|ui_mm_opt_interface|ui_mm_opt_weather|ui_mm_opt_night)\.script$
+^configs\\localization\.ltx$
+# UI forms with no war content: IX's own (GW edits are only layout/fonts, no nodes its scripts use)
+^configs\\ui\\(af_params|booster_params|inventory_upgrade|talk|ui_sleep_dialog|pda_tasks|pda_logs|maingame_pda_msg)(_16)?\.xml$
+^configs\\ui\\(ui_slot_hud|ui_detector_artefact|ui_keybinding|ui_mp_admin_menu|ui_enemy_health|ui_itm_main|ui_numpad_wnd|ui_scenes_dlg|motion_icon)\.xml$
+# weather and environment are visuals: IX's (GW has no weather of its own, only changed values)
+^configs\\environment\\
+^configs\\weathers\\
+# the war core is written anew: gw_war_core -> layer 06_war_core (same script names = same functions for the rest)
+^scripts\\(sim_brain|sim_squad|sim_smart|sim_levels|sim_factions|sim_offline_control|sim_offline_to_online|sim_combat_manager|sim_garrison_pack|sim_smart_capture|gm_find_tardets_for_smarts|sim_squad_leader_faction|util_relations|release_ids_manager)\.script$
+# part 2: leaders, orders, hunters, armament, news, dialogs. dialogs_axr_companion and dialogs_escape: IX's own are used
+^scripts\\(gm_faction_leaders|gm_faction_leaders_events_after_dead|gm_faction_leaders_dialog|gm_reward|gm_orders|gm_actor_hunter|gm_armament|dialogs_actor_hunter|dialogs_buy_squads|dialogs_spawn_trader_on_smart|dialogs_explorer|dialogs_common_logic|dialogs_escape|dialogs_axr_companion|dialogs_yantar_transmutation|dialogs_yantar_transmutation_tasks|yantar_transmutation_recipes|pda_pda_flagger|zone_new|zone_news_main|zone_surge_news)\.script$
+# part 3: IX's own base scripts; what the war needs on top is in gw_war_core (war_base, war_utils, war_events)
+^scripts\\(_g|axr_main|utils|alun_utils|db)\.script$
+# IX's versions, the war's additions are in war_hooks (safe_release_manager: own, in gw_war_core)
+^scripts\\(bind_heli|mob_home|mob_jump|ph_minigun|se_actor|se_monster|smart_names|ui_sr_teleport|xrs_dyn_music|dialog_manager|cover_manager|heli_move)\.script$
+^scripts\\(sleep_dep|spawn_nimble_items|xr_box|xr_reach_task|xr_zones_sound|axr_fight_from_cover|class_registrator|heli_combat|ui_enemy_health|xr_wounded|sr_monster|bind_monster)\.script$
+^scripts\\(m_mines|phantom_manager|trade_manager|xr_dialogs|axr_turn_on_campfire|ui_pda_encyclopedia_tab|bind_trader|heli_alife|ph_code|se_heli|axr_dynamic_spawn|ui_numpad)\.script$
+^scripts\\(mob_trade|sim_objects|se_item|axr_trade_manager|state_mgr_animstate|task_manager|ui_mutant_loot|state_mgr_movement|fast_travel|xr_abuse|dialogs_jupiter|dialogs_zaton)\.script$
+^scripts\\(xr_combat|axr_task_manager|xrs_kill_wounded|axr_beh|axr_keybind|stalker_generic|ui_itm_backpack|sr_camp|modules|release_body_manager|se_stalker|dynamic_news_helper)\.script$
+^scripts\\(task_status_functor|news_manager|simulation_objects|actor_menu|post_combat_idle|ui_sleep_dialog|closecaption|ui_itm_repair|ph_car|bind_stalker_ext|sound_theme|safe_release_manager)\.script$
+^scripts\\(axr_companions|axr_radio_in_heli|coc_treasure_manager|death_manager|debug_cmd_list|dialogs|dynamic_news_manager|inventory_upgrades|itms_manager|level_input|level_weathers|pda|psi_storm_manager|sim_board|slot_hud|surge_manager|task_functor|ui_save_dialog|ui_wpn_params|xr_corpse_detection|xr_gulag|xr_meet|xr_statistic|xrs_debug_tools)\.script$
+# fighters, relations, conditions, saves: the war's part is in war_people, war_relations, war_logic, war_achievements, war_saves
+^scripts\\(xr_motivator|xr_logic|state_mgr|axr_npc_vs_heli|xr_combat_ignore|xr_gather_items|alife_storage_manager|xr_danger|gulag_general|xr_conditions|xr_effects|game_relations|bind_stalker|smart_terrain|sim_squad_scripted|dxr_achievements|ui_load_dialog|actor_menu_inventory)\.script$
+# menus, options, rebirth mode, two pages of the PDA: war_menu, azazel_mode, axr_main_options, ui_pda_*_tab in gw_war_core;
+# the debug window and the options pages are IX's, ui_mm_faction_select is in gw_ixray_compat
+^scripts\\(azazel_mode|ui_pda_contacts_tab|ui_pda_relations_tab|ui_main_menu|axr_main_options|ui_debug_main|ui_mm_faction_select|ui_mm_opt_controls|ui_mm_opt_gameplay|ui_mm_opt_main|ui_mm_opt_sound|ui_mm_opt_video|xr_actions|xr_check_covers|util_generate_spawn_locations)\.script$
+^configs\\ui\\(ui_debug_main|ui_mm_main_debug)(_16)?\.xml$
+# part 4: hard modes, patches, money, plates, capture bars, companions' menu, radio, rebirth window, tables -> war_* and radio_player in gw_war_core
+^scripts\\(SW_patch|config_enemyshow|config_fact|gw_location_pack_data|ironman_manager|money|plastin_degradation|savegame_conditions|savegame_timer|sim_script_to_text|sim_tables|time|trx_radio|trx_radio_options|trx_text_input_full|ui_mm_faction_select_mode_wnd|ui_mm_faction_select_wnd|ui_pda_factions_tab|ui_mm_opt_(alife|capturing|events|mutants)|ui_addon_azazel_faction_chooser|ui_addon_companion_quick_menu|ui_dyn_msg_box|ui_mm_opt_radio|ui_pda_radio_tab|ui_smart_capture_info|ui_smart_show_info|utf8_utils)\.script$
+# the faction editor: ui_mm_faction_editor, war_faction_data, war_faction_editor(_popups), war_faction_people in gw_war_core
+^scripts\\(ui_mm_faction_editor|sim_tables_faction_names)\.script$
+^scripts\\gw_faction_editor\\
+^configs\\ui\\ui_mm_faction_editor(_16)?\.xml$

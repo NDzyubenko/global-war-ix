@@ -674,6 +674,16 @@ static class cl_affects : public RHIShaderConstant::Setup
 	}
 } binder_affects;
 
+// [GW compat] reticle the player picked for reflex sights
+static class cl_gw_reticle : public RHIShaderConstant::Setup
+{
+	virtual void setup(RHIShaderConstant* C)
+	{
+		const Fvector4& R = RDEVICE.hudViewportData.GwReticle;
+		RCache.set_c(C, R.x, R.y, R.z, R.w);
+	}
+} binder_gw_reticle;
+
 static class cl_actor_params : public RHIShaderConstant::Setup
 {
 	virtual void setup(RHIShaderConstant* C)
@@ -899,6 +909,7 @@ void	CBlender_Compile::SetMapping()
 	r_Constant("ScopePostprocessActive", &g_ScopePostprocessBinding);
 	r_Constant("m_zoom_deviation", &binder_m_zoom_deviation);
 	r_Constant("m_affects", &binder_affects);
+	r_Constant("gw_reticle", &binder_gw_reticle);
 	r_Constant("m_actor_params", &binder_actor_states);
 	r_Constant("m_timearrow", &binder_m_timearrow);
 	r_Constant("m_timearrow2", &binder_m_timearrow2);

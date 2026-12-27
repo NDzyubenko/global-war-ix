@@ -874,6 +874,7 @@ bool CWeaponMagazinedWGrenade::Attach(PIItem pIItem, bool b_send_event)
 		{
 			Detach(*GetSilencerName(), true);
 		}
+		GwModDetach(GwModule(eGwModGrip).c_str(), true);
 
 		m_flagsAddOnState |= CSE_ALifeItemWeapon::eWeaponAddonGrenadeLauncher;
 
@@ -892,6 +893,7 @@ bool CWeaponMagazinedWGrenade::Attach(PIItem pIItem, bool b_send_event)
 		UpdateAddonsVisibility();
 		UpdateHUDAddonsVisibility();
 		ProcessScope();
+		GwSyncAddons();
 
 		if (GetState() == eIdle)
 		{
@@ -925,6 +927,7 @@ bool CWeaponMagazinedWGrenade::Detach(const char* item_section_name, bool b_spaw
 		UpdateAddonsVisibility();
 		UpdateHUDAddonsVisibility();
 		ProcessScope();
+		GwSyncAddons();
 
 		if (GetState() == eIdle)
 		{

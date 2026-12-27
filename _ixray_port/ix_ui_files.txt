@@ -1,0 +1,5 @@
+# IX UI files that replace GW's (wildcards allowed in the file name), relative to IX gamedata(_coc)
+# options menu: IX's whole, GW's war settings go behind the "Global War" button (gen_ix_options.py)
+scripts\ui_mm_opt_*.script
+configs\ui\ui_mm_opt.xml
+configs\ui\ui_mm_opt_16.xml

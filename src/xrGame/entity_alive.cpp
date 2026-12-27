@@ -326,6 +326,12 @@ void CEntityAlive::Hit(SHit* pHDS)
 	SHit HDS = *pHDS;
 	if (m_gw_hit_factor != 1.f)
 		HDS.power *= m_gw_hit_factor;
+	if (!m_gw_hit_type_factor.empty())
+	{
+		auto it = m_gw_hit_type_factor.find(int(HDS.hit_type));
+		if (it != m_gw_hit_type_factor.end())
+			HDS.power *= it->second;
+	}
 	m_lastHitBoneID = HDS.boneID;
 	m_lastHitWhoID = HDS.who ? HDS.who->ID() : ALife::_OBJECT_ID(-1);
 	//-------------------------------------------------------------------

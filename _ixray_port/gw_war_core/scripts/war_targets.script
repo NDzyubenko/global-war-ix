@@ -1,0 +1,137 @@
+-- War core: which enemy or free point a base picks as its next target.
+-- A point costs (distance^2 / weight), the cheapest wins. `near` weights count on the same level,
+-- `far` weights always. Cross-level points get CROSS_BONUS and every third place in the queue.
+
+local CROSS_BONUS = 30
+local FAR = { base = 15, free_base = 5, resource = 10, target = 7, point = 5, territory = 3, camp = 3, lair = 1 }
+
+local function rank(base, free_base, resource, point, target, camp, territory, lair)
+	return { near = { base = base, free_base = free_base, resource = resource, point = point, target = target,
+		camp = camp, territory = territory, lair = lair }, far = FAR }
+end
+
+local TACTICS = {
+	default     = rank(450, 440, 400, 390, 350, 210, 200, 180),
+	proffi      = rank(450, 210, 400, 390, 350, 210, 200, 180),
+	novice      = rank(150, 300, 120, 300, 200, 120, 120, 40),
+	experienced = rank(300, 250, 300, 320, 300, 170, 180, 120),
+	veteran     = rank(650, 250, 650, 300, 350, 220, 220, 180),
+	master      = rank(900, 350, 900, 450, 400, 300, 300, 220),
+	legend      = rank(1300, 500, 1100, 900, 600, 600, 600, 400),
+	aggressive  = rank(500, 500, 500, 500, 500, 500, 500, 500),
+	defense     = rank(1500, 500, 1200, 500, 500, 500, 500, 500),
+	economy     = rank(1000, 0, 1400, 390, 350, 210, 200, 180),
+}
+TACTICS.novice.same_level_only = true
+TACTICS.aggressive.far = { base = 45, free_base = 45, resource = 45, target = 45, point = 45, territory = 45, camp = 45, lair = 45 }
+TACTICS.defense.far = { base = 1500, free_base = 45, resource = 1200, target = 45, point = 45, territory = 45, camp = 45, lair = 45 }
+TACTICS.defense.own_points = true
+TACTICS.economy.near.free = 210
+TACTICS.economy.far = { base = 800, resource = 1000, free = 5, target = 7, point = 5, territory = 3, camp = 3, lair = 1 }
+
+local function weight(w, info, free, targets_us)
+	local p = 0
+	if info.base then p = p + w.base + (free and w.free_base or 0) end
+	if info.resource then p = p + w.resource end
+	if info.point then p = p + w.point end
+	if info.camp then p = p + w.camp end
+	if info.territory then p = p + w.territory end
+	if info.lair then p = p + w.lair end
+	if free and w.free then p = p + w.free end
+	if targets_us then p = p + w.target end
+	return p
+end
+
+function behavior(faction)
+	local t = db.actor_binder and db.actor_binder.faction_tactics
+	return t and t[faction] or war_util.opt("behavior_" .. faction, 0, "proffi")
+end
+
+-- weight of `other` for a base, without the cross-level bonus
+function score(tactic, from, to, faction, owner, targets_us)
+	local same = from.level == to.level
+	if tactic.same_level_only and not same then return 0 end
+	local free = owner == "none"
+	local own = tonumber(to.props[faction]) or 0
+	local p = weight(tactic.far, to, free, targets_us) + own
+	if same then p = p + weight(tactic.near, to, free, targets_us) + own end
+	return p
+end
+
+function tactic_of(name)
+	return TACTICS[name] or TACTICS.proffi
+end
+
+local known_near, known_far, relations = {}, {}, {}
+
+-- the best point that is not a target of this base yet (id) or nil
+function pick(smart)
+	local from = war_util.smart_info(smart)
+	local info = from and sim_levels.level_information[from.level]
+	if not info then return nil end
+	local faction = smart.owning_faction or "none"
+	local name = behavior(faction)
+	if name == "passive" then return nil end
+	local tactic = tactic_of(name)
+	local current = smart.target_smarts or {}
+	local board = SIMBOARD.smarts
+	local n_near, n_far = 0, 0
+	local near_id, near_cost, far_id, far_cost
+	for k in pairs(relations) do relations[k] = nil end
+
+	local function scan(list, same)
+		for i = 1, #list do
+			local b = board[list[i]]
+			local other = b and b.smrt
+			local to = other and war_util.smart_info(other)
+			if to then
+				local owner = other.owning_faction or "none"
+				local wanted
+				if tactic.own_points then
+					wanted = owner == faction
+				elseif owner == "none" then
+					wanted = true
+				else
+					local r = relations[owner]
+					if r == nil then
+						r = war_util.relation(faction, owner) or 0
+						relations[owner] = r
+					end
+					wanted = r < 0
+				end
+				if wanted then
+					local t = other.target_smarts
+					local p = score(tactic, from, to, faction, owner, t and t[from.id])
+					if p > 0 and not sim_smart.smart_has_live_leader(other) then
+						if not same then p = p * CROSS_BONUS end
+						local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
+						local cost = (dx * dx + dy * dy + dz * dz) / p * (0.3 + math.random() * 0.7)
+						if current[to.id] then
+							if same then n_near = n_near + 1 known_near[n_near] = cost
+							else n_far = n_far + 1 known_far[n_far] = cost end
+						elseif same then
+							if not near_cost or cost < near_cost then near_id, near_cost = to.id, cost end
+						elseif not far_cost or cost < far_cost then
+							far_id, far_cost = to.id, cost
+						end
+					end
+				end
+			end
+		end
+	end
+
+	scan(info.smarts, true)
+	if not war_util.opt("enable_arena_mode", 1, false) then
+		for lvl in pairs(sim_tables.level_links[from.level] or {}) do
+			local l = sim_levels.level_information[lvl]
+			if l then scan(l.smarts, false) end
+		end
+	end
+
+	if not near_id or not far_id then return near_id or far_id end
+	-- places both would take in the queue "two near, one far", counting the targets it already has
+	local near_place, far_place = 1, 1
+	for i = 1, n_near do if known_near[i] < near_cost then near_place = near_place + 1 end end
+	for i = 1, n_far do if known_far[i] < far_cost then far_place = far_place + 1 end end
+	return near_place <= far_place * 2 and near_id or far_id
+end

@@ -1,0 +1,25 @@
+; [GW compat] Territory economy: points held by the player's faction pay the player.
+; Every period_hours of game time: money for each held point by type.
+; Every supply_hours: a supply package (medkits, bandages, ammo for the player's weapons) per held resource
+; point, and every base the faction holds sends one free squad to the faction's emptiest held point.
+
+[settings]
+enabled          = true
+period_hours     = 6
+supply_hours     = 24
+max_supply_packs = 5
+max_recruits     = 2
+
+; balance: a squad costs 30000 in GW; a large empire earns roughly one squad a day
+[income]
+base      = 400
+resource  = 300
+territory = 80
+camp      = 50
+point     = 50
+lair      = 0
+
+[supply_pack]
+medkit        = 1
+bandage       = 2
+ammo_boxes    = 2

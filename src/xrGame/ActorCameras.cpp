@@ -108,6 +108,9 @@ float CActor::CameraHeight()
 {
 	static bool m_disable_collision_shift = EngineExternal().ShadowOfChernobylMode();
 
+	if (mstate_real & mcProne) // [GW] the lying box can't be as low as the eyes
+		return m_gw_prone_camera;
+
 	Fvector						R;
 	character_physics_support()->movement()->Box().getsize		(R);
 	return						m_fCamHeightFactor*( R.y - (m_disable_collision_shift ? 0.f : cammera_into_collision_shift) );
@@ -351,8 +354,8 @@ void	CActor::cam_Lookout	( const Fmatrix &xform, float camera_height )
 				if ( test_point( pt, mat, ext, this  ) )
 				{
 					da			= PI/1000.f;
-					if (!fis_zero(r_torso.roll))
-						da		*= r_torso.roll/ std::abs(r_torso.roll);
+					if (alpha < 0.f)
+						da		= -da;
 					float angle = 0.f;
 					for (; std::abs(angle)< std::abs(alpha); angle+=da)
 					{
@@ -465,17 +468,30 @@ void CActor::cam_Update(float dt, float fFOV)
 	float camera_h = CameraHeight();
 	CorrectActorCameraHeight(camera_h);
 
-	// Alex ADD: smooth crouch
-	static const float HeightInterpolationSpeed = 8.0f;
-
-	if (CurrentHeight < 0.0f)
+	// [GW] a stance change takes a fixed short time and has no tail
+	const float target_h = CameraHeight();
+	if (CurrentHeight < 0.0f || m_gw_cam_to < 0.f)
 	{
-		CurrentHeight = CameraHeight();
+		CurrentHeight = m_gw_cam_from = m_gw_cam_to = target_h;
+		m_gw_cam_t = 1.f;
+		m_gw_cam_prone = (mstate_real & mcProne) != 0;
 	}
-
-	if (CurrentHeight != CameraHeight())
+	if (!fsimilar(m_gw_cam_to, target_h, 0.001f))
 	{
-		CurrentHeight = (CurrentHeight * (1.0f - HeightInterpolationSpeed * dt)) + (CameraHeight() * HeightInterpolationSpeed * dt);
+		const bool prone = (mstate_real & mcProne) != 0;
+		m_gw_cam_time = (prone || m_gw_cam_prone) ? m_gw_prone_time : m_gw_crouch_time;
+		m_gw_cam_prone = prone;
+		m_gw_cam_from = CurrentHeight;
+		m_gw_cam_to = target_h;
+		m_gw_cam_t = 0.f;
+	}
+	if (m_gw_cam_t < 1.f)
+	{
+		m_gw_cam_t = std::min(1.f, m_gw_cam_t + dt / std::max(m_gw_cam_time, 0.01f));
+		const float t = m_gw_cam_t;
+		// crouch: quick start; lying: soft at both ends
+		const float k = m_gw_cam_time > 0.25f ? t * t * (3.f - 2.f * t) : 1.f - (1.f - t) * (1.f - t);
+		CurrentHeight = m_gw_cam_from + (m_gw_cam_to - m_gw_cam_from) * k;
 	}
 
 	camera_h = CurrentHeight;
@@ -524,6 +540,7 @@ void CActor::cam_Update(float dt, float fFOV)
 	}
 
 	xform.transform_tiny(CamPivot);
+	const bool gw_parkour = GwParkourCamera(CamPivot, dangle);
 	fFOV = UpdateCameraFocus(CamPivot, fFOV, dt);
 
 	if (Level().CurrentEntity() == this)
@@ -534,7 +551,7 @@ void CActor::cam_Update(float dt, float fFOV)
 
 	if (Level().CurrentEntity() == this)
 	{
-		if(!psActorFlags.test(AF_NO_CLIP))
+		if(!psActorFlags.test(AF_NO_CLIP) && !gw_parkour)
 		{
 			collide_camera(*cam_Active(), Device.fViewportNear, this);
 		}

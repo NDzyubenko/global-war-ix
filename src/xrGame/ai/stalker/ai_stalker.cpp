@@ -129,9 +129,16 @@ void CAI_Stalker::reinit			()
 	if (g_Alive())
 	{
 		//загрузка спецевической звуковой схемы для сталкера согласно m_SpecificCharacter
-		sound().sound_prefix			( //SpecificCharacter().sound_voice_prefix());
-			READ_IF_EXISTS(pSettings, r_string, cNameSect().c_str(), "voice_prefix", SpecificCharacter().sound_voice_prefix())
-		);
+		shared_str voice = READ_IF_EXISTS(pSettings, r_string, cNameSect().c_str(), "voice_prefix", SpecificCharacter().sound_voice_prefix());
+		// [GW compat] a voice chosen for the faction
+		luabind::functor<const char*> faction_voice;
+		if (ai().script_engine().functor("war_faction_people.voice", faction_voice))
+		{
+			const char* chosen = faction_voice(u32(ID()));
+			if (chosen && chosen[0])
+				voice = chosen;
+		}
+		sound().sound_prefix			(voice);
 		
 		LoadSounds						(*cNameSect());
 	}

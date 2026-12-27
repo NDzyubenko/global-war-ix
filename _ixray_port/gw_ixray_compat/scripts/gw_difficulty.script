@@ -1,0 +1,54 @@
+-- [GW compat] Difficulty levels (player's design):
+--   Novice  : as before
+--   Stalker : actor takes +50% damage, faction leaders have +75% health
+--   Veteran : actor takes +100% damage, faction leaders have +150% health
+--   Master  : actor takes +150% damage, faction leaders have +200% health
+-- The actor's damage is in configs/creatures/actor.ltx (actor_immunities_gd_*, patched by assemble_clean.ps1).
+-- Health of people: everybody has 2 to 4 times the usual health, by rank; leaders twice, on top of the bonus above
+-- (their outfits stop most of the hit already). A man takes 1/health of every hit (engine: set_hit_damage_factor).
+-- Applied to everybody online, follows a change of rank or difficulty.
+
+local LEADER_HEALTH = { [0] = 0, [1] = 0.75, [2] = 1.5, [3] = 2.0 }
+local HEALTH = { novice = 2, trainee = 2.25, experienced = 2.5, professional = 2.75, veteran = 3, expert = 3.25, master = 3.5, legend = 4 }
+local LEADER = 2
+local next_check = 0
+
+function leader_factor(diff)
+	return 1 / LEADER / (1 + (LEADER_HEALTH[diff or level.get_game_difficulty()] or 0))
+end
+
+local function is_leader(obj)
+	local sec = obj:section()
+	return sec and string.match(sec, "^sim_default_.+_leader") ~= nil
+end
+
+local function toughen(obj, for_leaders)
+	local lead = is_leader(obj)
+	local k = lead and for_leaders or 1 / (HEALTH[ranks.get_obj_rank_name(obj)] or 2)
+	if math.abs(obj:get_hit_damage_factor() - k) > 0.0001 then obj:set_hit_damage_factor(k) end
+	return lead
+end
+
+-- returns how many leaders are online
+function update_leaders()
+	if not (db.OnlineStalkers and db.actor) then return 0 end
+	local k = leader_factor()
+	local n = 0
+	for i = 1, #db.OnlineStalkers do
+		local obj = level.object_by_id(db.OnlineStalkers[i])
+		if obj and obj.set_hit_damage_factor and obj:alive() and toughen(obj, k) then n = n + 1 end
+	end
+	return n
+end
+
+local function actor_on_update()
+	local t = time_global()
+	if t < next_check then return end
+	next_check = t + 2000
+	update_leaders()
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("npc_on_net_spawn", function(npc) toughen(npc, leader_factor()) end)
+end

@@ -376,6 +376,12 @@ bool CUIActorMenuBase::highlight_addons_for_weapon(PIItem weapon_item, CUICellIt
 		return false;
 	}
 
+	if (gw_mods::SlotOf(item->object().cNameSect().c_str()) >= 0 && weapon_item->CanAttach(item))		// [GW compat]
+	{
+		ci->m_select_armament = true;
+		return true;
+	}
+
 	CScope* pScope = item->cast_addon_scope();
 	if (pScope && weapon_item->CanAttach(item))
 	{
@@ -408,7 +414,8 @@ void CUIActorMenuBase::highlight_weapons_for_addon(PIItem addon_item, CUIDragDro
 	CSilencer* pSilencer = addon_item->cast_addon_silencer();
 	CGrenadeLauncher* pGrenadeLauncher = addon_item->cast_addon_grenade_launcher();
 
-	if (!pScope && !pSilencer && !pGrenadeLauncher)
+	const bool is_module = gw_mods::SlotOf(addon_item->object().cNameSect().c_str()) >= 0;		// [GW compat]
+	if (!pScope && !pSilencer && !pGrenadeLauncher && !is_module)
 	{
 		return;
 	}
@@ -426,6 +433,12 @@ void CUIActorMenuBase::highlight_weapons_for_addon(PIItem addon_item, CUIDragDro
 		CWeapon* weapon = item->cast_weapon();
 		if (!weapon)
 		{
+			continue;
+		}
+
+		if (is_module && weapon->CanAttach(addon_item))
+		{
+			ci->m_select_armament = true;
 			continue;
 		}
 

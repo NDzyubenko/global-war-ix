@@ -1206,9 +1206,167 @@ void CLocatorAPI::check_cached_files	(LPSTR fname, const u32 &fname_size, const 
 	xr_strcpy		(fname,fname_size,fname_in_cache);
 }
 
+// [GW] The virus scanner checks every file at its first opening after the computer starts: 4 ms each on the user's PC, up to
+// 100 for a big one, against 0.04 later. The game has 80000 loose files and opens them on the main thread when something new
+// shows up. All of them are opened once in the background, while the main menu is on.
+namespace
+{
+	std::atomic<bool> GWWarmStop{ false };
+	xr_vector<std::thread> GWWarmThreads;
+	xr_vector<xr_string> GWWarmNames;
+	std::atomic<u32> GWWarmNext{ 0 }, GWWarmLeft{ 0 };
+	CTimer GWWarmTimer;
+
+	void GWWarmLoop()
+	{
+#ifdef IXR_WINDOWS
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		while (!GWWarmStop)
+		{
+			const u32 i = GWWarmNext++;
+			if (i >= GWWarmNames.size())
+				break;
+			HANDLE H = CreateFileW(Platform::ANSI_TO_TCHAR_U8(GWWarmNames[i].c_str()), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+			if (H != INVALID_HANDLE_VALUE)
+				CloseHandle(H);
+		}
+		if (0 == --GWWarmLeft && !GWWarmStop)
+			Msg("~ [GW] %u files opened ahead in %u ms", (u32)GWWarmNames.size(), GWWarmTimer.GetElapsed_ms());
+#endif
+	}
+}
+
+void GW_WarmFilesBegin()
+{
+	if (!GWWarmThreads.empty() || strstr(GetCommandLineA(), "-gw_no_warm"))
+		return;
+	// what appears during play first, the scenery of the levels is mostly read by the loading itself
+	static const char* const Order[] = { "\\sounds\\characters_voice", "\\actors\\", "\\act\\", "\\weapons", "\\wpn", "\\meshes\\", "\\anims\\", "\\sounds\\", "\\configs\\", "\\scripts\\", "\\textures\\" };
+	xr_vector<std::pair<u32, const CLocatorAPI::file*>> List;
+	{
+		xrSRWLockGuard g(FS.m_files_lock, true);
+		for (const auto& F : FS.m_files)
+		{
+			if (F.vfs != 0xffffffff || !F.size_real)
+				continue;
+			for (u32 i = 0; i < std::size(Order); ++i)
+				if (strstr(F.name, Order[i])) { List.emplace_back(i, &F); break; }
+		}
+		std::stable_sort(List.begin(), List.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+		GWWarmNames.reserve(List.size());
+		for (const auto& It : List)
+			GWWarmNames.emplace_back(It.second->wrap ? It.second->wrap : It.second->name);
+	}
+	GWWarmTimer.Start();
+	const u32 Count = std::clamp(std::thread::hardware_concurrency() / 2, 2u, 8u);
+	GWWarmLeft = Count;
+	for (u32 i = 0; i < Count; ++i)
+		GWWarmThreads.emplace_back(GWWarmLoop);
+}
+
+void GW_ListLooseFiles(const char* Ext, xr_vector<SGWLooseFile>& Out)
+{
+	xrSRWLockGuard g(FS.m_files_lock, true);
+	for (const auto& F : FS.m_files)
+	{
+		if (F.vfs != 0xffffffff || !F.size_real)
+			continue;
+		const char* E = strext(F.name);
+		if (E && !xr_strcmp(E, Ext))
+			Out.push_back({ F.name, F.wrap ? F.wrap : F.name, F.size_real, s64(F.modif) });
+	}
+}
+
+void GW_WarmFilesEnd()
+{
+	if (GWWarmLeft)
+		Msg("~ [GW] the game was closed with %u of %u files opened ahead, %u ms", GWWarmNext.load(), (u32)GWWarmNames.size(), GWWarmTimer.GetElapsed_ms());
+	GWWarmStop = true;
+	for (std::thread& T : GWWarmThreads)
+		T.join();
+	GWWarmThreads.clear();
+}
+
+// [GW] files a background thread has read ahead: opening one costs the main thread up to several ms. Given out once
+namespace
+{
+	struct GWFile { void* Data; size_t Size; u64 Order; };
+	xrCriticalSection GWFilesLock;
+	xr_map<xr_string, GWFile> GWFiles;
+	std::atomic<u32> GWFilesCount{ 0 };
+	size_t GWFilesBytes = 0;
+	xr_set<xr_string> GWFilesTaken;	// loaded already, no need to read them again
+	u64 GWFilesOrder = 0;
+	constexpr size_t GWFilesBudget = size_t(384) << 20;
+
+	xr_string GWFileKey(const char* Name)
+	{
+		string_path s; xr_strcpy(s, Name); xr_strlwr(s);
+		return s;
+	}
+}
+
+bool GW_FileWanted(const char* Name)
+{
+	xrCriticalSectionGuard g(GWFilesLock);
+	const xr_string Key = GWFileKey(Name);
+	return !GWFiles.count(Key) && !GWFilesTaken.count(Key);
+}
+
+void GW_FileKeep(const char* Name, void* Data, size_t Size)
+{
+	xrCriticalSectionGuard g(GWFilesLock);
+	if (!GWFiles.try_emplace(GWFileKey(Name), GWFile{ Data, Size, ++GWFilesOrder }).second)
+	{
+		xr_free(Data);
+		return;
+	}
+	GWFilesBytes += Size;
+	while (GWFilesBytes > GWFilesBudget && GWFiles.size() > 1)
+	{
+		auto Old = std::min_element(GWFiles.begin(), GWFiles.end(), [](const auto& a, const auto& b) { return a.second.Order < b.second.Order; });
+		GWFilesBytes -= Old->second.Size;
+		xr_free(Old->second.Data);
+		GWFiles.erase(Old);
+	}
+	GWFilesCount = (u32)GWFiles.size();
+}
+
+IReader* GW_FileTake(const char* Name)
+{
+	if (!GWFilesCount)
+		return nullptr;
+	xrCriticalSectionGuard g(GWFilesLock);
+	auto It = GWFiles.find(GWFileKey(Name));
+	if (It == GWFiles.end())
+		return nullptr;
+	const GWFile F = It->second;
+	GWFilesTaken.insert(It->first);
+	GWFilesBytes -= F.Size;
+	GWFiles.erase(It);
+	GWFilesCount = (u32)GWFiles.size();
+	return new CTempReader(F.Data, (int)F.Size, 0);
+}
+
+void GW_FilesDrop()
+{
+	xrCriticalSectionGuard g(GWFilesLock);
+	for (auto& It : GWFiles)
+		xr_free(It.second.Data);
+	GWFiles.clear();
+	GWFilesTaken.clear();
+	GWFilesBytes = 0;
+	GWFilesCount = 0;
+}
+
 void CLocatorAPI::file_from_cache_impl(IReader*& R, LPSTR fname, const file& desc)
 {
 	const char* RealFileName = desc.wrap == nullptr ? fname : desc.wrap;
+	if (IReader* Ready = GW_FileTake(RealFileName))
+	{
+		R = Ready;
+		return;
+	}
 	if (desc.size_real < 16 * 1024)
 	{
 		R = new CFileReader(RealFileName);
@@ -1721,7 +1879,7 @@ void CLocatorAPI::file_delete(const char* path, const char* nm)
 	if (I != m_files.end())
 	{
 		// remove file
-		Platform::Unlink(I->name);
+		Platform::Unlink(I->wrap ? I->wrap : I->name); // [GW compat] a file of an addon lies elsewhere
 		char* str		= LPSTR(I->name);
 		xr_free(str);
 		m_files.erase(I);

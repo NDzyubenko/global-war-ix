@@ -13,7 +13,7 @@ void CSound_manager_interface::_create(int stage)
 		SoundRender		= SoundRenderA;
 		Sound			= SoundRender;
 
-		if (strstr			( Core.Params,"-nosound") || Core.ParamsData.test(ECoreParams::autotest))
+		if (strstr			( Core.Params,"-nosound") || (Core.ParamsData.test(ECoreParams::autotest) && !strstr(Core.Params, "-gw_sound")))
 		{
 			SoundRender->bPresent = false;
 			return;

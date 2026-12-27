@@ -1,0 +1,4 @@
+name: gw_base_staff
+depends:
+  - ixray_core
+  - war_core

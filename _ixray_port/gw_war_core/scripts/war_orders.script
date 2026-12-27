@@ -1,0 +1,323 @@
+-- War: orders from the map of the PDA: choosing points and squads, sending them, priorities of targets.
+
+local gs = GetString
+local SELECTED_SPOT = "selected_target_second"
+
+local selected = {}    -- ids in the order they were chosen: all points or all squads
+local herds = {}       -- monster squad id -> target, repeated because monsters choose their own (only for "osoznanie")
+
+---------------------------------------------------------------------------------------- choosing
+local function index_of(id)
+	for i, v in ipairs(selected) do
+		if v == id then return i end
+	end
+end
+
+local function add(id)
+	if index_of(id) then return end
+	selected[#selected + 1] = id
+	level.map_add_object_spot(id, SELECTED_SPOT, "ui_st_flagger_selected")
+end
+
+local function drop(id)
+	local i = index_of(id)
+	if not i then return end
+	table.remove(selected, i)
+	level.map_remove_object_spot(id, SELECTED_SPOT)
+end
+
+local function clear()
+	for i = #selected, 1, -1 do drop(selected[i]) end
+end
+
+local function choose(id)
+	clear()
+	add(id)
+end
+
+-- "points", "squads" or nil; whatever has gone from the map is dropped on the way
+local function kind()
+	local k
+	for i = #selected, 1, -1 do
+		local obj = alife_object(selected[i])
+		if obj and IsSmart(obj) then k = "points"
+		elseif obj and IsSquad(obj) then k = "squads"
+		else drop(selected[i]) end
+	end
+	return k
+end
+
+---------------------------------------------------------------------------------------- what may be sent
+local function movable(squad)
+	return squad and not IsUniqSquad(squad) and not IsLeaderSquad(squad) and not sim_tables.ignore[squad:section_name()]
+end
+
+local function obeys(squad)
+	return movable(squad) and (DEV_DEBUG or utils.isSameFactionSquad(squad) or utils.canControlMonsters(squad))
+end
+
+local function has_packed(smart)
+	for _, e in ipairs(sim_garrison_pack.get_meta_entries(smart.id)) do
+		if e.faction == sim_brain.actor_faction and sim_garrison_pack.is_combat_meta_entry(e) then return true end
+	end
+	return false
+end
+
+local function send(squad, target_id)
+	if squad:get_squad_community() == "monster" then herds[squad.id] = target_id end
+	sim_squad.set_target(squad, target_id)
+	sim_squad.squad_on_update(squad)
+end
+
+-- squads of a point, real ones first, then those kept as numbers. Returns how many went
+local function send_from(smart, target_id, action, one)
+	local ids, n = {}, 0
+	for id, squad in war_util.squads_of(smart.id) do
+		if obeys(squad) then ids[#ids + 1] = id end
+	end
+	for _, id in ipairs(ids) do
+		local squad = war_util.squad_by_id(id)
+		if squad then
+			send(squad, target_id)
+			n = n + 1
+			if one then return n end
+		end
+	end
+	return n + (sim_garrison_pack.spawn_for_order_from_meta(smart, target_id, action, one and "One" or nil, sim_brain.actor_faction, false) or 0)
+end
+
+---------------------------------------------------------------------------------------- orders
+local VERB = { attack = "st_pda_control_txt_1", defence = "st_pda_control_txt_3", capture = "st_pda_control_txt_4" }
+
+local function quoted(name)
+	return "\171" .. gs(name) .. "\187"
+end
+
+local function report(action, text)
+	utils.news("ui_st_flagger_set_target_" .. action, "%s", text)
+end
+
+local function report_points(action, names, target)
+	if #names == 0 then return end
+	local from = strformat(gs(#names > 1 and "st_pda_control_txt_8" or "st_pda_control_txt_7"), table.concat(names, ", "))
+	report(action, strformat(gs("st_pda_control_info_2"), from, gs(VERB[action]), quoted(target:name())))
+end
+
+local function report_squads(action, squad, n, target)
+	if n == 0 then return end
+	local beasts, who = squad:get_squad_community() == "monster", nil
+	if n > 1 then
+		who = gs(beasts and "st_pda_control_txt_6" or "st_pda_control_txt_5")
+	elseif beasts then
+		who = gs("st_pda_control_txt_2")
+	else
+		local boss = squad:commander_id() and alife_object(squad:commander_id())
+		who = strformat(gs("st_pda_control_info_1"), boss and boss:character_name() or "")
+	end
+	report(action, who .. " " .. gs(VERB[action]) .. " " .. quoted(target:name()))
+end
+
+-- one: a single squad; from: only this one of the chosen points
+function order(target, action, one, from)
+	if kind() == "points" then
+		local names = {}
+		local list = from and { from } or { unpack(selected) }
+		if one and not from then list = { list[math.random(#list)] } end
+		for _, id in ipairs(list) do
+			local smart = alife_object(id)
+			if id ~= target.id and send_from(smart, target.id, action, one) > 0 then names[#names + 1] = quoted(smart:name()) end
+		end
+		report_points(action, names, target)
+		if not one and not from then clear() end
+		return #names
+	end
+
+	local ids, n, last = { unpack(selected) }, 0, nil
+	if one then ids = { ids[math.random(#ids)] } end
+	for _, id in ipairs(ids) do
+		local squad = war_util.squad_by_id(id)
+		if squad and id ~= target.id then
+			last, n = squad, n + 1
+			send(squad, target.id)
+		end
+	end
+	if last and IsSmart(target) then report_squads(action, last, n, target) end
+	if one then drop(ids[1]) else clear() end
+	return n
+end
+
+---------------------------------------------------------------------------------------- the menu
+local items = {}
+local function item(text, fn)
+	items[#items + 1] = { str_id = text, func = fn }
+end
+
+local SELECT_KINDS = { { "smarts" }, { "base", "base" }, { "territory", "territory" }, { "resources", "resource" }, { "lairs", "lair" },
+	{ "camps", "camp" }, { "key_points", "point" } }
+
+local function choose_points(smart, what)
+	local lvl = war_util.level_id(smart)
+	for id, b in pairs(SIMBOARD.smarts) do
+		local info = b.smrt.owning_faction == sim_brain.actor_faction and war_util.smart_info(b.smrt)
+		if info and info.level == lvl and (not what or info[what]) then add(id) end
+	end
+end
+
+local function choose_level_squads(squad)
+	local faction, lvl = squad:get_squad_community(), war_util.level_id(squad)
+	for id in pairs(sim_tables.registered_squads[faction] or {}) do
+		local s = war_util.squad_by_id(id)
+		if movable(s) and war_util.level_id(s) == lvl then add(id) end
+	end
+end
+
+local function choose_squad_of(smart)
+	clear()
+	for id, squad in war_util.squads_of(smart.id) do
+		if obeys(squad) then return add(id) end
+	end
+	if has_packed(smart) then add(smart.id) end -- its squads appear when they are sent
+end
+
+local function menu_own_point(smart, k)
+	if k ~= "points" then item("ui_st_flagger_select_squad", function() choose_squad_of(smart) end) end
+	if index_of(smart.id) or k == "squads" then return end
+	item("ui_st_flagger_select_smart", function() choose(smart.id) end)
+	if k then item("ui_st_flagger_add_to_select", function() add(smart.id) end) end
+	for _, s in ipairs(SELECT_KINDS) do
+		item("ui_st_flagger_select_all_" .. s[1], function() choose_points(smart, s[2]) end)
+	end
+end
+
+local function menu_own_squad(squad, k)
+	if index_of(squad.id) or k == "points" then return end
+	item("ui_st_flagger_select_squad", function() choose(squad.id) end)
+	if k then item("ui_st_flagger_add_to_select", function() add(squad.id) end) end
+	item("ui_st_flagger_select_all_squads", function() choose_level_squads(squad) end)
+end
+
+local function menu_other_squad(squad, k)
+	if k ~= "squads" or #selected == 1 and selected[1] == squad.id then return end
+	local r = war_util.relation(sim_brain.actor_faction, squad:get_squad_community())
+	local friend = r and r >= 0 or squad:get_squad_community() == sim_brain.actor_faction
+	item(friend and "ui_st_flagger_follow" or "ui_st_flagger_attack", function() order(squad, friend and "defence" or "attack") end)
+end
+
+local function menu_priority(smart)
+	local id, mine = smart.id, sim_brain.actor_faction
+	if smart.owning_faction == mine or (war_util.relation(mine, smart.owning_faction) or -1) >= 0 then return end
+	local p = sim_smart.prioritySmartsTable[id] or 0
+	item(strformat(gs("ui_st_flagger_priority_up"), p), function() sim_smart.priorityUp(id) end)
+	item(strformat(gs("ui_st_flagger_priority_down"), p), function() sim_smart.priorityDown(id) end)
+	item("ui_st_flagger_priority_reset", function() sim_smart.priorityReset(id) end)
+	if sim_smart.hasAnyPriority() then item("ui_st_flagger_priority_reset_all", sim_smart.priorityResetAll) end
+end
+
+local function action_for(smart)
+	local owner = smart.owning_faction or "none"
+	if owner == "none" then return "capture" end
+	if owner == sim_brain.actor_faction then return "defence" end
+	return (war_util.relation(sim_brain.actor_faction, owner) or -1) < 0 and "attack" or "defence"
+end
+
+local function menu_target(smart, k)
+	if not k or #selected == 1 and selected[1] == smart.id then return end
+	local action = action_for(smart)
+	local s = "ui_st_flagger_" .. action
+	local single = #selected == 1
+
+	if k == "squads" then
+		item(s, function() order(smart, action) end)
+		if not single then item(s .. "_one", function() order(smart, action, true) end) end
+		return
+	end
+
+	local counts, total = {}, 0
+	for _, id in ipairs(selected) do
+		counts[id] = id ~= smart.id and sim_smart.get_squad_count_without_unique(alife_object(id), sim_brain.actor_faction) or 0
+		total = total + counts[id]
+	end
+	if total == 0 then return end
+	if single and total == 1 then
+		item(s .. "_last", function() order(smart, action) end)
+		return
+	end
+	item(s, function() order(smart, action) end)
+	if single then
+		item(strformat(gs(s .. "_one"), total), function() order(smart, action, true) end)
+		return
+	end
+	for _, id in ipairs(selected) do
+		local n, name = counts[id], gs(alife_object(id):name())
+		if n > 1 then
+			item(strformat(gs(s .. "_one_smart"), name, n), function() order(smart, action, true, id) end)
+			item(strformat(gs(s .. "_all_smart"), name, n), function() order(smart, action, false, id) end)
+		elseif n == 1 then
+			item(strformat(gs(s .. "_last_smart"), name), function() order(smart, action, false, id) end)
+		end
+	end
+	item(strformat(gs(s .. "_one"), total), function() order(smart, action, true) end)
+end
+
+local function menu_debug(obj)
+	if not IsSmart(obj) then
+		item("ui_st_debug_flagger_remove_squad", function() sim_squad.remove_squad(obj) end)
+		return
+	end
+	item("ui_st_debug_flagger_spawn_squad", function() sim_squad.create_squad(obj, sim_brain.actor_faction) end)
+	item("ui_st_debug_flagger_remove_squads", function()
+		local ids = {}
+		for id in war_util.squads_of(obj.id) do ids[#ids + 1] = id end
+		for _, id in ipairs(ids) do sim_squad.remove_squad(war_util.squad_by_id(id), true) end
+		sim_garrison_pack.clear_meta_entries(obj)
+	end)
+end
+
+-- the menu of a spot as a list of { str_id, func }
+function menu_for(id)
+	items = {}
+	local obj = sim_brain.initialized and alife_object(id)
+	if not obj then return items end
+	local k = kind()
+	if IsSmart(obj) then
+		if DEV_DEBUG or obj.owning_faction == sim_brain.actor_faction then menu_own_point(obj, k) end
+		menu_priority(obj)
+		menu_target(obj, k)
+	elseif IsSquad(obj) then
+		if IsLeaderSquad(obj) or sim_tables.ignore[obj:section_name()] then return items end
+		if obeys(obj) then menu_own_squad(obj, k) end
+		menu_other_squad(obj, k)
+	else
+		return items
+	end
+	if index_of(id) then
+		item("ui_st_flagger_unselect", function() drop(id) end)
+		if #selected > 1 then item("ui_st_flagger_unselect_all", clear) end
+	end
+	if DEV_DEBUG then menu_debug(obj) end
+	return items
+end
+
+function chosen()
+	return selected
+end
+
+local function on_menu(ui, id)
+	local list = menu_for(id)
+	if #list > 0 then ui_dyn_msg_box.context_menu(ui, GetCursorPosition(), list, "context_list") end
+end
+
+local function gone(squad)
+	if squad:npc_count() > 0 then return end
+	herds[squad.id] = nil
+	drop(squad.id)
+end
+
+function on_game_start()
+	RegisterScriptCallback("map_spot_menu_add_property", on_menu)
+	RegisterScriptCallback("squad_on_npc_death", gone)
+	RegisterScriptCallback("squad_on_unregister", gone)
+	RegisterScriptCallback("squad_on_update", function(squad)
+		if herds[squad.id] then sim_squad.set_target(squad, herds[squad.id]) end
+	end)
+end

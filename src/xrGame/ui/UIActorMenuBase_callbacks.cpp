@@ -21,6 +21,11 @@ bool CUIActorMenuBase::OnItemDrop(CUICellItem* itm)
 	CUIDragDropListEx*	old_owner = itm->OwnerList();
 	CUIDragDropListEx*	new_owner = CUIDragDropListEx::m_drag_item->BackList();
 
+	if (old_owner && GwDropOnCard(itm))		// [GW compat]
+	{
+		return true;
+	}
+
 	if ( !old_owner || !new_owner )
 	{
 		return false;
@@ -499,6 +504,10 @@ bool CUIActorMenuBase::OnItemDbClick(CUICellItem* itm)
 				{
 					if (pInput->GetControllerMode() && !bItemPack)
 						SetCurrentItem(nullptr);
+					break;
+				}
+				if (m_currMenuMode == mmInventory && GwQuickAttach(itm))		// [GW compat]
+				{
 					break;
 				}
 				if (!bItemPack && TryHolsterPistolBagDbClick(itm))

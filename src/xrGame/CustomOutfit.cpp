@@ -38,7 +38,9 @@ void CCustomOutfit::Load(const char* section)
 	IsExo = READ_IF_EXISTS(pSettings, r_bool, section, "is_exo", false);
 	IsExoProto = READ_IF_EXISTS(pSettings, r_bool, section, "is_exo_proto", false);
 
-	if (pSettings->line_exist(section, "character_portrait"))
+	// [GW compat] the portrait of an outfit is shown by the scripts (option enable_outfit_portrait): set here it
+	// hid the portrait the player chose, mostly with "no data"
+	if (!READ_IF_EXISTS(pSettings, r_bool, "features", "portrait_by_scripts", true) && pSettings->line_exist(section, "character_portrait"))
 	{
 		m_character_portrait = pSettings->r_string(section, "character_portrait");
 	}

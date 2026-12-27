@@ -75,6 +75,7 @@ void CSoundRender_Core::_initialize(int stage)
 
     // load environment
 	env_load					();
+	GW_SoundInfoBegin			();
 
 	bPresent					= true;
 
@@ -89,6 +90,8 @@ extern xr_vector<u8> g_target_temp_data;
 
 void CSoundRender_Core::_clear()
 {
+	GW_SoundInfoEnd();
+	m_gw_sources.clear();
 	bReady = false;
 	cache.destroy();
 	env_unload();

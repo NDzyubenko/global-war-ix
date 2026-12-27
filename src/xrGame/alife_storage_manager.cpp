@@ -74,6 +74,14 @@ void CALifeStorageManager::save(const char* save_name_no_check, bool update_name
 		}
 	}
 
+	// [GW] tests write only into saves of their own
+	if (strstr(Core.Params, "-autotest") && strncmp(m_save_name, "gw", 2) != 0)
+	{
+		Msg("! [autotest] not saved, this is a save of the player: %s", m_save_name);
+		xr_strcpy(m_save_name, saveBackup);
+		return;
+	}
+
 	// To get the savegame fname to make our own custom save state
 	luabind::functor<void> funct1;
 	if (ai().script_engine().functor("alife_storage_manager.CALifeStorageManager_before_save", funct1))

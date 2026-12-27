@@ -2769,6 +2769,9 @@ bool CWeaponMagazined::Action(u16 cmd, u32 flags)
 
 bool CWeaponMagazined::CanAttach(PIItem pIItem)
 {
+	if (GwModFits(pIItem->object().cNameSect().c_str()))
+		return GwModule(gw_mods::SlotOf(pIItem->object().cNameSect().c_str())) != pIItem->object().cNameSect();
+
 	CScope* pScope = pIItem->cast_addon_scope();
 	CSilencer* pSilencer = pIItem->cast_addon_silencer();
 	CGrenadeLauncher* pGrenadeLauncher = pIItem->cast_addon_grenade_launcher();
@@ -2798,6 +2801,9 @@ bool CWeaponMagazined::CanAttach(PIItem pIItem)
 
 bool CWeaponMagazined::CanDetach(const char* item_section_name)
 {
+	if (gw_mods::IsModule(item_section_name))
+		return std::find(m_upgrades.begin(), m_upgrades.end(), shared_str(item_section_name)) != m_upgrades.end();
+
 	if (m_eScopeStatus == ALife::eAddonAttachable && 0 != (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope))
 	{
 		SCOPES_VECTOR_IT it = m_scopes.begin();
@@ -2832,6 +2838,13 @@ bool CWeaponMagazined::CanDetach(const char* item_section_name)
 
 bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 {
+	if (GwModAttach(pIItem->object().cNameSect().c_str()))
+	{
+		if (b_send_event && OnServer())
+			pIItem->object().DestroyObject();
+		return true;
+	}
+
 	bool result = false;
 
 	CScope* pScope = pIItem->cast_addon_scope();
@@ -2868,6 +2881,7 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 		{
 			Detach(*GetGrenadeLauncherName(), true);
 		}
+		GwModDetach(GwModule(eGwModMuzzle).c_str(), true);
 
 		m_flagsAddOnState |= CSE_ALifeItemWeapon::eWeaponAddonSilencer;
 		result = true;
@@ -2895,6 +2909,7 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 		UpdateAddonsVisibility();
 		UpdateHUDAddonsVisibility();
 		ProcessScope();
+		GwSyncAddons();
 		InitAddons();
 
 		return true;
@@ -2931,11 +2946,15 @@ bool CWeaponMagazined::DetachScope(const char* item_section_name, bool b_spawn_i
 
 bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 {
+	if (gw_mods::IsModule(item_section_name))
+		return GwModDetach(item_section_name, b_spawn_item);
+
 	auto UpdateHudInfo = [this]()
 	{
 		UpdateAddonsVisibility();
 		UpdateHUDAddonsVisibility();
 		ProcessScope();
+		GwSyncAddons();
 		InitAddons();
 	};
 

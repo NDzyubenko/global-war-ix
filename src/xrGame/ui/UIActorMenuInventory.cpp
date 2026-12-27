@@ -68,7 +68,7 @@ void CUIActorMenu::InitInventoryMode()
 	SetAreaSelectionTo(m_pInventoryBagList);
 
 	VERIFY(CurrentGameUI());
-	CurrentGameUI()->UIMainIngameWnd->ShowZoneMap(true);
+	CurrentGameUI()->UIMainIngameWnd->ShowZoneMap(m_gw_cards.empty());		// [GW compat] the bag is there
 }
 
 void CUIActorMenu::DeInitInventoryMode()

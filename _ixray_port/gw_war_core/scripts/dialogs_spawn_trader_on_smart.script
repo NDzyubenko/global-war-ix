@@ -1,0 +1,45 @@
+-- War: calling a trader or a mechanic to a point the player's squad holds. Names are used in dialogs_spawn_trader.xml.
+
+local TRADER, MECHANIC = 1, 2 -- places in sim_smart.uniqueSmarts
+local COST = { 60000, 50000 }
+local SPAWN = { "spawnTraderOnSmart", "spawnMechanicOnSmart" }
+
+local function staff(smart)
+	return smart and sim_smart.uniqueSmarts[smart:name()]
+end
+
+local function has(a, b, who)
+	local t = staff(war_dialog.place_of(a, b))
+	return t ~= nil and t[who] == 1
+end
+
+local function call(a, b, who)
+	local smart = war_dialog.place_of(a, b)
+	if not smart or has(a, b, who) then return end
+	sim_smart[SPAWN[who]](smart)
+	war_dialog.pay(COST[who])
+end
+
+function is_non_unique_smart(a, b)
+	local smart = war_dialog.place_of(a, b)
+	if not smart then return false end
+	local t = staff(smart)
+	return not t or t[TRADER] == 0 or t[MECHANIC] == 0
+end
+
+function is_squad_camping(a, b)
+	local _, squad = war_dialog.place_of(a, b)
+	return squad ~= nil and squad.current_action == 1 and not squad.rush_to_target
+end
+
+function is_not_lair(a, b)
+	local smart = war_dialog.place_of(a, b)
+	return smart ~= nil and not sim_smart.isLair(smart)
+end
+
+function has_money_for_trader() return actor_has_money(COST[TRADER]) end
+function has_money_for_mechanic() return actor_has_money(COST[MECHANIC]) end
+function smart_has_not_trader(a, b) return not has(a, b, TRADER) end
+function smart_has_not_mechanic(a, b) return not has(a, b, MECHANIC) end
+function allow_spawn_tarder_for_smart(a, b) call(a, b, TRADER) end
+function allow_spawn_mechanic_for_smart(a, b) call(a, b, MECHANIC) end

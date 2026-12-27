@@ -1,0 +1,554 @@
+-- "Global War" settings, opened from IX's options. A page is a table of rows, a row has up to two options; the values
+-- are read and stored by axr_main_options. What IX's own "Game" page has (crosshair, tips, language...) is not repeated.
+
+local gs = GetString
+local ROW, HEAD_ROW = 30, 40
+local COLUMNS = { { label = 5, ctrl = 212 }, { label = 325, ctrl = 530 } }	-- 200 wide labels
+local HINT_ROOM = Frect():set(0, 0, 1024, 768)
+
+local function console(cmd, value) get_console():execute(cmd .. " " .. tostring(value)) end
+
+-------------------------------------------------------------------------------
+-- kinds of options
+-------------------------------------------------------------------------------
+local function check(id, default, o)
+	o = o or {}
+	o.id, o.typ, o.default = id, "check", default
+	return o
+end
+
+local function list(id, default, items, o)
+	o = o or {}
+	o.id, o.typ, o.default, o.list = id, "list", default, items
+	return o
+end
+
+local function input(id, default) return { id = id, typ = "input", default = default } end
+local function title(id) return { id = id, typ = "label" } end
+
+-- a list whose value is kept by the engine: get() gives the key, set(key) applies it
+local function engine_list(id, pref, default, items, get, set)
+	return list(id, default, items, {
+		list_pref = pref,
+		get_value = get,
+		on_accept = function(_, _, item)
+			local key = axr_main_options.get_list_key(item)
+			if key and key ~= "" and key ~= get() then set(key) end
+		end
+	})
+end
+
+-- a check of a part of the game that is switched on and off at once
+local function feature(id, default, on, off)
+	return check(id, default, { on_accept = function(_, _, item)
+		if level.present() then (item.ctrl:GetCheck() and on or off)() end
+	end })
+end
+
+-- applied to the running game too: GW's values worked only after the next loading
+local function alife_list(id, default, items, cmd)
+	return list(id, default, items, { on_accept = function(_, _, item)
+		if level.present() then console(cmd, item.ctrl:GetText()) end
+	end })
+end
+
+-------------------------------------------------------------------------------
+-- pages
+-------------------------------------------------------------------------------
+local RECOIL = { [0] = "classic", "climb", "soft", "hard", "auto" }
+local RECOIL_ID = {}
+for i, k in pairs(RECOIL) do RECOIL_ID[k] = i end
+
+local function own_portrait()
+	db.actor:set_character_icon(db.actor_binder.character_icon or "ui_inGame2_Strelok")
+end
+local function suit_portrait()
+	local suit = db.actor:item_in_slot(7)
+	return suit and system_ini():r_string_ex(suit:section(), "character_portrait")
+end
+
+local PAGES = {}
+
+function PAGES.gameplay()
+	local rows = {
+		{
+			engine_list("difficulty", "gw_difficulty", "gd_stalker", { "gd_novice", "gd_stalker", "gd_veteran", "gd_master" },
+				function() return get_console():get_token("g_game_difficulty") end,
+				function(key) console("g_game_difficulty", key) end),
+			list("speed_spawn", "100", { "10", "20", "40", "60", "80", "100", "120", "140", "160", "180", "200", "220", "240", "260", "280", "300" }),
+		},
+		{
+			engine_list("recoil_style", "gw_recoil", "auto", { "auto", "soft", "climb", "hard", "classic" },
+				function() return RECOIL[get_console():get_integer("gw_recoil")] end,
+				function(key) console("gw_recoil", RECOIL_ID[key]) end),
+			list("excl_dist", 25, { 0, 25, 50, 100 }),
+		},
+		{
+			engine_list("aim_style", "gw_aim", "fast", { "fast", "classic" },
+				function() return get_console():get_integer("gw_fast_aim") == 0 and "classic" or "fast" end,
+				function(key) console("gw_fast_aim", key == "classic" and 0 or 1) end),
+			list("releaser_radius", 20, { from = 10, to = 100, step = 10 }),
+		},
+		{ check("releaser_body", true), list("releaser_timefactor", "600", { "600", "3000", "9000", "18000", "36000" }) },
+		{ check("releaser_item", true), check("disable_spawn_attack", false) },
+		{ check("priorities", false), check("spawn_explorers", true) },
+		{ check("smart_capture_sms", true), check("enable_sms", true) },
+		{
+			feature("dynamic_news", true, dynamic_news_manager.get_dynamic_news, dynamic_news_manager.destroy_dynamic_news),
+			check("fake_news", true)
+		},
+		{ check("arena_mode", false), check("take_any_squad", false) },
+		{
+			check("hardcore_ai_aim", false, { on_accept = function(_, _, item) war_hooks.set_ai_aim(item.ctrl:GetCheck()) end }),
+			check("outfit_faction", true, {
+				get_value = function() return get_console():get_integer("g_outfit_faction") == 1 end,
+				on_accept = function(_, _, item) console("g_outfit_faction", item.ctrl:GetCheck() and 1 or 0) end
+			})
+		},
+		{
+			feature("art_degrade", true, artefact_degradation.activate_feature, artefact_degradation.deactivate_feature),
+			feature("sleep_deprived", false, sleep_dep.activate_feature, sleep_dep.deactivate_feature)
+		},
+		{ check("mechanic_feature", false), check("heli_spawn", true) },
+		{ check("heli_engine_sound", true) },
+	}
+	if db.actor then
+		-- modes of this game, chosen when it was started
+		local function mode(id, enabled)
+			return check(id, false, {
+				get_value = enabled,
+				on_accept = function(_, _, item) alife_storage_manager.get_state()["gw_mode_" .. id] = item.ctrl:GetCheck() end
+			})
+		end
+		rows[#rows + 1] = { mode("hegemony", gw_hegemony.enabled), mode("last_stand", gw_last_stand.enabled) }
+		rows[#rows - 1][2] = check("outfit_portrait", false, { on_accept = function(_, _, item)
+			local icon = item.ctrl:GetCheck() and suit_portrait()
+			if icon then db.actor:set_character_icon(icon) else own_portrait() end
+		end })
+		local pick = list("char_portrait", db.actor_binder.character_icon or "ui_inGame2_Strelok", axr_main_options.get_character_icon_list(), {
+			list_names = true,
+			get_value = function() return db.actor_binder.character_icon or "ui_inGame2_Strelok" end,
+			on_select = function(menu, ctrl, item)
+				item.picked = ctrl:GetText()
+				menu.portrait:InitTexture(item.picked)
+			end,
+			on_accept = function(_, _, item)
+				if not item.picked then return end
+				db.actor_binder.character_icon = item.picked
+				if not (axr_main.config:r_value("mm_options", "enable_outfit_portrait", 1, false) and suit_portrait()) then own_portrait() end
+			end
+		})
+		rows[#rows + 1] = { pick, { typ = "portrait", height = 90 } }
+	end
+	return rows
+end
+
+function PAGES.events()
+	local function weather(id, npc, warn, warn_default)
+		local ev = "weather_event_" .. id
+		return { title("label_" .. id) },
+			{ check("weather_" .. id, true), list(ev .. "_npc", "turntozombie", npc, { list_pref = "event_blowout_npc" }) },
+			{
+				list(ev .. "_freq", "12", { "12", "24", "48", "96" }, { list_pref = "event_blowout_freq" }),
+				list(ev .. "_warn", warn_default, warn, { list_pref = "blowout_warn" })
+			},
+			{ list(ev .. "_quest", "give", { "give", "none" }, { list_pref = "event_blowout_quest" }) }
+	end
+	local rows = { weather("blowout", { "killatend", "killatwave", "turntozombie", "explode" }, { "radio_siren", "radio", "siren", "none" }, "radio_siren") }
+	for _, r in ipairs({ weather("psi_storm", { "kill", "none", "turntozombie" }, { "siren", "none" }, "siren") }) do rows[#rows + 1] = r end
+	return rows
+end
+
+function PAGES.capturing()
+	return {
+		{ check("manual_capture", true) },
+		{ check("capture_base", true), check("capture_camp", true) },
+		{ check("capture_territory", false), check("capture_resource", true) },
+		{ check("capture_lair", false), check("capture_point", true) },
+	}
+end
+
+function PAGES.alife()
+	return {
+		{ input("autosave_interval", "01:05:00"), input("delay_autosave_interval", "00:00:30") },
+		{
+			alife_list("switch_distance", 250, { from = 30, to = 1000, step = 10 }, "al_switch_distance"),
+			alife_list("switch_factor", 0.1, { from = 0.1, to = 1, step = 0.1 }, "al_switch_factor")
+		},
+		{
+			alife_list("objects_per_update", 120, { from = 10, to = 5000, step = 10 }, "al_objects_per_update"),
+			list("update_monster_factor", 0.1, { from = 0.1, to = 1, step = 0.1 })
+		},
+		{ alife_list("time_factor", 10, { from = 1, to = 20, step = 1 }, "al_time_factor") },
+		{ check("bound_spawn_squads", true), input("bound_spawn_squads_value", 50) },
+	}
+end
+
+-- Which packs live on a level. GW built three lists of 158 packs for each of the levels at once; here it is one set of
+-- lists and a choice of the level.
+function PAGES.mutants()
+	return {
+		{ check("spawn_mutants", true), check("global_mutants_settings", true) },
+		{ list("mutants_squad_count", 3, { from = 1, to = 20, step = 1 }) },
+	}
+end
+
+-------------------------------------------------------------------------------
+-- mutants of a level
+-------------------------------------------------------------------------------
+class "gw_level_mutants"
+
+function gw_level_mutants:__init(menu, page, y)
+	self.menu, self.changed, self.names = menu, {}, {}
+	local function put(node, x, dy, text)
+		local w = node == "check" and menu.xml:InitCheck(node, page) or node == "list" and menu.xml:InitComboBox(node, page)
+			or node == "box" and menu.xml:InitListBox(node, page) or node == "button" and menu.xml:Init3tButton(node, page)
+			or menu.xml:InitStatic(node, page)
+		w:SetWndPos(vector2():set(x, y + dy))
+		if text then w:TextControl():SetText(text) end
+		return w
+	end
+	put("label", COLUMNS[1].label, 0, gs("st_gw_opt_level"))
+	self.level_list = put("list", COLUMNS[1].ctrl, 3)
+	self.level_list:SetWndSize(vector2():set(170, 20))
+	put("label", COLUMNS[2].label, 0, gs("ui_mm_check_spawn_mutants_on_level"))
+	self.spawn = put("check", COLUMNS[2].ctrl, 0)
+	put("label", COLUMNS[1].label, ROW, gs("ui_mm_mutants_squad_count"))
+	self.count = put("list", COLUMNS[1].ctrl, ROW + 3)
+	for i = 1, 20 do self.count:AddItem(tostring(i), i) end
+	local top = ROW * 2 + 6
+	put("head", 10, top, gs("ui_mm_mutants_level_list"))
+	put("head", 235, top, gs("ui_mm_mutants_sections_list"))
+	put("head", 460, top, gs("ui_mm_mutants_npcs_list"))
+	self.here = put("box", 10, top + 24)
+	self.all = put("box", 235, top + 24)
+	self.pack = put("box", 460, top + 24)
+	local remove = put("button", 60, top + 368, gs("ui_mm_mutants_remove_btn"))
+	local add = put("button", 290, top + 368, gs("ui_mm_mutants_add_btn"))
+
+	self.packs = ini_file("ui_mm_opt_mutants.ltx")
+	local sections = {}
+	self.packs:section_for_each(function(s)
+		if s:find("monster_sim_squad_", 1, true) or s:find("simulation_", 1, true) then sections[#sections + 1] = s end
+	end)
+	table.sort(sections)
+	for _, s in ipairs(sections) do self.all:AddTextItem(s) end
+
+	local levels = alun_utils.collect_section(game_ini(), "level_maps_single")
+	for _, l in ipairs(levels) do self.names[#self.names + 1] = { name = l, text = gs(l) } end
+	table.sort(self.names, function(a, b) return a.text < b.text end)
+	for i, l in ipairs(self.names) do self.level_list:AddItem(l.text, i) end
+
+	local function on(ctrl, id, event, f)
+		menu:Register(ctrl, id)
+		menu:AddCallback(id, event, f, menu)
+	end
+	on(self.level_list, "mut_level", ui_events.LIST_ITEM_SELECT, function()
+		self:Keep()
+		self:Show(self.level_list:CurrentID())
+	end)
+	on(self.all, "mut_all", ui_events.LIST_ITEM_CLICKED, function() self:ShowPack(self.all) end)
+	menu:AddCallback("mut_all", ui_events.WINDOW_LBUTTON_DB_CLICK, function() self:Add() end, menu)
+	on(self.here, "mut_here", ui_events.LIST_ITEM_CLICKED, function() self:ShowPack(self.here) end)
+	-- not inside the click: the list is still walking through its items there
+	menu:AddCallback("mut_here", ui_events.WINDOW_LBUTTON_DB_CLICK, function() self.remove_now = true end, menu)
+	on(add, "mut_add", ui_events.BUTTON_CLICKED, function() self:Add() end)
+	on(remove, "mut_remove", ui_events.BUTTON_CLICKED, function() self.remove_now = true end)
+	self:Reload()
+end
+
+local function defaults(name)
+	return { on = true, count = 3, packs = sim_tables.mutants_tier_by_lvl[name] or {} }
+end
+
+local function stored(name)
+	local cfg, d = axr_main.config, defaults(name)
+	local packs = cfg:r_value("mm_options", "mutants_level_" .. name .. "_list", 0, "")
+	return {
+		on = cfg:r_value("mm_options", "enable_spawn_mutants_on_" .. name, 1, d.on),
+		count = cfg:r_value("mm_options", "mutants_squad_count_on_" .. name, 2, d.count),
+		packs = type(packs) == "table" and packs or packs ~= "" and alun_utils.split(packs, ", ") or d.packs
+	}
+end
+
+function gw_level_mutants:Reload()
+	self.changed, self.shown = {}, nil
+	self:Show(1)
+end
+
+function gw_level_mutants:Show(i)
+	local l = self.names[i]
+	if not l then return end
+	self.shown = l.name
+	local v = self.changed[l.name] or stored(l.name)
+	self.level_list:SetCurrentID(i - 1)
+	self.spawn:SetCheck(v.on)
+	self.count:SetText(tostring(v.count))
+	self.here:RemoveAll()
+	for _, s in ipairs(v.packs) do self.here:AddTextItem(s) end
+	self.pack:RemoveAll()
+end
+
+-- what is on screen now, before another level or the accept
+function gw_level_mutants:Keep()
+	if not self.shown then return end
+	local v = { on = self.spawn:GetCheck(), count = tonumber(self.count:GetText()) or 3, packs = {} }
+	for i = 0, self.here:GetSize() - 1 do
+		local item = self.here:GetItemByIndex(i)
+		if item then v.packs[#v.packs + 1] = item:GetTextItem():GetText() end
+	end
+	if #v.packs == 0 then v.packs = defaults(self.shown).packs end
+	self.changed[self.shown] = v
+end
+
+function gw_level_mutants:Reset()
+	for _, l in ipairs(self.names) do self.changed[l.name] = defaults(l.name) end
+	self:Show(math.max(1, self.level_list:CurrentID()))
+end
+
+function gw_level_mutants:Accept()
+	self:Keep()
+	local cfg = axr_main.config
+	for name, v in pairs(self.changed) do
+		cfg:w_value("mm_options", "enable_spawn_mutants_on_" .. name, v.on)
+		cfg:w_value("mm_options", "mutants_squad_count_on_" .. name, v.count)
+		cfg:w_value("mm_options", "mutants_level_" .. name .. "_list", table.concat(v.packs, ", "))
+	end
+end
+
+function gw_level_mutants:Picked(box)
+	local item = box:GetSelectedItem()
+	return item and item:GetTextItem():GetText(), item
+end
+
+function gw_level_mutants:Add()
+	local s = self:Picked(self.all)
+	if s then self.here:AddTextItem(s) end
+end
+
+function gw_level_mutants:Update()
+	if not self.remove_now then return end
+	self.remove_now = false
+	local _, item = self:Picked(self.here)
+	if item then self.here:RemoveItem(item) end
+end
+
+function gw_level_mutants:ShowPack(box)
+	local s = self:Picked(box)
+	self.pack:RemoveAll()
+	if not s or not self.packs:section_exist(s) then return end
+	local function values(key)
+		return self.packs:line_exist(s, key) and alun_utils.split(self.packs:r_string_ex(s, key), ", ") or {}
+	end
+	local n = values("npc_in_squad")
+	if n[1] then
+		local one = n[2] == nil or n[1] == n[2]
+		self.pack:AddTextItem(strformat(gs(one and "ui_mm_mutants_npc_in_squad_1" or "ui_mm_mutants_npc_in_squad"), n[1], n[2]))
+	end
+	for _, npc in ipairs(values("npc_random")) do self.pack:AddTextItem(npc) end
+end
+
+-------------------------------------------------------------------------------
+-- the window
+-------------------------------------------------------------------------------
+class "options_dialog" (CUIScriptWnd)
+
+function options_dialog:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:Enable(true)
+	self.alife_config, self.alife_config_section = axr_main.alife, "alife"
+	self.options, self.pages, self.built = {}, {}, {}
+	for name, make in pairs(PAGES) do self.options[name] = make() end
+
+	self.xml = CScriptXmlInit()
+	self.xml:ParseFile("gw_war_options.xml")
+	self.xml:InitStatic("background", self)
+	self.xml:InitStatic("dialog", self)
+	self.caption = self.xml:InitStatic("caption", self):TextControl()
+	self:Button("btn_accept", self.OnBtnAccept)
+	self:Button("btn_cancel", self.OnBtnCancel)
+	self:Button("btn_reset", self.OnBtnReset)
+	self.tab = self.xml:InitTab("tab", self)
+	self:Register(self.tab, "tab")
+	self:AddCallback("tab", ui_events.TAB_CHANGED, self.OnTabChange, self)
+
+	self.host = self.xml:InitStatic("page", self)
+	self.hint = self.xml:InitFrame("hint:background", self)
+	self.hint:SetAutoDelete(false)
+	self.hint_text = self.xml:InitTextWnd("hint_text", self.hint)
+	self.hint:Show(false)
+
+	SendScriptCallback("opt_menu_on_init", self) -- writes the defaults of the new options
+	self.tab:SetActiveTab("gameplay")
+	self:OnTabChange()
+end
+
+function options_dialog:__finalize() end
+
+function options_dialog:Button(id, action)
+	self:Register(self.xml:Init3tButton(id, self), id)
+	self:AddCallback(id, ui_events.BUTTON_CLICKED, action, self)
+end
+
+local MAKE = {
+	check = function(xml, page) return xml:InitCheck("check", page), 0 end,
+	list = function(xml, page) return xml:InitComboBox("list", page), 3 end,
+	input = function(xml, page) return xml:InitEditBox("input", page), 1 end,
+}
+
+local function fill(ctrl, v)
+	local l = v.list
+	if l.from then
+		local n = 0
+		for x = l.from, l.to + l.step / 2, l.step do
+			ctrl:AddItem(l.from < 1 and string.format("%.1f", x) or tostring(x), n)
+			n = n + 1
+		end
+		return
+	end
+	for i, x in ipairs(l) do
+		local text = type(x) == "string" and not v.list_names and strformat("ui_mm_list_%s_item_%s", v.list_pref or v.id, x) or tostring(x)
+		ctrl:AddItem(text, i - 1)
+	end
+end
+
+function options_dialog:Option(v, page, column, y)
+	if v.typ == "portrait" then
+		self.portrait = self.xml:InitStatic("portrait", page)
+		self.portrait:SetWndPos(vector2():set(column.ctrl - 40, y))
+		self.portrait:SetStretchTexture(true)
+		self.portrait:InitTexture(db.actor_binder.character_icon or "ui_inGame2_Strelok")
+		return
+	end
+	local label = self.xml:InitStatic("label", page)
+	label:SetWndPos(vector2():set(column.label, y))
+	label:TextControl():SetText(gs("ui_mm_" .. v.id))
+	local ctrl, dy = MAKE[v.typ](self.xml, page)
+	ctrl:SetWndPos(vector2():set(column.ctrl, y + dy))
+	if v.typ == "list" then fill(ctrl, v) end
+	v.ctrl, v.label_wnd = ctrl, label
+	if v.on_select then
+		self:Register(ctrl, "opt_" .. v.id)
+		self:AddCallback("opt_" .. v.id, ui_events.LIST_ITEM_SELECT, function() v.on_select(self, ctrl, v) end, self)
+	end
+end
+
+-- a page is built when it is first opened
+function options_dialog:Build(name)
+	local page = self.xml:InitStatic("page", self.host)
+	page:SetWndPos(vector2():set(0, 0))
+	self.pages[name] = page
+	local y = 10
+	for _, row in ipairs(self.options[name]) do
+		if row[1].typ == "label" then
+			local t = self.xml:InitStatic("title", page)
+			t:SetWndPos(vector2():set(0, y + 5))
+			t:TextControl():SetText(gs("ui_mm_" .. row[1].id))
+			y = y + HEAD_ROW
+		else
+			for i, v in ipairs(row) do self:Option(v, page, COLUMNS[i], y) end
+			y = y + (row[2] and row[2].height or ROW)
+		end
+	end
+	if name == "mutants" then self.mutants = gw_level_mutants(self, page, y + 10) end
+	axr_main_options.apply_tab_values(self, name)
+end
+
+function options_dialog:OnTabChange()
+	local name = self.tab:GetActiveId()
+	if not self.options[name] then return end
+	if not self.pages[name] then self:Build(name) end
+	for n, page in pairs(self.pages) do page:Show(n == name) end
+	self.caption:SetText(gs("ui_mm_option_caption_" .. name))
+end
+
+function options_dialog:SetCurrentValues()
+	SendScriptCallback("opt_menu_on_set_values", self, COptionsManager())
+	if self.mutants then self.mutants:Reload() end
+end
+
+-- the page on screen goes back to the defaults; nothing is stored before "Apply"
+function options_dialog:OnBtnReset()
+	local name = self.tab:GetActiveId()
+	local config = axr_main_options.get_config(self, name)
+	for _, row in ipairs(self.options[name]) do
+		for _, v in ipairs(row) do
+			if v.ctrl then
+				local get = v.get_value
+				v.get_value = nil
+				axr_main_options.set_values(self, nil, v, config, true)
+				v.get_value = get
+			end
+		end
+	end
+	if name == "mutants" then self.mutants:Reset() end
+end
+
+function options_dialog:OnBtnAccept()
+	if self.mutants then self.mutants:Accept() end
+	SendScriptCallback("opt_menu_on_accept", self, COptionsManager(), get_console())
+	get_console():execute("cfg_save")
+	self:Leave()
+end
+
+function options_dialog:OnBtnCancel() self:Leave() end
+
+function options_dialog:Leave()
+	self.hint:Show(false)
+	if self.owner then self.owner:ShowDialog(true) end
+	if self:IsShown() then self:HideDialog() end
+	if self.owner then self.owner:Show(true) end
+end
+
+function options_dialog:OnShowDialog() end
+
+function options_dialog:OnKeyboard(dik, action)
+	if CUIScriptWnd.OnKeyboard(self, dik, action) then return true end
+	if action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self:OnBtnCancel()
+		return true
+	end
+	return false
+end
+
+-------------------------------------------------------------------------------
+-- hints
+-------------------------------------------------------------------------------
+local function over(w) return w ~= nil and w:IsCursorOverWindow() end
+
+local function hint_of(v)
+	local id = strformat("ui_mm_%s_hint", v.id)
+	local text = gs(id)
+	return text ~= id and text ~= "" and text or nil
+end
+
+function options_dialog:Hovered()
+	if not axr_main.config:r_value("mm_options", "enable_show_options_hints", 1, true) then return end
+	for _, row in ipairs(self.options[self.tab:GetActiveId()] or {}) do
+		for _, v in ipairs(row) do
+			if over(v.ctrl) or over(v.label_wnd) then return v end
+		end
+	end
+end
+
+function options_dialog:Update()
+	CUIScriptWnd.Update(self)
+	if self.mutants then self.mutants:Update() end
+	local v = self:Hovered()
+	if v ~= self.hovered then
+		self.hovered = v
+		local text = v and hint_of(v)
+		self.hint:Show(text ~= nil)
+		if text then
+			self.hint_text:SetText(text)
+			self.hint_text:AdjustHeightToText()
+			self.hint:SetWndSize(vector2():set(self.hint:GetWidth(), self.hint_text:GetHeight() + 44))
+		end
+	end
+	if v and self.hint:IsShown() then
+		local pos = GetCursorPosition()
+		pos.x, pos.y = pos.x - self.hint:GetWidth(), pos.y - self.hint:GetHeight()
+		self.hint:SetWndPos(pos)
+		FitInRect(self.hint, HINT_ROOM, 0, 100)
+	end
+end

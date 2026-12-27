@@ -61,6 +61,7 @@ CWeapon::CWeapon()
 
 CWeapon::~CWeapon()
 {
+	GwModShowClear();
 	xr_delete(m_UIScope);
 	delete_data(m_scopes);
 }
@@ -920,6 +921,9 @@ void CWeapon::Load		(const char* section)
 
 	// Загрузка паттернов отдачи
 	LoadRecoilPatterns(section);
+	m_gw_recoil.Load(section);
+	m_gw_pattern_base[0] = cam_recoil.Pattern.Factor;
+	m_gw_pattern_base[1] = zoom_cam_recoil.Pattern.Factor;
 
 	if (pSettings->line_exist(section, "shell_section"))
 	{
@@ -1212,8 +1216,288 @@ void CWeapon::LoadFireParams		(const char* section)
 		zoom_cam_recoil.DispersionInc	= deg2rad( pSettings->r_float( section, "zoom_cam_dispersion_inc" ) ); 
 	}
 
+	// [GW compat] what recoil upgrades are measured against
+	m_gw_recoil_base[0] = cam_recoil.Dispersion + cam_recoil.DispersionInc;
+	m_gw_recoil_base[1] = zoom_cam_recoil.Dispersion + zoom_cam_recoil.DispersionInc;
+
 	CShootingObject::LoadFireParams(section);
 };
+
+//////////////////////////////////////////////////////////////////////////
+// [GW compat] climb-and-control recoil
+int g_gw_recoil = 4;
+
+// [GW compat] quick aiming
+int g_gw_log_hud = 0;
+int g_gw_fast_aim = 1;
+int g_gw_scope_view = 1;
+float g_gw_scope_fov = 0.f;
+int g_gw_reticle_x3 = 0, g_gw_reticle_x4 = 0;
+extern ENGINE_API bool g_gw_fast_fov;
+
+float CWeapon::GwAimTime() const
+{
+	return (g_gw_fast_aim ? clampr(m_zoom_params.m_fZoomRotateTime * 0.55f, 0.1f, 0.2f) : m_zoom_params.m_fZoomRotateTime) * m_gw_mods.AimTime;
+}
+
+// [GW compat] reticle of reflex sights: shape + 10 * colour, 0 - as the sight is made
+int g_gw_reticle_dot = 0, g_gw_reticle_holo = 0;
+static constexpr int GW_RETICLE_SHAPES = 6, GW_RETICLE_COLOURS = 6;
+
+// [GW compat] optics: hud fov that makes the glass the same size on screen with every sight, and the power
+const CWeapon::SGwScope& CWeapon::GwScope()
+{
+	if (m_gw_scope.Hud != hud_sect)
+	{
+		m_gw_scope = SGwScope();
+		m_gw_scope.Hud = hud_sect;
+		const char* const MAP = "gw_scopes";
+		if (hud_sect.size() && pSettings->section_exist(MAP) && pSettings->line_exist(MAP, hud_sect.c_str()))
+			sscanf(pSettings->r_string(MAP, hud_sect.c_str()), "%d, %f, %f", &m_gw_scope.Power, &m_gw_scope.Fov, &m_gw_scope.Radius);
+	}
+	return m_gw_scope;
+}
+
+float CWeapon::GwScopeFov(float power) const
+{
+	return 2.f * rad2deg(atanf(tanf(deg2rad(g_fov) * 0.5f) / power));
+}
+
+bool CWeapon::GwScopeZoomable()
+{
+	return IsZoomed() && GwScopeModel() && GwScope().Power == 6;
+}
+
+bool CWeapon::GwScopeStep(int step)
+{
+	if (!GwScopeModel() || GwScope().Power != 6)
+		return false;
+	const float power = clampr(m_gw_scope_power + step, 3.f, 6.f);
+	if (power != m_gw_scope_power)
+	{
+		m_gw_scope_power = power;
+		SetZoomFactor(GwScopeFov(power));
+		PlaySound(step > 0 ? "sndScopeZoomPlus" : "sndScopeZoomMinus", get_LastFP());
+	}
+	return true;
+}
+
+int* CWeapon::GwReflex()
+{
+	if (GwScopeModel())
+		return GwScope().Power == 3 ? &g_gw_reticle_x3 : GwScope().Power == 4 ? &g_gw_reticle_x4 : nullptr;
+
+	if (m_gw_reflex_hud != hud_sect)
+	{
+		m_gw_reflex_hud = hud_sect;
+		m_gw_reflex = nullptr;
+		const char* const MAP = "gw_reflex_sights";
+		if (hud_sect.size() && pSettings->section_exist(MAP) && pSettings->line_exist(MAP, hud_sect.c_str()))
+			m_gw_reflex = xr_strcmp(pSettings->r_string(MAP, hud_sect.c_str()), "holo") ? &g_gw_reticle_dot : &g_gw_reticle_holo;
+	}
+	return m_gw_reflex;
+}
+
+bool CWeapon::GwSwitchReticle(bool colour)
+{
+	int* value = ParentIsActor() ? GwReflex() : nullptr;
+	if (!value)
+		return false;
+	int shape = *value % 10, tint = *value / 10;
+	if (colour)
+		tint = (tint + 1) % GW_RETICLE_COLOURS;
+	else
+		shape = (shape + 1) % (GwScopeModel() ? 4 : GW_RETICLE_SHAPES);
+	*value = shape + tint * 10;
+	if (m_sounds.FindSoundItem("sndScopeZoomPlus", false))
+		PlaySound("sndScopeZoomPlus", get_LastFP());
+	return true;
+}
+
+void CWeapon::GwUpdateReticle()
+{
+	const int* value = GwReflex();
+	const int v = value ? *value : 0;
+	if (GwScopeModel())
+	{
+		// 10, 11 - scales at the sides, 12 - cross, 13 - broken circle, 14 - mil cross
+		const int power = GwScope().Power;
+		const float shape = power == 6 ? 14.f : 10.f + float((v % 10 + (power == 4 ? 3 : 0)) % 4);
+		Device.hudViewportData.GwReticle.set(shape, float(v / 10), GwScope().Radius, g_gw_scope_fov > 0.f ? 1.f : 0.f);
+		return;
+	}
+	// grenade launcher or the spare sight is in use: the glass stays dark
+	if (g_gw_scope_view && m_UIScope && GwScope().Power && IsScopeAttached() && !cast_weapon_binoculars() && !Allow3DScopes() && ParentIsActor())
+	{
+		Device.hudViewportData.GwReticle.set(10.f, 0.f, GwScope().Radius, 2.f);
+		return;
+	}
+	Device.hudViewportData.GwReticle.set(float(v % 10), float(v / 10), value == &g_gw_reticle_holo ? 1.f : 0.f, 0.f);
+}
+
+float GwRecoilStrength(const SGwRecoil& recoil)
+{
+	return g_gw_recoil == 4 ? recoil.Style : g_gw_recoil == 2 ? 0.6f : g_gw_recoil == 3 ? 1.5f : 1.f;
+}
+
+void SGwRecoil::Load(const char* section)
+{
+	static const char* const MAP = "gw_recoil_weapons";
+	Valid = false;
+	if (!pSettings->section_exist(MAP))
+		return;
+
+	// the section itself, its bare weapon, then the name without its "_<addon>" tails
+	string256 key;
+	if (!gw_mods::WeaponKey(MAP, section, key))
+		return;
+
+	const char* line = pSettings->r_string(MAP, key);
+	string128 profile, item;
+	_GetItem(line, 0, profile);
+	if (!pSettings->section_exist(profile))
+	{
+		Msg("! [gw_recoil] %s: no profile [%s]", key, profile);
+		return;
+	}
+	const float vert_k = _GetItemCount(line) > 1 ? (float)atof(_GetItem(line, 1, item)) : 1.f;
+	const float horz_k = _GetItemCount(line) > 2 ? (float)atof(_GetItem(line, 2, item)) : 1.f;
+
+	KickAdsMax = _GetItemCount(line) > 4 ? (float)atof(_GetItem(line, 4, item)) : 1.f;
+	Style = _GetItemCount(line) > 3 ? (float)atof(_GetItem(line, 3, item)) : 1.f;
+
+	auto num = [&](const char* name, float def) { return READ_IF_EXISTS(pSettings, r_float, profile, name, def); };
+	Vert = deg2rad(num("vert", 0.5f)) * vert_k;
+	Horz = deg2rad(num("horz", 0.2f)) * horz_k;
+	Bias = num("bias", 0.f);
+	Period = std::max(2.f, num("period", 14.f));
+	FirstShot = num("first_shot", 1.f);
+	RampFrom = num("ramp_from", 1.f);
+	RampShots = std::max(1.f, num("ramp_shots", 6.f));
+	Random = num("random", 0.1f);
+	Recover = clampr(num("recover", 0.f), 0.f, 1.f);
+	RecoverSpeed = num("recover_speed", 6.f);
+	Stiffness = num("stiffness", 1200.f);
+	Damping = num("damping", 55.f);
+	Impulse = num("impulse", 18.f);
+	Hip = num("hip", 1.f);
+	Crouch = num("crouch", 1.f);
+	CrouchLow = num("crouch_low", 1.f);
+	Move = num("move", 0.f);
+	AdsSpread = num("ads_spread", 1.f);
+	RandomHorz = num("random_horz", 0.2f);
+	Punch.set(deg2rad(num("cam_pitch", 0.f)), deg2rad(num("cam_yaw", 0.f)), deg2rad(num("cam_roll", 0.f)));
+	PunchFov = num("cam_fov", 0.f);
+	PunchStiffness = std::max(1.f, num("cam_stiffness", 900.f));
+	PunchDamping = num("cam_damping", 24.f);
+	KickBack = num("kick_back", 0.f);
+	KickUp = deg2rad(num("kick_up", 0.f));
+	KickSide = deg2rad(num("kick_side", 0.f));
+	KickRoll = deg2rad(num("kick_roll", 0.f));
+	KickAds = num("kick_ads", 1.f);
+	KickAdsRot = num("kick_ads_rot", 1.f);
+	KickStiffness = std::max(1.f, num("kick_stiffness", 800.f));
+	KickDamping = num("kick_damping", 48.f);
+
+	// every weapon has its own drift, the same one in every burst, so it can be learned
+	u32 hash = 2166136261u;
+	for (const char* c = key; *c; ++c)
+		hash = (hash ^ (u8)*c) * 16777619u;
+	Phase = float(hash % 1000u) * 0.001f * PI_MUL_2;
+	if (hash & 0x10000u)
+		Bias = -Bias;
+	Valid = true;
+}
+
+// kick of the shot number "shot" (from 0), before stance and upgrades
+void SGwRecoil::Step(int shot, CRandom& rnd, float& x, float& y) const
+{
+	const float n = (float)shot;
+	const float ramp = shot == 0 ? FirstShot : std::min(1.f, RampFrom + (1.f - RampFrom) * (n - 1.f) / RampShots);
+	const float drift = std::sin(PI_MUL_2 * n / Period + Phase) + Bias;
+	y = Vert * ramp * (1.f + rnd.randF(-Random, Random));
+	x = Horz * std::min(1.f, 0.35f + n / 6.f) * (drift + rnd.randF(-RandomHorz, RandomHorz) * 2.f);
+}
+
+bool CWeapon::GwRecoilActive()
+{
+	return g_gw_recoil && m_gw_recoil.Valid && ParentIsActor();
+}
+
+float CWeapon::GwRecoilFactor()
+{
+	// technicians' recoil upgrades change the legacy numbers: use how much they changed
+	const CameraRecoil& cur = IsZoomed() ? zoom_cam_recoil : cam_recoil;
+	const float base = m_gw_recoil_base[IsZoomed() ? 1 : 0];
+	float k = base > EPS ? (cur.Dispersion + cur.DispersionInc) / base : 1.f;
+	const float pattern_base = m_gw_pattern_base[IsZoomed() ? 1 : 0];
+	if (pattern_base > EPS)
+		k *= cur.Pattern.Factor / pattern_base;
+	clamp(k, 0.45f, 1.5f);
+
+	k *= GetAddonRecoil() * cur_silencer_koef.cam_dispersion;
+	if (!IsZoomed())
+		k *= m_gw_recoil.Hip;
+
+	CEntity::SEntityState state;
+	if (CActor* actor = H_Parent()->cast_actor(); actor && actor->g_State(state))
+	{
+		if (state.bCrouch)
+			k *= isActorAccelerated(actor->mstate_real, actor->IsZoomAimingMode()) ? m_gw_recoil.Crouch : m_gw_recoil.CrouchLow;
+		k *= 1.f + m_gw_recoil.Move * std::min(1.f, state.fVelocity / 5.f);
+	}
+	return clampr(k, 0.2f, 3.f) * GwRecoilStrength(m_gw_recoil);
+}
+
+void CWeapon::GwKick(CRandom& rnd)
+{
+	const SGwRecoil& R = m_gw_recoil;
+	const float pos_k = IsZoomed() ? R.KickAds : 1.f;
+	const float rot_k = IsZoomed() ? R.KickAdsRot : 1.f;
+	// speed that brings a critically damped spring to a displacement of 1
+	const float speed = std::sqrt(R.KickStiffness) * 2.718f * GwRecoilStrength(R) * m_gw_mods.Shake;
+	const float side = rnd.randF(-1.f, 1.f);
+
+	m_gw_kick_pos_vel.z -= R.KickBack * pos_k * speed;
+	m_gw_kick_rot_vel.x -= R.KickUp * rot_k * speed;
+	m_gw_kick_rot_vel.y += R.KickSide * rot_k * side * speed;
+	m_gw_kick_rot_vel.z += R.KickRoll * rot_k * (rnd.randI(2) ? 1.f : -1.f) * rnd.randF(0.6f, 1.f) * speed;
+}
+
+void CWeapon::GwUpdateKick(Fmatrix& trans)
+{
+	if (m_gw_kick_pos.square_magnitude() + m_gw_kick_pos_vel.square_magnitude() +
+		m_gw_kick_rot.square_magnitude() + m_gw_kick_rot_vel.square_magnitude() < 1e-10f)
+	{
+		return;
+	}
+
+	const float K = m_gw_recoil.KickStiffness, D = m_gw_recoil.KickDamping;
+	float left = std::min(Device.fTimeDelta, 0.1f);
+	while (left > 0.f)
+	{
+		const float dt = std::min(left, 0.004f);
+		left -= dt;
+		m_gw_kick_pos_vel.mad(m_gw_kick_pos, -K * dt).mul(std::max(0.f, 1.f - D * dt));
+		m_gw_kick_pos.mad(m_gw_kick_pos_vel, dt);
+		m_gw_kick_rot_vel.mad(m_gw_kick_rot, -K * dt).mul(std::max(0.f, 1.f - D * dt));
+		m_gw_kick_rot.mad(m_gw_kick_rot_vel, dt);
+	}
+
+	Fmatrix kick, axis;
+	// optics show the gun closer: the same movement on screen as without them
+	const float near_ = GwScopeModel() ? 1.f + (std::min(GwScope().Fov / 50.f, 1.f) - 1.f) * m_zoom_params.m_fZoomRotationFactor : 1.f;
+	kick.rotateX(m_gw_kick_rot.x * near_);
+	kick.mulA_43(axis.rotateY(m_gw_kick_rot.y * near_));
+	kick.mulA_43(axis.rotateZ(m_gw_kick_rot.z));
+	Fvector pos = m_gw_kick_pos;
+	pos.mul(near_);
+	const float max_back = m_gw_recoil.KickAdsMax;
+	if (IsZoomed() && pos.z < 0.f)		// a rear sight close to the eye must not go through the camera
+		pos.z = max_back * std::tanh(pos.z / max_back);
+	kick.translate_over(pos);
+	trans.mulB_43(kick);
+}
 
 void CWeapon::LoadRecoilPatterns(const char* section)
 {
@@ -1877,7 +2161,12 @@ void CWeapon::UpdateCL()
 	}
 
 	if (!!GetHUDmode()) {
-		m_current_inertion.lerp(m_base_inertion, m_zoom_inertion, m_zoom_params.m_fZoomRotationFactor);
+		InertionData aim_inertion = m_zoom_inertion;
+		if (g_gw_fast_aim)		// [GW compat] the sight does not lag behind the view
+		{
+			aim_inertion.OriginOffset = aim_inertion.PitchOffsetR = aim_inertion.PitchOffsetN = aim_inertion.PitchOffsetD = 0.f;
+		}
+		m_current_inertion.lerp(m_base_inertion, aim_inertion, m_zoom_params.m_fZoomRotationFactor);
 	}
 	else
 	{
@@ -2017,6 +2306,9 @@ void CWeapon::HideOneUpgradeLevel(const char* section)
 
 bool CWeapon::need_renderable()
 {
+	if (GwScopeModel())
+		return true;
+
 	return !(IsZoomed() && ZoomTexture() && !IsRotatingToZoom() && m_zoom_params.m_fZoomRotationFactor2 == 0.0f && !IsHudModelForceUnhide());
 }
 
@@ -2242,6 +2534,17 @@ bool CWeapon::Action(u16 cmd, u32 flags)
 		{
 			if (!IsAltZoomed() && IsZoomEnabled() && IsZoomed() && (flags & CMD_START))
 			{
+
+				// [GW compat] reflex sight: wheel up - next reticle, wheel down - next colour
+				if (GwSwitchReticle(cmd == kWPN_ZOOM_INC))
+				{
+					return true;
+				}
+
+				if (GwScopeStep(cmd == kWPN_ZOOM_INC ? 1 : -1))
+				{
+					return true;
+				}
 
 				if (cmd == kWPN_ZOOM_INC)
 				{
@@ -3005,6 +3308,8 @@ void CWeapon::UpdateHUDAddonsVisibility()
 
 	for (const auto& Upgrade : m_upgrades)
 	{
+		if (gw_mods::IsModule(Upgrade))
+			continue;
 		LPCSTR Parameters = pSettings->r_string(Upgrade, "section");
 		WeaponBoneVisibility::VisitBoneList(Parameters, "show_bones", true, false, [&](const shared_str& Bone, bool IsVisible, bool)
 		{
@@ -3084,6 +3389,8 @@ void CWeapon::UpdateAddonsVisibility()
 	xr_vector<shared_str> InstalledShow;
 	for (const auto& Upgrade : m_upgrades)
 	{
+		if (gw_mods::IsModule(Upgrade))
+			continue;
 		LPCSTR Parameters = pSettings->r_string(Upgrade, "section");
 		WeaponBoneVisibility::VisitBoneList(Parameters, "show_bones", true, false, [&](const shared_str& Bone, bool, bool)
 		{
@@ -3230,6 +3537,12 @@ bool CWeapon::CanLeaveAimNow()
 	const static bool isDelayedWeaponActions = EngineExternal()[EEngineExternalGame::EnableDelayedWeaponActions];
 
 	if (!isDelayedWeaponActions && !m_eAnimationsFlags.test(EAnimationsFlags::af_aim_in_out))
+	{
+		return IsZoomed();
+	}
+
+	// [GW compat] guns with an aim-out animation stayed in the sight until the last shot's animation was over
+	if (!isDelayedWeaponActions && GetState() == eFire && !IsPending())
 	{
 		return IsZoomed();
 	}
@@ -3509,6 +3822,9 @@ void CWeapon::OnZoomIn()
 		m_zoom_params.m_fCurrentZoomFactor = CurrentZoomFactor();
 	}
 
+	if (GwScopeModel())
+		SetZoomFactor(GwScopeFov(GwScope().Power == 6 ? m_gw_scope_power : float(GwScope().Power)));
+
 	UpdateZoomCrosshairUI();
 
 	GamePersistent().SetPickableEffectorDOF(true);
@@ -3575,6 +3891,12 @@ CUIStatic* CWeapon::ZoomTexture()
 bool CWeapon::Allow3DScopes() const
 {
 	return g_3d_scopes && m_Allow3DScope;
+}
+
+// [GW compat] optics as in PUBG: the sight itself stays on screen, the mark is drawn in its glass
+bool CWeapon::GwScopeModel()
+{
+	return g_gw_scope_view && m_UIScope && GwScope().Power && IsScopeAttached() && !cast_weapon_binoculars() && !IsGrenadeMode() && UseScopeTexture() && ParentIsActor();
 }
 
 bool CWeapon::UseScopeTexture()
@@ -3849,7 +4171,9 @@ void CWeapon::UpdateHudAdditonal(Fmatrix& trans)
 		curr_rot.set(zero_vel);
 	}
 
-	float factor = Device.fTimeDelta / m_zoom_params.m_fZoomRotateTime;
+	float factor = Device.fTimeDelta / GwAimTime();
+	const bool gw_fast = g_gw_fast_aim && idx != EHudOffsetType::eSafemode && m_fSafeModeRotationFactor <= 0.0f;
+	g_gw_fast_fov = g_gw_fast_aim && (IsZoomed() || m_zoom_params.m_fZoomRotationFactor > 0.f);
 
 	if (idx == EHudOffsetType::eSafemode || m_fSafeModeRotationFactor > 0.0f)
 	{
@@ -3858,7 +4182,23 @@ void CWeapon::UpdateHudAdditonal(Fmatrix& trans)
 
 	static constexpr float SPEED_FACTOR = 3.0f;
 
-	if (curr_offs.similar(saved_offs, EPS))
+	if (m_gw_aim_idx != int(idx))
+	{
+		m_gw_aim_idx = int(idx);
+		m_gw_aim_from[0] = saved_offs;
+		m_gw_aim_from[1] = saved_rot;
+		m_gw_aim_t = 0.f;
+	}
+	m_gw_aim_t = std::min(m_gw_aim_t + factor, 1.f);
+
+	if (gw_fast)
+	{
+		// ease out that really ends, without the long tail of the original
+		const float k = 1.f - (1.f - m_gw_aim_t) * (1.f - m_gw_aim_t);
+		saved_offs.lerp(m_gw_aim_from[0], curr_offs, k);
+		saved_rot.lerp(m_gw_aim_from[1], curr_rot, k);
+	}
+	else if (curr_offs.similar(saved_offs, EPS))
 	{
 		saved_offs.set(curr_offs);
 	}
@@ -3867,7 +4207,10 @@ void CWeapon::UpdateHudAdditonal(Fmatrix& trans)
 		saved_offs.add(Fvector().sub(curr_offs, saved_offs).mul(factor * SPEED_FACTOR));
 	}
 
-	if (curr_rot.similar(saved_rot, EPS))
+	if (gw_fast)
+	{
+	}
+	else if (curr_rot.similar(saved_rot, EPS))
 	{
 		saved_rot.set(curr_rot);
 	}
@@ -3891,6 +4234,36 @@ void CWeapon::UpdateHudAdditonal(Fmatrix& trans)
 
 	hud_rotation.translate_over(saved_offs);
 	trans.mulB_43(hud_rotation);
+	GwUpdateKick(trans);
+	GwUpdateReticle();
+	if (g_gw_log_hud)
+	{
+		g_gw_log_hud = 0;
+		// the nearest visible point of the weapon that would still be on the screen at the near plane
+		Fmatrix m;
+		m.mul_43(Device.mView, hi->m_item_transform);
+		const float near_z = Device.fHUDViewportNear, wide = near_z * 1.6f;
+		const float max_x = wide / std::abs(Device.mProject_hud._11), max_y = wide / std::abs(Device.mProject_hud._22);
+		float dist = 10.f;
+		xr_string bone = "-";
+		xr_vector<Fvector> verts;
+		for (u16 b = 0; b < hi->m_model->LL_BoneCount(); ++b)
+		{
+			if (!hi->m_model->LL_GetBoneVisible(b))
+				continue;
+			hi->m_model->EnumBoneVertices(verts, b);
+			for (Fvector v : verts)
+			{
+				m.transform_tiny(v);
+				if (v.z > near_z && v.z < dist && std::abs(v.x) < max_x && std::abs(v.y) < max_y)
+				{
+					dist = v.z;
+					bone = hi->m_model->LL_BoneName_dbg(b);
+				}
+			}
+		}
+		Msg("[gw_hud] %s %.4f %s zoom %d", cNameSect().c_str(), dist, bone.c_str(), IsZoomed() ? 1 : 0);
+	}
 
 	if (IsZoomed())
 	{
@@ -4025,6 +4398,9 @@ void CWeapon::render_item_ui()
 			Vision->Draw();
 		}
 	}
+
+	if (GwScopeModel())
+		return;
 
 	ZoomTexture()->Update	();
 	ZoomTexture()->Draw		();
@@ -4166,6 +4542,9 @@ bool CWeapon::use_crosshair() const
 
 bool CWeapon::show_indicators()
 {
+	if (GwScopeModel())
+		return true;
+
 	if (!IsGrenadeMode() && !IsRotatingToZoom())
 	{
 		if (bUseAltScope && bScopeIsHasTexture && IsScopeAttached() && (ZoomTexture() != nullptr || Allow3DScopes()))
@@ -4694,6 +5073,13 @@ u32 CWeapon::Cost() const
 float CWeapon::GetHudFov()
 {
 	float get = inherited::GetHudFov() / m_fHudFovFactor;
+	if (GwScopeModel())
+	{
+		const float hip = get * m_fHudFovFactor;
+		const float aim = g_gw_scope_fov > 0.f ? g_gw_scope_fov : GwScope().Fov;
+		return hip + (aim - hip) * m_zoom_params.m_fZoomRotationFactor;
+	}
+
 	float zoom = m_HudFovZoom ? m_HudFovZoom : Allow3DScopes() && IsLensedScopeInstalled() ? get : (get * Device.fFOV / g_fov);
 	get += (zoom - get) * m_zoom_params.m_fZoomRotationFactor;
 
@@ -4992,6 +5378,8 @@ void CWeapon::LoadScopeEffects(const char* Section)
 
 	for (const shared_str& Upgrade : m_upgrades)
 	{
+		if (gw_mods::IsModule(Upgrade))
+			continue;
 		const shared_str Parameters = pSettings->r_string(Upgrade, "section");
 		process_if_exists_set(Parameters.c_str(), "scope_alive_detector", m_zoom_params.m_sUseBinocularVision, false);
 		process_if_exists_set(Parameters.c_str(), "scope_nightvision", m_zoom_params.m_sUseZoomPostprocess, false);
@@ -5459,6 +5847,8 @@ void CWeapon::LoadNightBrightnessParamsFromSection(shared_str sect)
 	u32 DefaultStep = READ_IF_EXISTS(pSettings, r_u32, sect, "default_brightness_step", m_lens_night_brightness.steps);
 	for (const shared_str& Upgrade : m_upgrades)
 	{
+		if (gw_mods::IsModule(Upgrade))
+			continue;
 		const shared_str Parameters = pSettings->r_string(Upgrade, "section");
 		float Value;
 		if (process_if_exists_set(Parameters.c_str(), "max_night_brightness", Value, false))

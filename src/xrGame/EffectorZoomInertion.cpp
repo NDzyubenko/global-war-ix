@@ -92,6 +92,12 @@ void			CEffectorZoomInertion::CalcNextPoint		()
 
 bool CEffectorZoomInertion::ProcessCam(SCamEffectorInfo& info)
 {
+	extern int g_gw_fast_aim;
+	if (g_gw_fast_aim)		// [GW compat] no drift of the aim
+	{
+		return true;
+	}
+
 	bool camera_moved = false;
 
 	//определяем двигал ли прицелом актер

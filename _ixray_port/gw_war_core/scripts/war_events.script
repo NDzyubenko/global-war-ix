@@ -1,0 +1,144 @@
+--[[
+	War events: the one dispatcher behind RegisterScriptCallback / SendScriptCallback.
+	The event list is IX's (ixr_signals) plus the war's own. Over IX's sender it adds: no per-call lookup of
+	the module, handlers in the order they registered, a minimal interval per handler, and a failing
+	handler is reported and does not stop the others.
+]]
+
+WAR_EVENTS = {
+	"actor_on_update_fast", "actor_on_update_slow", "npc_on_switched_to_online", "npc_on_switched_to_offline",
+	"on_after_factions_update", "opt_menu_on_accepted", "sim_initialized", "on_change_hanter_level", "actor_menu_mode_changed",
+	"smart_terrain_on_capture_start", "smart_terrain_on_capture_progress", "smart_terrain_on_capture_finished", "smart_terrain_on_capture_aborted",
+	"squad_on_remove", "squad_on_switched_to_online", "squad_on_switched_to_offline", "TrdWndOpened", "TrdWndClosed",
+}
+
+local lists = {}		-- event -> array of { f, ms, next }, replaced (never edited) on change
+local unknown = {}
+local reported = {}
+local pcall, type, pairs = pcall, type, pairs
+
+function add_event(name)
+	if name == nil or lists[name] then return false end
+	lists[name] = {}
+	return true
+end
+
+function remove_event(name)
+	if not lists[name] then return false end
+	lists[name] = nil
+	return true
+end
+
+function has_event(name) return lists[name] ~= nil end
+function count(name) return lists[name] and #lists[name] or 0 end
+
+-- ms: the handler is called at most once in that many milliseconds
+function register(name, f, ms)
+	if name == nil or f == nil then
+		printf("! war_events: bad registration, event=%s handler=%s", name, f)
+		callstack()
+		return false
+	end
+	local old = lists[name]
+	if not old then
+		if not unknown[name] then
+			unknown[name] = true
+			printf("~ war_events: nobody declares the event '%s', the handler will not be called", name)
+		end
+		return false
+	end
+	ms = tonumber(ms)
+	local new = {}
+	for i = 1, #old do
+		if rawequal(old[i].f, f) then
+			old[i].ms = ms
+			return true
+		end
+		new[i] = old[i]
+	end
+	new[#new + 1] = { f = f, ms = ms, next = 0 }
+	lists[name] = new
+	return true
+end
+
+function unregister(name, f)
+	local old = name and lists[name]
+	if not old then return end
+	local new = {}
+	for i = 1, #old do
+		if not rawequal(old[i].f, f) then new[#new + 1] = old[i] end
+	end
+	lists[name] = new
+end
+
+-- always in the log, unlike printf
+function log_error(what, err)
+	SemiLog(string.format("! [war] ERROR %s: %s", tostring(what), tostring(err)))
+end
+
+local function report(name, err)
+	local key = name .. tostring(err)
+	local n = (reported[key] or 0) + 1
+	reported[key] = n
+	if n <= 3 then log_error("event " .. name, tostring(err) .. (n == 3 and " (repeats are not logged)" or "")) end
+end
+
+function send(name, ...)
+	local list = lists[name]
+	if not list then return end
+	local now
+	for i = 1, #list do
+		local h = list[i]
+		local due = true
+		if h.ms then
+			now = now or time_global()
+			-- time_global can restart after a load
+			due = now >= h.next or h.next - now > h.ms
+			if due then h.next = now + h.ms end
+		end
+		if due then
+			local f, ok, err = h.f, true, nil
+			if type(f) == "function" then
+				ok, err = pcall(f, ...)
+			else
+				local m = f[name]
+				if m then ok, err = pcall(m, f, ...) end
+			end
+			if not ok then report(name, err) end
+		end
+	end
+end
+
+-- IX's modules reach the signals module directly: they get the same dispatcher
+local function install()
+	local m = ixr_module_signals
+	if __ixr_override_signals_intercepts then
+		add_event("update") add_event("load") add_event("save") add_event("save_file_loaded")
+		add_event("save_file_created") add_event("new_game_created") add_event("actor_on_spawn")
+		__ixr_override_signals_intercepts.configure({ add_intercept = add_event, remove_intercept = remove_event })
+	end
+	for _, name in ipairs(WAR_EVENTS) do add_event(name) end
+	m.add_intercept, m.remove_intercept = add_event, remove_event
+	m.subscribe_to_event, m.callback_set = register, register
+	m.un_subscribe_from_event, m.callback_unset = unregister, unregister
+	m.send_event, m.make_callback = send, send
+	_G.AddIntercept, _G.RemoveIntercept = add_event, remove_event
+	_G.RegisterScriptCallback, _G.callback_set = register, register
+	_G.UnregisterScriptCallback, _G.callback_unset = unregister, unregister
+	_G.SendScriptCallback, _G.make_callback = send, send
+end
+install()
+
+-- the main menu works before any on_game_start: its handlers are here from the beginning
+function menu_handlers()
+	register("main_menu_on_init", axr_main.main_menu_on_init)
+	register("main_menu_on_quit", axr_main.main_menu_on_quit)
+	register("main_menu_on_init", closecaption.main_menu_on_init)
+	register("main_menu_on_quit", closecaption.main_menu_on_quit)
+	register("opt_menu_on_init", axr_main_options.opt_menu_on_init)
+	register("opt_menu_on_set_values", axr_main_options.opt_menu_on_set_values)
+	register("opt_menu_on_accept", function(menu, opt, console)
+		axr_main_options.opt_menu_on_accept(menu, opt, console)
+		send("opt_menu_on_accepted")
+	end)
+end

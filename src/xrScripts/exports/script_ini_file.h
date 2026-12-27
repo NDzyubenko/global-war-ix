@@ -63,6 +63,7 @@ public:
 			bool save_as(const char* new_fname /* = 0 */);
 			void save_at_end(bool b);
 			void remove_line(const char* S, const char* L);
+			void truncate(); // [GW compat] forget everything read, the file is written anew
 			void set_override_names(bool b);
 			u32 section_count();
 			void set_readonly(bool b);

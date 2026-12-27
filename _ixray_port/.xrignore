@@ -1,0 +1,14 @@
+# Substring match on unix-style full path.
+# GW shaders are OpenXRay-format: hide them, IX-Ray shaders come from ixr_addons/00_ixray_core.
+/gamedata/shaders/
+
+Thumbs.db
+.svn
+/.git/
+/.vs/
+/temp/
+.md
+.7z
+.rar
+.zip
+.diff

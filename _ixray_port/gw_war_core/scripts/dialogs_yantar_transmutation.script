@@ -1,0 +1,119 @@
+-- Sakharov's transmutation: the list of recipes, ordering one, taking the result.
+
+local gs = GetString
+local RESULT_TASK = "yan_stalker_sakharov_take_transmutation_result"
+local PAGE = 5
+
+transmutationLevel = 0
+local ordered = ""
+local first, possible = 0, {}   -- page start; recipes the player can order now
+
+function count_item(section)
+	local n = 0
+	db.actor:iterate_inventory(function(_, item) if item:section() == section then n = n + 1 end end, nil)
+	return n
+end
+
+local function has_all(recipe)
+	for section, n in pairs(recipe.components) do
+		if count_item(section) < n then return false end
+	end
+	return true
+end
+
+local function refresh()
+	possible = {}
+	for _, r in ipairs(yantar_transmutation_recipes.getRecipts(transmutationLevel)) do
+		if db.actor:money() >= r.cost and has_all(r) then possible[#possible + 1] = r end
+	end
+	if first >= #possible then first = 0 end
+end
+
+function take_items(list)
+	for section, n in pairs(list) do xr_effects.remove_item(nil, nil, { section, n }) end
+end
+
+local function recipes_text()
+	local text = gs("st_gw_recipes")
+	for _, r in ipairs(yantar_transmutation_recipes.getRecipts(transmutationLevel)) do
+		local parts = {}
+		for section, n in pairs(r.components) do
+			parts[#parts + 1] = yantar_transmutation_recipes.item_name(section) .. (n > 1 and " x" .. n or "")
+		end
+		table.sort(parts)
+		text = text .. (has_all(r) and "\\n%c[255,0,255,0]" or "\\n%c[255,255,0,0]") .. r.name .. " (" .. table.concat(parts, " + ")
+			.. "). " .. r.cost .. " RU%c[default]"
+	end
+	return text .. "\\n\\n" .. gs("yan_stalker_sakharov_available_recipt_text_red") .. "\\n"
+		.. gs("yan_stalker_sakharov_available_recipt_text_green")
+end
+
+local function order(n)
+	return function(a, b)
+		local r = possible[first + n]
+		if not r or not has_all(r) or db.actor:money() < r.cost then return end
+		dialogs.relocate_money_from_actor(a, b, r.cost)
+		take_items(r.components)
+		ordered = r.id
+		db.actor:give_game_news(gs("st_gw_transmutation"), strformat(gs("st_gw_transmutation_ordered"), r.name, r.cost),
+			news_manager.tips_icons["saharov"], 0, 15000)
+		task_manager.get_task_manager():give_task(RESULT_TASK)
+		utils.save_ctime(db.actor, RESULT_TASK, game.get_game_time())
+	end
+end
+
+function give_player_transmutation_result()
+	if ordered == "" then return end
+	alife():create(ordered, db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id(), db.actor:id())
+	news_manager.relocate_item(db.actor, "in", ordered)
+	ordered = ""
+	local tm = task_manager.get_task_manager()
+	if tm.task_info[RESULT_TASK] then tm:set_task_completed(RESULT_TASK) end
+end
+
+function actor_has_not_transmutation_result_task()
+	return task_manager.get_task_manager().task_info[RESULT_TASK] == nil
+end
+
+function actor_has_transmutation_result_task_completed()
+	local t = task_manager.get_task_manager().task_info[RESULT_TASK]
+	return t ~= nil and t.stage >= 2
+end
+
+function init_dialog(dialog)
+	war_dialog.build(dialog, "transmutation")
+end
+
+local function register()
+	local menu = { say = recipes_text, next = {} }
+	local function add(node) menu.next[#menu.next + 1] = node end
+	-- its condition is asked first, so the page is ready for the rest
+	add({ cond = function() refresh() return true end, back = menu, say = function()
+		return strformat(gs("st_gw_page"), math.min(first + 1, #possible), math.min(first + PAGE, #possible), #possible)
+	end })
+	for n = 1, PAGE do
+		add({ cond = function() return possible[first + n] ~= nil end, act = order(n), say = function()
+			local r = possible[first + n]
+			return r and r.name .. " (" .. r.cost .. " RU)" or ""
+		end, next = { { text = "yan_stalker_sakharov_transmutation_recipes_npc_1110" } } })
+	end
+	add({ text = "st_gw_recipes_prev", back = menu, cond = function() return first > 0 end,
+		act = function() first = math.max(0, first - PAGE) end })
+	add({ text = "st_gw_recipes_next", back = menu, cond = function() return first + PAGE < #possible end,
+		act = function() first = first + PAGE end })
+	add({ text = "yan_stalker_sakharov_transmutation_recipes_actor_14" })
+	war_dialog.register("transmutation", { text = "yan_stalker_sakharov_transmutation_recipes_actor_0", next = { menu } })
+end
+
+function on_game_start()
+	register()
+	RegisterScriptCallback("save_state", function(m)
+		m.transmutation = { offeredArtefact = ordered, transmutationLevel = transmutationLevel }
+	end)
+	RegisterScriptCallback("load_state", function(m)
+		local s = m.transmutation
+		if not s then return end
+		ordered, transmutationLevel = s.offeredArtefact or "", s.transmutationLevel or 0
+		m.transmutation = nil
+	end)
+end

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<string_table>
+	<string id="ls_header">
+		<text>Tips</text>
+	</string>
+	<string id="ls_tip_number">
+		<text>Tip #</text>
+	</string>
+	<string id="ls_tip_1">
+		<text>A point is yours while your people hold it. After a capture don't take everyone away: its former owner may come back in a few hours.</text>
+	</string>
+	<string id="ls_tip_2">
+		<text>Right click on your own point on the PDA map gives an order: hold it or attack the nearest enemy point.</text>
+	</string>
+	<string id="ls_tip_3">
+		<text>A trader sells attack squads. A squad appears right at the chosen point and starts to capture it.</text>
+	</string>
+	<string id="ls_tip_4">
+		<text>In Hegemony a killed leader gives everything to the winner: the points and squads of the faction on every level become yours.</text>
+	</string>
+	<string id="ls_tip_5">
+		<text>Last Stand begins after the war is won: five waves of enemies land on your points. Leave people to guard them.</text>
+	</string>
+	<string id="ls_tip_6">
+		<text>Faction leaders are much tougher than common fighters, and the higher the difficulty, the more health they have.</text>
+	</string>
+	<string id="ls_tip_7">
+		<text>The higher the rank of a fighter, the more health they have. Use bursts against the experienced ones and aim for the head.</text>
+	</string>
+	<string id="ls_tip_8">
+		<text>The zombied don't fight for bases, they wander between lairs. Turn mutants off in the Global War options and they are gone too.</text>
+	</string>
+	<string id="ls_tip_9">
+		<text>Recoil climbs, so pull the mouse down. Soviet guns kick hard, western ones are softer.</text>
+	</string>
+	<string id="ls_tip_10">
+		<text>A compensator, a grip and a bigger magazine go on the weapon card in the inventory. They make a rifle much easier to control.</text>
+	</string>
+	<string id="ls_tip_11">
+		<text>While aiming through a reflex or holographic sight, wheel up changes the shape of the reticle and wheel down its colour.</text>
+	</string>
+	<string id="ls_tip_12">
+		<text>The 6x scope zooms from three to six with the mouse wheel. On 3x and 4x scopes the wheel changes the mark and its colour.</text>
+	</string>
+	<string id="ls_tip_13">
+		<text>Lying down helps to aim and to stay behind low cover. The key for it is set in the controls options.</text>
+	</string>
+	<string id="ls_tip_14">
+		<text>Q and E lean: you can shoot around a corner and hardly leave cover.</text>
+	</string>
+	<string id="ls_tip_15">
+		<text>Search the bodies: besides a patch there may be ammo, food, medicine and repair kits.</text>
+	</string>
+	<string id="ls_tip_16">
+		<text>A repair kit fixes the most worn gun or suit, but not everything: take badly broken gear to a mechanic.</text>
+	</string>
+	<string id="ls_tip_17">
+		<text>Tasks of the leader in the PDA bring money and fresh squads: capture a point, hold it or kill a foreign leader.</text>
+	</string>
+	<string id="ls_tip_18">
+		<text>The difficulty can be changed at any time: Options, Game, Difficulty. It changes the damage you take and the leaders' health at once.</text>
+	</string>
+	<string id="ls_tip_19">
+		<text>Artefacts don't lie in plain sight. Take a detector in your hand and keep to the edge of the anomaly.</text>
+	</string>
+	<string id="ls_tip_20">
+		<text>If the game crashed, the log file is in the game folder: appdata_ix, then logs. The newest file is the right one.</text>
+	</string>
+</string_table>

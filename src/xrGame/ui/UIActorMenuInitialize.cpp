@@ -29,7 +29,8 @@
 #include "../xrUI/Widgets/UIProgressBar.h"
 #include "../../xrUI/Widgets/UITabButton.h"
 
-CUIActorMenu::CUIActorMenu()
+CUIActorMenu::CUIActorMenu(const char* layout)
+	: m_layout(layout)
 {
 	LoadCallbackGlobals(m_isCanDisassembleItem, m_onCanDisassembleItem, "OnCanDisassembleItem");
 	LoadCallbackGlobals(m_isQuestionDisassembleItem, m_onQuestionDisassembleItem, "OnQuestionDisassembleItem");
@@ -48,7 +49,7 @@ CUIActorMenu::~CUIActorMenu()
 void CUIActorMenu::Construct()
 {
 	CUIXml								uiXml;
-	uiXml.Load							(CONFIG_PATH, UI_PATH, "actor_menu.xml");
+	uiXml.Load							(CONFIG_PATH, UI_PATH, m_layout);
 
 	inherited::InitBase					(uiXml);
 
@@ -56,6 +57,8 @@ void CUIActorMenu::Construct()
 
 	xml_init.InitWindow					(uiXml, "main", 0, this);
 	m_hint_wnd = UIHelper::CreateHint	(uiXml, "hint_wnd");
+
+	GwCreateCards						(uiXml);
 
 	m_LeftBackground					= new CUIStatic();
 	m_LeftBackground->SetAutoDelete		(true);

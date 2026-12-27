@@ -1,0 +1,195 @@
+-- [GW compat] Orders for the actor's own points, from the PDA map (right click on a point of your faction):
+--   "defend": the squads that were there when the order was given stay at the point and come back if sent away;
+--   "attack": squads at the point (all but one, which stays as a garrison) go to the nearest enemy point on the
+--             same level, again and again while the order stands.
+-- Orders are kept in the save (.scoc).
+
+local TICK_MS = 15000
+local orders = {}        -- [smart_id] = { kind = "defend"|"attack", squads = { [squad_id] = true } }
+local next_tick = 0
+
+-- base staff (traders, barmen, medics, mechanics, guides) never leave their point
+function gw_war_options_staff(sq)
+	local sec = sq:section_name()
+	for _, w in ipairs({ "trader", "barmen", "barman", "medik", "medic", "mechanic", "tech", "guide", "provodnik", "explorer" }) do
+		if sec:find(w, 1, true) then return true end
+	end
+	return false
+end
+
+local function T(id) return game.translate_string(id) end
+
+local function level_of(obj)
+	return obj and obj.m_game_vertex_id and game_graph():vertex(obj.m_game_vertex_id):level_id()
+end
+
+local function own_smart(id)
+	local s = id and alife_object(id)
+	if not (s and IsSmart(s)) then return nil end
+	if s.owning_faction ~= sim_brain.actor_faction then return nil end
+	return s
+end
+
+local function is_companion(squad)
+	return axr_companions and axr_companions.companion_squads and axr_companions.companion_squads[squad.id] ~= nil
+end
+
+-- the actor faction's ordinary squads at (or heading to) a point
+local function squads_of(smart)
+	local t = {}
+	local board = SIMBOARD.smarts[smart.id]
+	for id, sq in pairs(board and board.squads or {}) do
+		if IsSquad(sq) and sq:get_squad_community() == sim_brain.actor_faction and not IsLeaderSquad(sq) and not is_companion(sq)
+			and not (sim_tables.ignore and sim_tables.ignore[sq:section_name()]) and not gw_war_options_staff(sq) then
+			t[#t + 1] = sq
+		end
+	end
+	return t
+end
+
+local function nearest_enemy_smart(smart)
+	local lvl, af = level_of(smart), sim_brain.actor_faction
+	-- the nearest enemy point on this level; if the level is clear, the nearest one in the Zone (global map)
+	local best, bd, far, fd
+	local gp = game_graph():vertex(smart.m_game_vertex_id):game_point()
+	for _, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		local f = s and s.owning_faction
+		if f and f ~= af and f ~= "none" and f ~= "trader" and f ~= "monster" then
+			if level_of(s) == lvl then
+				local d = s.position:distance_to_sqr(smart.position)
+				if not bd or d < bd then best, bd = s, d end
+			elseif not best then
+				local d = game_graph():vertex(s.m_game_vertex_id):game_point():distance_to_sqr(gp)
+				if not fd or d < fd then far, fd = s, d end
+			end
+		end
+	end
+	return best or far
+end
+
+------------------------------------------------------------------------------------------------------------------------
+
+function give_order(smart_id, kind)
+	local smart = own_smart(smart_id)
+	if not smart then return end
+	if kind == nil then
+		orders[smart_id] = nil
+		utils.news(T("st_gw_orders_title"), string.format(T("st_gw_orders_cancelled"), game.translate_string(smart:name())))
+		return
+	end
+	local o = { kind = kind, squads = {} }
+	for _, sq in ipairs(squads_of(smart)) do o.squads[sq.id] = true end
+	orders[smart_id] = o
+	utils.news(T("st_gw_orders_title"), string.format(T(kind == "defend" and "st_gw_orders_defend_given" or "st_gw_orders_attack_given"),
+		game.translate_string(smart:name())))
+end
+
+local function tick()
+	for smart_id, o in pairs(orders) do
+		local smart = own_smart(smart_id)
+		if not smart then
+			-- the point was lost: the order ends
+			local s = alife_object(smart_id)
+			orders[smart_id] = nil
+			log1(string.format("[GW compat] orders: point %s lost, order dropped", s and s:name() or tostring(smart_id)))
+			if s then utils.news(T("st_gw_orders_title"), string.format(T("st_gw_orders_lost"), game.translate_string(s:name()))) end
+		elseif o.kind == "defend" then
+			for id, _ in pairs(o.squads) do
+				local sq = alife_object(id)
+				if not (IsSquad(sq) and sq:get_squad_community() == sim_brain.actor_faction) then
+					o.squads[id] = nil
+				elseif sq.assigned_target_id ~= smart.id and not is_companion(sq) then
+					sim_squad.set_target(sq, smart.id)
+				end
+			end
+			-- squads that arrive later join the defence
+			for _, sq in ipairs(squads_of(smart)) do o.squads[sq.id] = true end
+		elseif o.kind == "attack" then
+			local here = squads_of(smart)
+			if #here > 1 then
+				local target = nearest_enemy_smart(smart)
+				if target then
+					for i = 2, #here do
+						if here[i].assigned_target_id ~= target.id then
+							sim_squad.set_target(here[i], target.id)
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function actor_on_update()
+	local tg = time_global()
+	if tg < next_tick then return end
+	if next_tick == 0 then next_tick = tg + 30000 return end  -- let the war board settle after a load
+	next_tick = tg + TICK_MS
+	if not (sim_brain.actor_faction and SIMBOARD and SIMBOARD.smarts) then return end
+	local ok, err = pcall(tick)
+	if not ok then log1("! [GW compat] orders: " .. tostring(err)) end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+-- PDA map menu
+
+local function map_spot_menu_add_property(property_ui, id, level_name)
+	if not own_smart(id) then return end
+	local o = orders[id]
+	if not (o and o.kind == "defend") then property_ui:AddItem(T("st_gw_orders_defend")) end
+	if not (o and o.kind == "attack") then property_ui:AddItem(T("st_gw_orders_attack")) end
+	if o then property_ui:AddItem(T("st_gw_orders_cancel")) end
+end
+
+local function map_spot_menu_property_clicked(property_ui, id, level_name, prop)
+	if prop == T("st_gw_orders_defend") then give_order(id, "defend")
+	elseif prop == T("st_gw_orders_attack") then give_order(id, "attack")
+	elseif prop == T("st_gw_orders_cancel") then give_order(id, nil) end
+end
+
+------------------------------------------------------------------------------------------------------------------------
+
+function order_of(smart_id)
+	return orders[smart_id] and orders[smart_id].kind
+end
+
+local function save_state(m_data)
+	local t = {}
+	for id, o in pairs(orders) do
+		local sq = {}
+		for sid, _ in pairs(o.squads) do sq[#sq + 1] = sid end
+		t[#t + 1] = { id = id, kind = o.kind, squads = sq }
+	end
+	m_data.gw_orders = t
+end
+
+local function load_state(m_data)
+	orders = {}
+	for _, r in ipairs(type(m_data.gw_orders) == "table" and m_data.gw_orders or {}) do
+		if type(r.id) == "number" and (r.kind == "defend" or r.kind == "attack") then
+			local o = { kind = r.kind, squads = {} }
+			for _, sid in ipairs(type(r.squads) == "table" and r.squads or {}) do
+				if type(sid) == "number" then o.squads[sid] = true end
+			end
+			orders[r.id] = o
+		end
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("map_spot_menu_add_property", map_spot_menu_add_property)
+	RegisterScriptCallback("map_spot_menu_property_clicked", map_spot_menu_property_clicked)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	-- load_state fires while the save is read, before scripts register: read the stored table once the actor is in
+	RegisterScriptCallback("actor_on_first_update", function()
+		local ok, st = pcall(alife_storage_manager.get_state)
+		if ok and type(st) == "table" then load_state(st) end
+	end)
+end
+
+function debug_tick() return tick() end
+
+function debug_nearest_enemy(smart) return nearest_enemy_smart(smart) end

@@ -441,7 +441,9 @@ void CInventoryOwner::spawn_supplies()
 	CGameObject* game_object = cast_game_object();
 	VERIFY(game_object);
 
-	if (use_bolts())
+	// [GW] actor_bolts = false: the player has no bolts
+	const bool no_bolts = game_object->cast_actor() != nullptr && !READ_IF_EXISTS(pGameGlobals, r_bool, "actor_item", "actor_bolts", true);
+	if (use_bolts() && !no_bolts)
 	{
 		Level().spawn_item(pGameGlobals->r_string("actor_item", "bolt_item"), game_object->Position(), game_object->ai_location().level_vertex_id(), game_object->ID());
 	}

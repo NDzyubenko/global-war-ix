@@ -29,6 +29,7 @@ class CUIGamepadLegend;
 class CUIXml;
 class CUIXmlInit;
 class CGameFont;
+class CUIGwWeaponCard;
 
 class CUIActorMenu final : 
 						public CUIWndCallback,
@@ -148,6 +149,13 @@ public:
 
 protected:			
 	void						Construct							();
+	// [GW compat] weapon cards of the new inventory (UIGwInventory.cpp)
+	void						GwCreateCards						(CUIXml& xml);
+	void						GwUpdateCards						();
+	virtual bool				GwDropOnCard						(CUICellItem* cell);
+	virtual bool				GwQuickAttach						(CUICellItem* cell);
+	const char*					m_layout = "actor_menu.xml";
+	xr_vector<CUIGwWeaponCard*>	m_gw_cards;
 	void						InitActorWeightSection				(CUIXml& uiXml, CUIXmlInit& xmlInit);
 	void						InitActorVolumeSection				(CUIXml& uiXml, CUIXmlInit& xmlInit);
 	void						AlignActorWeightRowVertically		();
@@ -191,7 +199,8 @@ protected:
 	virtual void				TradeShowMessage					(s64 money_actor, s64 money_patner);
 
 public:
-								CUIActorMenu						();
+								CUIActorMenu						(const char* layout = "actor_menu.xml");
+	void						GwDetach							(const char* section, CInventoryItem* gun);
 	virtual						~CUIActorMenu						();
 
 	virtual CInventoryOwner*	GetInventoryOwner					() { return m_pActorInvOwner; }

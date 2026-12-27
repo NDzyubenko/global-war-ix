@@ -957,6 +957,7 @@ bool CUIActorMenuBase::ToSlot(CUICellItem* itm, bool force_place, u16 slot_id)
 		// Same idea as DEVICE_SLOT: allow double-click swap out of a busy slot even when marked persistent.
 		const bool allowPersistentForceSwap =
 			(slot_id == DEVICE_SLOT) ||
+			(slot_id == GRENADE_SLOT && !IsSlotHiddenInUi(slot_id)) ||		// [GW compat]
 			(slot_id == PISTOL_SLOT_NEW && InventoryHolsterPistolSlotActiveInSettings());
 		if (GetInventoryOwner()->inventory().SlotIsPersistent(slot_id) && !allowPersistentForceSwap)
 			return false;

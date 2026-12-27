@@ -134,6 +134,9 @@ protected:
 	st_vec									m_custom_statics;
 
 	CUIActorMenu*		m_ActorMenu;
+	// [GW compat] the inventory with its own layout (gw_inventory.xml); m_ActorMenu is the one in use now
+	CUIActorMenu*		m_gw_menus[2]{};
+	void				GwUseMenu				(bool inventory);
 	CUIInventoryWnd*	m_InventoryMenu;
 	CUICarBodyWnd*		m_CarBodyMenu;
 	CUITradeWnd*		m_TradeMenu;

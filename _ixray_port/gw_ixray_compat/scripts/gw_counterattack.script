@@ -1,0 +1,141 @@
+-- [GW compat] Counterattacks: when the actor's faction takes a point from another faction, that faction tries to
+-- win it back some game hours later with squads from its points on the same level (if it still has any there).
+-- Settings: configs\misc\gw_war_plus.ltx [counterattack].
+
+local IGNORED = { none = true, trader = true, monster = true, zombied = true }
+local owners = {}          -- [smart_id] = last seen owner
+local pending = {}         -- [smart_id] = { from = faction, at = game time ms }
+local next_tick = 0
+local cfg
+
+-- base staff (traders, barmen, medics, mechanics, guides) never leave their point
+function gw_war_options_staff(sq)
+	local sec = sq:section_name()
+	for _, w in ipairs({ "trader", "barmen", "barman", "medik", "medic", "mechanic", "tech", "guide", "provodnik", "explorer" }) do
+		if sec:find(w, 1, true) then return true end
+	end
+	return false
+end
+
+local function T(id) return game.translate_string(id) end
+local function now_ms() return game.time() end
+
+local function settings()
+	if cfg then return cfg end
+	local ini = ini_file("misc\\gw_war_plus.ltx")
+	local function num(k, d) return ini and ini:section_exist("counterattack") and ini:line_exist("counterattack", k) and ini:r_float("counterattack", k) or d end
+	cfg = {
+		enabled = num("enabled", 1) ~= 0,
+		delay_min_h = num("delay_min_hours", 2),
+		delay_max_h = num("delay_max_hours", 6),
+		squads = math.floor(num("squads", 2)),
+		chance = num("chance", 70),
+	}
+	return cfg
+end
+
+local function level_of(obj)
+	return obj and obj.m_game_vertex_id and game_graph():vertex(obj.m_game_vertex_id):level_id()
+end
+
+-- squads of `faction` sitting at its points on the level of `smart`, nearest first
+local function nearby_squads(faction, smart)
+	local lvl = level_of(smart)
+	local list = {}
+	for _, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		if s and s.owning_faction == faction and (level_of(s) == lvl or rawget(_G, "GW_COUNTERATTACK_ANY_LEVEL")) then
+			for _, sq in pairs(t.squads or {}) do
+				if IsSquad(sq) and sq:get_squad_community() == faction and not IsLeaderSquad(sq)
+					and not (sim_tables.ignore and sim_tables.ignore[sq:section_name()]) and not gw_war_options_staff(sq) then
+					list[#list + 1] = { sq = sq, d = s.position:distance_to_sqr(smart.position) }
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a.d < b.d end)
+	return list
+end
+
+local function launch(smart, from)
+	local list = nearby_squads(from, smart)
+	if #list == 0 then return 0 end
+	local n = math.min(settings().squads, #list)
+	for i = 1, n do sim_squad.set_target(list[i].sq, smart.id) end
+	utils.news_icon(from, T("st_gw_counterattack_title"),
+		string.format(T("st_gw_counterattack_news"), ui_mm_faction_editor.GetName(from), game.translate_string(smart:name())))
+	log1(string.format("[GW compat] counterattack: %s sends %d squads to %s", from, n, smart:name()))
+	return n
+end
+
+local function tick()
+	local c = settings()
+	if not c.enabled then return end
+	local af = sim_brain.actor_faction
+	local first = next(owners) == nil
+	for id, t in pairs(SIMBOARD.smarts) do
+		local s = t.smrt
+		local f = s and s.owning_faction
+		local prev = owners[id]
+		if not first and f == af and prev and prev ~= af and not IGNORED[prev] and not pending[id] then
+			if math.random(100) <= c.chance then
+				local h = c.delay_min_h + math.random() * math.max(0, c.delay_max_h - c.delay_min_h)
+				pending[id] = { from = prev, at = now_ms() + h * 3600000 }
+			end
+		end
+		owners[id] = f
+	end
+	local t_now = now_ms()
+	for id, p in pairs(pending) do
+		local s = alife_object(id)
+		if not (s and s.owning_faction == af) then
+			pending[id] = nil
+		elseif t_now >= p.at then
+			pending[id] = nil
+			launch(s, p.from)
+		end
+	end
+end
+
+local function actor_on_update()
+	local tg = time_global()
+	if tg < next_tick then return end
+	if next_tick == 0 then next_tick = tg + 30000 return end
+	next_tick = tg + 10000
+	if not (sim_brain.actor_faction and SIMBOARD and SIMBOARD.smarts) then return end
+	local ok, err = pcall(tick)
+	if not ok then log1("! [GW compat] counterattack: " .. tostring(err)) end
+end
+
+-- autotest / debug: launch now at a point of the actor's faction
+function force(smart_id, from)
+	local s = alife_object(smart_id)
+	return s and launch(s, from) or 0
+end
+
+local function save_state(m_data)
+	local t = {}
+	for id, p in pairs(pending) do t[#t + 1] = { id = id, from = p.from, at = p.at } end
+	m_data.gw_counterattack = t
+end
+
+local function load_state(m_data)
+	pending, owners = {}, {}
+	for _, r in ipairs(type(m_data.gw_counterattack) == "table" and m_data.gw_counterattack or {}) do
+		if type(r.id) == "number" and type(r.from) == "string" and type(r.at) == "number" then
+			pending[r.id] = { from = r.from, at = r.at }
+		end
+	end
+end
+
+function on_game_start()
+	cfg = nil
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	-- load_state fires while the save is read, before scripts register: read the stored table once the actor is in
+	RegisterScriptCallback("actor_on_first_update", function()
+		local ok, st = pcall(alife_storage_manager.get_state)
+		if ok and type(st) == "table" then load_state(st) end
+	end)
+end

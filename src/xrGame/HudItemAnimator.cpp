@@ -165,6 +165,8 @@ void CHudItemAnimator::StartAnimator(const shared_str& section)
 void CHudItemAnimator::PlayMotion()
 {
 	g_player_hud->create_animator_item(this, m_section);
+	g_player_hud->GetAnimator()->m_gw_speed = m_gw_speed; // [GW]
+	m_gw_speed = 1.f;
 
 	u32 ret = g_player_hud->GetAnimator()->anim_play("anm_show", m_bBlend, m_current_motion_def);
 

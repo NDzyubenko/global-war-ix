@@ -1,0 +1,89 @@
+-- War: dialogs built by scripts. A dialog is a tree of phrases:
+--   { text = "string id or text", say = function(speaker) -> text, cond = function(a, b), act = function(a, b),
+--     next = { phrases }, back = phrase the talk returns to }
+-- The engine keeps a built dialog until the game is closed, while scripts restart with every loaded save. So the
+-- functions get names that depend only on the place in the tree, and register() has to run on every start.
+
+local trees = {}
+
+local function number(root)
+	local list = {}
+	local function walk(node, parent)
+		node.id, node.parent = #list, parent
+		list[#list + 1] = node
+		for _, child in ipairs(node.next or {}) do walk(child, node) end
+	end
+	walk(root)
+	return list
+end
+
+-- init: name of the global function the dialog's xml calls (when it isn't a function of a script)
+function register(id, root, init)
+	local list = number(root)
+	trees[id] = list
+	for _, node in ipairs(list) do
+		for _, k in ipairs({ "cond", "act", "say" }) do
+			if type(node[k]) == "function" then
+				local name = string.format("%s_%d_%s", id, node.id, k)
+				this[name] = node[k]
+				node[k] = "war_dialog." .. name
+			end
+		end
+	end
+	if init then _G[init] = function(dialog) build(dialog, id) end end
+end
+
+function build(dialog, id)
+	local list = trees[id]
+	if not list then
+		utils.error("war_dialog: unknown dialog [%s]", id)
+		return
+	end
+	for _, node in ipairs(list) do
+		local phrase = dialog:AddPhrase(node.text or "", tostring(node.id), node.parent and tostring(node.parent.id) or "", -10000)
+		if phrase then
+			local ps = phrase:GetPhraseScript()
+			if node.say then phrase:GetPhraseScript():SetScriptText(node.say) end
+			if node.cond then ps:AddPrecondition(node.cond) end
+			if node.act then ps:AddAction(node.act) end
+		end
+	end
+	for _, node in ipairs(list) do
+		-- the phrase exists already, so this only joins the two
+		if node.back then dialog:AddPhrase("", tostring(node.back.id), tostring(node.id), -10000) end
+	end
+end
+
+function tree(id)
+	return trees[id]
+end
+
+-- calls a phrase's function by name (tests)
+function call(name, ...)
+	return this[string.match(name, "([^.]+)$")](...)
+end
+
+---------------------------------------------------------------------------------------- shared by the war dialogs
+function npc_of(a, b)
+	return a:id() == 0 and b or a
+end
+
+-- squad and point of the one the player talks to
+function place_of(a, b)
+	local squad = get_object_squad(npc_of(a, b))
+	local smart = squad and squad.smart_id and alife_object(squad.smart_id)
+	return smart and IsSmart(smart) and smart or nil, squad
+end
+
+function can_pay(sum)
+	return function() return db.actor ~= nil and db.actor:money() >= sum end
+end
+
+function pay(sum)
+	db.actor:give_money(-sum)
+	news_manager.relocate_money(db.actor, "out", -sum)
+end
+
+function has_string(id)
+	return game.translate_string(id) ~= id
+end

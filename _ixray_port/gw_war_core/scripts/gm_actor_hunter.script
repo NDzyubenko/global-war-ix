@@ -1,0 +1,194 @@
+-- War: squads a faction sends after the player when he has killed enough of its people.
+
+wantedTable = {}       -- faction -> { level = 1..11 } or {}
+hunters_squads = {}    -- squad id -> squad id
+spawnInterval = {}     -- faction -> game.time() of the next squads
+
+levelCosts = {}
+for i = 1, 11 do levelCosts[i] = i * 10000 end
+
+local SQUADS = {       -- what each level sends
+	{ 1, "novice" }, { 2, "novice", "novnachun" }, { 1, "nachunaushu" }, { 2, "nachunaushu", "novadvan" }, { 1, "advanced" },
+	{ 2, "advanced", "advanvet" }, { 1, "veteran" }, { 2, "veteran", "vetmas" }, { 1, "master" }, { 2, "master" },
+	{ 3, "legend" } }
+local LOGIC = "scripts\\beh_hunter.ltx"
+local logic
+
+-- everybody asks wantedTable[faction].level, so every faction needs a row
+local function fill()
+	for _, f in pairs(sim_tables.factions) do wantedTable[f] = wantedTable[f] or {} end
+end
+fill()
+
+function hasFactionLevel(faction)
+	return wantedTable[faction] ~= nil and wantedTable[faction].level ~= nil
+end
+
+function hasAnyFactionLevel()
+	for _, w in pairs(wantedTable) do
+		if w.level then return true end
+	end
+	return false
+end
+
+function isHuntersSquad(squad)
+	return hunters_squads[squad.id] ~= nil
+end
+
+function addToHunters(squad)
+	hunters_squads[squad.id] = squad.id
+	SIMBOARD:assign_squad_to_smart(squad, nil)
+	squad.scripted_target = "actor"
+end
+
+---------------------------------------------------------------------------------------- behaviour near the player
+local function hunt(npc)
+	local id = npc:id()
+	local st, se = db.storage[id], alife_object(id)
+	utils.se_obj_save_var(id, npc:name(), "hunter", true)
+	npc:inactualize_patrol_path()
+	npc:give_info_portion("npcx_is_hunter")
+	local smart = se and se.m_smart_terrain_id and se.m_smart_terrain_id ~= MAX_COUNT_ID_SIZE and alife_object(se.m_smart_terrain_id)
+	if smart then smart:unregister_npc(se) end
+
+	logic = logic or ini_file(LOGIC)
+	xr_logic.configure_schemes(npc, logic, LOGIC, modules.stype_stalker, "logic", "")
+	xr_logic.activate_by_section(npc, logic, xr_logic.determine_section_to_activate(npc, logic, "logic", db.actor), "", false)
+end
+
+local function squad_on_switched_to_online(squad)
+	if not hunters_squads[squad.id] or squad:get_squad_community() == "monster" then return end
+	for k in squad:squad_members() do
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		if npc and IsStalker(npc) then hunt(npc) end
+	end
+end
+
+-- the fighters forget the player; without this a loaded save would take them for hunters again
+local function release(squad)
+	hunters_squads[squad.id] = nil
+	squad.scripted_target = nil
+	for k in squad:squad_members() do
+		if k.object then utils.se_obj_save_var(k.id, k.object:name(), "hunter", nil) end
+		local npc = db.storage[k.id] and db.storage[k.id].object
+		if npc and npc:alive() then
+			npc:disable_info_portion("npcx_is_hunter")
+			axr_logic.restore_scheme_and_logic(npc)
+		end
+	end
+end
+
+local function hunters_of(faction)
+	local r = {}
+	for id in pairs(hunters_squads) do
+		local squad = war_util.squad_by_id(id)
+		if squad and squad:get_squad_community() == faction then r[#r + 1] = squad end
+	end
+	return r
+end
+
+-- the player has paid: the squads live on as usual ones
+function unregisterFaction(faction)
+	for _, squad in ipairs(hunters_of(faction)) do
+		release(squad)
+		squad:setRandomTarget()
+	end
+end
+
+-- another life of the player (Azazel mode): nobody is looking for him any more
+function resetWantedLevels()
+	for faction, w in pairs(wantedTable) do
+		if w.level then
+			w.level = nil
+			for _, squad in ipairs(hunters_of(faction)) do
+				hunters_squads[squad.id] = nil
+				sim_squad.remove_squad(squad)
+			end
+		end
+	end
+end
+
+---------------------------------------------------------------------------------------- sending squads
+-- a random base of the faction, better on the player's level
+local function base_of(faction)
+	local here, any = {}, {}
+	local mine = alife():level_id()
+	for _, b in pairs(SIMBOARD.smarts) do
+		local info = b.smrt.owning_faction == faction and war_util.smart_info(b.smrt)
+		if info and info.base then
+			any[#any + 1] = b.smrt
+			if info.level == mine then here[#here + 1] = b.smrt end
+		end
+	end
+	local t = #here > 0 and here or any
+	return t[math.random(math.max(1, #t))]
+end
+
+function spawn_squads(faction)
+	local lvl = wantedTable[faction] and wantedTable[faction].level
+	if not lvl or (spawnInterval[faction] or 0) > game.time() then return end
+	spawnInterval[faction] = game.time() + sim_factions.faction_information[faction].respawn_hunters * 50000
+
+	local base, set = base_of(faction), SQUADS[math.min(lvl, #SQUADS)]
+	if not base then return end
+	for _ = 1, set[1] do
+		if not alife():has_enough_ids(100) then return end
+		local squad = alun_utils.create_squad(faction .. "_sim_squad_" .. set[math.random(2, #set)], base:name())
+		if squad then addToHunters(squad) end
+	end
+end
+
+---------------------------------------------------------------------------------------- callbacks
+local function on_change_level(faction, lvl)
+	if not war_util.opt("enable_actor_hunters", 1, false) then return end
+	wantedTable[faction] = wantedTable[faction] or {}
+	wantedTable[faction].level = lvl
+end
+
+local function squad_on_register(squad)
+	local is = hunters_squads[squad.id] ~= nil
+	if not is then
+		for k in squad:squad_members() do
+			if k.object and utils.se_obj_load_var(k.id, k.object:name(), "hunter") then is = true break end
+		end
+	end
+	if is then
+		hunters_squads[squad.id] = squad.id
+		squad.scripted_target = "actor"
+	end
+end
+
+local function squad_on_update(squad)
+	if hunters_squads[squad.id] then squad.scripted_target = "actor" end
+end
+
+local function save_state(m_data)
+	local ids = {}
+	for id in pairs(hunters_squads) do
+		if war_util.squad_by_id(id) then ids[id] = true end
+	end
+	m_data.gm_actor_hunter = { hunters_squads = ids, wantedTable = wantedTable, spawnInterval = spawnInterval }
+end
+
+local function load_state(m_data)
+	local s = m_data.gm_actor_hunter
+	if not s then return end
+	for id in pairs(s.hunters_squads or {}) do hunters_squads[id] = id end
+	wantedTable = s.wantedTable or wantedTable
+	spawnInterval = s.spawnInterval or spawnInterval
+	m_data.gm_actor_hunter = nil
+	fill()
+end
+
+function on_game_start()
+	fill()
+	RegisterScriptCallback("squad_on_switched_to_online", squad_on_switched_to_online)
+	RegisterScriptCallback("squad_on_unregister", function(squad) hunters_squads[squad.id] = nil end)
+	-- this name isn't among the callbacks axr_main knows, so registering it does nothing (in GW nobody was ever hunted);
+	-- SendScriptCallback also calls the function of that name in axr_main
+	axr_main.on_change_hanter_level = on_change_level
+	RegisterScriptCallback("squad_on_register", squad_on_register)
+	RegisterScriptCallback("squad_on_update", squad_on_update)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

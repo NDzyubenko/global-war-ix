@@ -66,6 +66,11 @@ bool InventoryHolsterExclusivePistolFootprint(CInventoryItem* item)
 	{
 		return false;
 	}
+	// [GW compat] the player only: scripts and AI look for an NPC's pistol in slot 2
+	if (item->m_pInventory == nullptr || item->m_pInventory->GetOwner() == nullptr || item->m_pInventory->GetOwner()->cast_actor() == nullptr)
+	{
+		return false;
+	}
 	return item->BaseSlot() == INV_SLOT_2;
 }
 

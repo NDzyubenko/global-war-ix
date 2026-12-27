@@ -50,6 +50,9 @@ void CWeaponShotEffector::Reset()
 	m_LastSeed = 0;
 	m_actived = false;
 	m_using_pattern = false;
+	m_gw = false;
+	m_gw_track = false;
+	m_gw_recovering = false;
 	m_shot_end = true;
 
 	// Сбрасываем накопленное время
@@ -68,6 +71,13 @@ void CWeaponShotEffector::Shot(CWeapon* weapon)
 	}
 
 	current_recoil = weapon->IsZoomed() ? weapon->zoom_cam_recoil : weapon->cam_recoil;
+
+	if (weapon->GwRecoilActive())
+	{
+		GwShot(weapon);
+		return;
+	}
+	m_gw = false;
 
 	// Получаем паттерн отдачи от оружия
 	float pattern_x = 0.0f;
@@ -90,8 +100,8 @@ void CWeaponShotEffector::Shot(CWeapon* weapon)
 		float final_factor = pattern_factor * addon_factor * agility_factor;
 		clamp(final_factor, 0.001f, final_factor);
 
-		float final_x = pattern_x * final_factor;
-		float final_y = pattern_y * final_factor;
+		float final_x = pattern_x * final_factor * weapon->m_gw_mods.Horz;
+		float final_y = pattern_y * final_factor * weapon->m_gw_mods.Vert;
 
 		// Ограничиваем максимальное смещение за один выстрел
 		clamp(final_x, -PATTERN_MAX_STEP_X, PATTERN_MAX_STEP_X);
@@ -111,7 +121,76 @@ void CWeaponShotEffector::Shot(CWeapon* weapon)
 		float angle = current_recoil.Dispersion * weapon->cur_silencer_koef.cam_dispersion;
 		angle += current_recoil.DispersionInc * weapon->cur_silencer_koef.cam_disper_inc * (float)m_shot_numer;
 
-		Shot2Legacy(angle);
+		Shot2Legacy(angle * weapon->m_gw_mods.Vert);
+	}
+}
+
+// [GW compat] The view climbs with every shot and mostly stays there: the player pulls it back down.
+void CWeaponShotEffector::GwShot(CWeapon* weapon)
+{
+	const SGwRecoil& R = weapon->m_gw_recoil;
+	const float k = weapon->GwRecoilFactor();
+	float x, y;
+	R.Step(m_shot_numer, m_Random, x, y);
+	x *= k * weapon->m_gw_mods.Horz;
+	y *= k * weapon->m_gw_mods.Vert;
+
+	current_recoil.Pattern.Stiffness = R.Stiffness;
+	current_recoil.Pattern.Damping = R.Damping;
+	m_gw_recover = std::min(0.9f, R.Recover * weapon->m_gw_mods.Recover);
+	m_gw_recover_speed = R.RecoverSpeed;
+
+	m_target_angle_vert += y;
+	m_target_angle_horz += x;
+	m_velocity_vert += y * R.Impulse;
+	m_velocity_horz += x * R.Impulse;
+
+	// the shake swings past zero and dies out: a burst never settles into a steady picture
+	m_gw_punch_k = R.PunchStiffness;
+	m_gw_punch_d = R.PunchDamping;
+	const float speed = std::sqrt(R.PunchStiffness) * 1.6f * GwRecoilStrength(R) * weapon->m_gw_mods.Shake;
+	m_gw_punch_vel.x += R.Punch.x * m_Random.randF(0.7f, 1.3f) * speed;
+	m_gw_punch_vel.y += R.Punch.y * m_Random.randF(-1.f, 1.f) * speed;
+	m_gw_punch_vel.z += R.Punch.z * (m_Random.randI(2) ? 1.f : -1.f) * m_Random.randF(0.6f, 1.2f) * speed;
+	m_gw_punch_vel.w += R.PunchFov * speed;
+
+	m_gw = true;
+	m_gw_recovering = false;
+	m_using_pattern = false;
+	m_actived = true;
+	m_shot_end = false;
+
+	weapon->GwKick(m_Random);
+}
+
+void CWeaponShotEffector::GwUpdate(float dt)
+{
+	if (m_gw_recovering)
+	{
+		const float k = std::min(1.f, m_gw_recover_speed * dt);
+		m_target_angle_vert += (m_return_target_vert - m_target_angle_vert) * k;
+		m_target_angle_horz += (m_return_target_horz - m_target_angle_horz) * k;
+	}
+
+	const float stiffness = current_recoil.Pattern.Stiffness, damping = current_recoil.Pattern.Damping;
+	SpringPhysics(dt, stiffness, damping);
+	float shake = 0.f;
+	for (float Fvector4::* c : { &Fvector4::x, &Fvector4::y, &Fvector4::z, &Fvector4::w })
+	{
+		float& pos = m_gw_punch.*c;
+		float& vel = m_gw_punch_vel.*c;
+		vel += (-pos * m_gw_punch_k - vel * m_gw_punch_d) * dt;
+		pos += vel * dt;
+		shake += std::abs(pos) * 30.f + std::abs(vel);
+	}
+
+	if (m_gw_recovering &&
+		std::abs(m_angle_vert - m_return_target_vert) + std::abs(m_angle_horz - m_return_target_horz) < 0.0002f &&
+		std::abs(m_velocity_vert) + std::abs(m_velocity_horz) < 0.002f && shake < 0.01f)
+	{
+		m_gw_punch.set(0.f, 0.f, 0.f, 0.f);
+		m_gw_punch_vel.set(0.f, 0.f, 0.f, 0.f);
+		m_actived = false;
 	}
 }
 
@@ -273,7 +352,11 @@ void CWeaponShotEffector::Update()
 
 	while (m_accumulated_time >= FIXED_STEP)
 	{
-		if (m_using_pattern)
+		if (m_gw)
+		{
+			GwUpdate(FIXED_STEP);
+		}
+		else if (m_using_pattern)
 		{
 			// Паттернная система
 			UpdateSpringRecoil(FIXED_STEP);
@@ -326,6 +409,28 @@ void CWeaponShotEffector::SetRndSeed(s32 Seed)
 
 void CWeaponShotEffector::ChangeHP(float* pitch, float* yaw)
 {
+	// [GW compat] Give back only what the player has not already pulled down, never past the first aim point
+	if (m_gw)
+	{
+		if (!m_gw_track)
+		{
+			m_gw_track = true;
+			m_gw_base_pitch = *pitch;
+			m_gw_base_yaw = *yaw;
+		}
+		if (m_shot_end && !m_gw_recovering)
+		{
+			auto give_back = [&](float base, float now, float target, float angle)
+			{
+				const float off = angle_normalize_signed(base - now) + target - angle;
+				return off * target <= 0.f ? 0.f : (off > 0.f ? 1.f : -1.f) * std::min(std::abs(off), std::abs(target) * m_gw_recover);
+			};
+			m_return_target_vert = m_target_angle_vert - give_back(m_gw_base_pitch, *pitch, m_target_angle_vert, m_angle_vert);
+			m_return_target_horz = m_target_angle_horz - give_back(m_gw_base_yaw, *yaw, m_target_angle_horz, m_angle_horz);
+			m_gw_recovering = true;
+		}
+	}
+
 	*pitch -= m_delta_vert; // y = pitch = p = vert
 	*yaw -= m_delta_horz; // x = yaw   = h = horz
 }
@@ -348,5 +453,20 @@ CCameraShotEffector::~CCameraShotEffector()
 bool CCameraShotEffector::ProcessCam(SCamEffectorInfo& info)
 {
 	Update();
+	if (m_gw)
+	{
+		auto turn = [&](const Fvector& around, float angle)
+		{
+			Fmatrix m;
+			m.rotation(Fvector(around), angle);
+			m.transform_dir(info.d);
+			m.transform_dir(info.n);
+			m.transform_dir(info.r);
+		};
+		turn(info.r, -m_gw_punch.x);
+		turn(info.n, m_gw_punch.y);
+		turn(info.d, m_gw_punch.z);
+		info.fFov *= 1.f + m_gw_punch.w;
+	}
 	return true;
 }

@@ -1,0 +1,448 @@
+<w>
+
+    <background width="1024" height="768">
+        <auto_static x="0" y="0" width="1024" height="768" stretch="1">
+            <texture x="0" y="0" width="1920" height="1080">ui\ui_background_new</texture>
+        </auto_static>
+    </background>
+
+    <main_dialog>
+        <frame_back x="62" y="72" width="899" height="623" />
+
+        <frame_front x="0" y="0" width="959" height="623">
+            <auto_static x="0" y="0" width="899" height="623" stretch="1">
+                <texture>ui_new_game_main</texture>
+            </auto_static>
+        </frame_front>
+
+        <!-- Static Text -->
+        <cap_character x="10" y="5" width="132" height="22">
+            <text r="190" g="190" b="190" font="letterica18" align="c">st_mm_new_game_character</text>
+        </cap_character>
+        <cap_inventory x="465" y="5" width="132" height="22">
+            <text r="190" g="190" b="190" font="letterica18" align="c">st_mm_new_game_inventory</text>
+        </cap_inventory>
+        <cap_loadout x="685" y="5" width="132" height="22">
+            <text r="190" g="190" b="190" font="letterica18" align="c">st_mm_new_game_loadout</text>
+        </cap_loadout>
+
+        <cap_name x="184" y="282" width="61" height="17">
+            <text r="200" g="200" b="200" font="letterica18" align="c">st_mm_new_game_name</text>
+        </cap_name>
+        <cap_money x="190" y="315" width="61" height="17">
+            <text r="150" g="150" b="150" font="letterica16" align="c">st_mm_new_game_money</text>
+        </cap_money>
+        <cap_points_left x="517" y="248" width="86" height="18">
+            <text r="150" g="150" b="150" font="letterica16">st_mm_new_game_points_left</text>
+        </cap_points_left>
+        <cap_points_used x="737" y="248" width="86" height="18">
+            <text r="150" g="150" b="150" font="letterica16">st_mm_new_game_points_used</text>
+        </cap_points_used>
+
+        <!-- Interactive Text -->
+        <input_name x="239" y="282" width="164" height="17">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica18" />
+        </input_name>
+        <text_money x="250" y="315" width="102" height="17">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </text_money>
+        <text_points_left x="608" y="248" width="55" height="18">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </text_points_left>
+        <text_points_used x="828" y="248" width="55" height="18">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </text_points_used>
+
+        <text_relations x="46" y="-68" width="122" height="220">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </text_relations>
+
+        <cap_check_faction_stalker x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_stalker>
+        <cap_check_faction_bandit x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_bandit>
+        <cap_check_faction_csky x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_csky>
+        <cap_check_faction_dolg x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_dolg>
+        <cap_check_faction_freedom x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_freedom>
+        <cap_check_faction_killer x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_killer>
+        <cap_check_faction_army x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_army>
+        <cap_check_faction_ecolog x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_ecolog>
+        <cap_check_faction_monolith x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_monolith>
+        <cap_check_faction_renegate x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_renegate>
+        <cap_check_faction_hunter x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_hunter>
+        <cap_check_faction_isg x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_isg>
+        <cap_check_faction_darkstalker x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_darkstalker>
+        <cap_check_faction_angel x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_angel>
+        <cap_check_faction_varyag x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_varyag>
+        <cap_check_faction_slizni x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_slizni>
+        <cap_check_faction_velhan x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_velhan>
+        <cap_check_faction_veter x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_veter>
+        <cap_check_faction_osoznanie x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_osoznanie>
+        <cap_check_faction_alfa x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_alfa>
+        <cap_check_faction_apocalypse x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_apocalypse>
+        <cap_check_faction_deathsquadron x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_deathsquadron>
+        <cap_check_faction_kontrol x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_kontrol>
+        <cap_check_faction_mirotvorec x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_mirotvorec>
+        <cap_check_faction_vgr x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_vgr>
+        <cap_check_faction_dead x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_dead>
+        <cap_check_faction_posleduden x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_posleduden>
+        <cap_check_faction_fantom x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_fantom>
+        <cap_check_faction_greh x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_greh>
+        <cap_check_faction_zombied x="0" y="0" width="200" height="20" stretch="1">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_zombied>
+
+        <cap_check_faction_faction_1 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_1>
+        <cap_check_faction_faction_2 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_2>
+        <cap_check_faction_faction_3 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_3>
+        <cap_check_faction_faction_4 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_4>
+        <cap_check_faction_faction_5 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_5>
+        <cap_check_faction_faction_6 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_6>
+        <cap_check_faction_faction_7 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_7>
+        <cap_check_faction_faction_8 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_8>
+        <cap_check_faction_faction_9 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_9>
+        <cap_check_faction_faction_10 x="0" y="0" width="200" height="20" stretch="1">
+                <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </cap_check_faction_faction_10>
+
+        <text_descr x="164" y="42" width="254" height="220">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </text_descr>
+
+        <text_item_descr x="593" y="301" width="275" height="65">
+            <text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16" />
+        </text_item_descr>
+        <text_item_name x="598" y="279" width="182" height="18">
+            <text complex_mode="1" r="200" g="200" b="200" align="l" vert_align="c" font="letterica16" />
+        </text_item_name>
+        <text_item_points x="781" y="279" width="106" height="18">
+            <text complex_mode="1" r="100" g="100" b="100" align="l" vert_align="c" font="letterica16" />
+        </text_item_points>
+
+
+        <!-- Droplists -->
+        <list_map x="184" y="346" width="254" height="21">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_map>
+
+        <!-- Item Lists -->
+        <list_inv x="468" y="38" width="197" height="202" cell_width="26" cell_height="30" rows_num="16" cols_num="7"
+            unlimited="1" group_similar="1" always_show_scroll="1" condition_progress_bar="0" />
+        <list_loadout x="690" y="38" width="197" height="202" cell_width="26" cell_height="30" rows_num="16" cols_num="7"
+            unlimited="1" group_similar="1" always_show_scroll="1" condition_progress_bar="0" />
+        <check_reset x="639" y="245" width="35" height="23" stretch="1">
+            <texture>ui_new_game_btn_checkbox</texture>
+        </check_reset>
+
+
+        <!-- Main buttons -->
+        <btn_faction x="4" y="591" width="86" height="21" stretch="1">
+            <text r="150" g="150" b="150" font="letterica16" align="c">st_mm_btn_new_game_faction</text>
+            <texture>ui_inGame2_button</texture>
+        </btn_faction>
+
+        <btn_icon x="94" y="591" width="86" height="21" stretch="1">
+            <text r="150" g="150" b="150" font="letterica16" align="c">st_mm_btn_new_game_icon</text>
+            <texture>ui_inGame2_button</texture>
+        </btn_icon>
+
+        <btn_back x="260" y="585" width="136" height="27" stretch="1">
+            <text r="150" g="150" b="150" font="letterica18" align="c">st_mm_btn_new_game_back</text>
+            <texture>ui_inGame2_button</texture>
+        </btn_back>
+
+        <btn_random x="460" y="585" width="136" height="27" stretch="1">
+            <text r="150" g="150" b="150" font="letterica18" align="c">st_mm_btn_new_game_rand</text>
+            <texture>ui_inGame2_button</texture>
+        </btn_random>
+
+        <btn_start x="660" y="585" width="136" height="27" stretch="1">
+            <text r="150" g="150" b="150" font="letterica18" align="c">st_mm_btn_new_game_submit</text>
+            <texture>ui_inGame2_button</texture>
+        </btn_start>
+
+
+        <!-- Frames  -->
+        <box_map x="2" y="2" width="438" height="270" />
+        <box_faction_bg x="6" y="524" width="86" height="64" />
+        <box_faction_fg x="16" y="3" width="56" height="56" />
+        <box_icon x="94" y="523" width="86" height="64" />
+        <box_item x="464" y="279" width="125" height="87" />
+
+
+        <!-- temp -->
+        <templ_options x="0" y="0" width="880" height="160" />
+
+        <!-- Scrolls -->
+        <scroll_relations x="33" y="76" width="264" height="220" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0" />
+        <scroll_desc x="164" y="42" width="264" height="220" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0" />
+        <scroll_options x="9" y="420" width="880" height="160" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0" />
+        <scroll_item_desc x="593" y="301" width="296" height="65" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0" />
+
+        <!-- Options -->
+        <list_difficulty_cap x="382" y="400" width="152" height="27">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_difficulty</text>
+        </list_difficulty_cap>
+        <list_difficulty x="227" y="403" width="150" height="27">
+            <list_font r="170" g="170" b="170" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_difficulty>
+
+        <list_relations_cap x="382" y="440" width="152" height="27">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_relations</text>
+        </list_relations_cap>
+        <list_relations x="227" y="443" width="150" height="27">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_relations>
+
+        <list_leader_cap x="382" y="480" width="152" height="27">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_leader</text>
+        </list_leader_cap>
+        <list_leader x="227" y="483" width="150" height="27">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_leader>
+
+        <btn_game_mode x="227" y="544" width="136" height="27" stretch="1">
+            <text r="150" g="150" b="150" font="letterica18" align="c">st_cap_list_sectors_btn</text>
+            <texture>ui_inGame2_button</texture>
+        </btn_game_mode>
+        <game_mode_text x="227" y="515" width="152" height="27">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_st_selected_mode</text>
+        </game_mode_text>
+        <game_mode_faction_icon x="339" y="516" width="24" height="24">
+            <icon x="0" y="0" width="24" height="24" />
+        </game_mode_faction_icon>
+
+        <list_rangs_cap x="566" y="520" width="60" height="27">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_rangs</text>
+        </list_rangs_cap>
+        <list_rangs x="460" y="523" width="100" height="27">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_rangs>
+
+        <cap_list_hardcore_lives x="566" y="403" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_hardcore_lives</text>
+        </cap_list_hardcore_lives>
+        <list_hardcore_lives x="460" y="403" width="100" height="27">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_hardcore_lives>
+
+        <cap_list_hardcore_regen x="566" y="443" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_hardcore_regen</text>
+        </cap_list_hardcore_regen>
+        <list_hardcore_regen x="460" y="443" width="100" height="27">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_hardcore_regen>
+
+        <cap_list_timer x="566" y="483" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_list_timer</text>
+        </cap_list_timer>
+        <list_timer x="460" y="483" width="100" height="27">
+            <list_font r="190" g="190" b="190" font="letterica16" />
+            <text_color>
+                <e r="170" g="170" b="170" />
+                <d r="70" g="70" b="70" />
+            </text_color>
+        </list_timer>
+
+        <cap_check_conditions x="679" y="403" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_conditions</text>
+        </cap_check_conditions>
+        <check_conditions x="639" y="402" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_conditions>
+
+        <cap_check_hardcore x="679" y="443" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_hardcore</text>
+        </cap_check_hardcore>
+        <check_hardcore x="639" y="442" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_hardcore>
+
+        <cap_check_survival x="679" y="483" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_survival</text>
+        </cap_check_survival>
+        <check_survival x="639" y="482" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_survival>
+
+        <cap_check_azazel x="679" y="523" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_azazel_mode</text>
+        </cap_check_azazel>
+        <check_azazel x="639" y="522" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_azazel>
+
+        <cap_check_hegemony x="679" y="483" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_hegemony</text>
+        </cap_check_hegemony>
+        <check_hegemony x="639" y="482" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_hegemony>
+
+        <cap_check_last_stand x="679" y="563" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_last_stand</text>
+        </cap_check_last_stand>
+        <check_last_stand x="639" y="562" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_last_stand>
+
+        <cap_check_story x="250" y="20" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_story</text>
+        </cap_check_story>
+        <check_story x="210" y="19" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_story>
+
+        <cap_check_campfire x="679" y="-1000" width="40" height="20" stretch="1">
+            <text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">st_cap_check_campfire</text>
+        </cap_check_campfire>
+        <check_campfire x="639" y="-1000" width="35" height="23" stretch="1">
+            <texture>ui_inGame2_checkbox</texture>
+        </check_campfire>
+
+        <popup_icon>
+            <frame x="141" y="0" width="615" height="580">
+                <!-- base -->
+                <auto_static x="0" y="0" width="600" height="580" stretch="1">
+                    <!-- <texture>ui_new_game_popup_icon</texture> -->
+                </auto_static>
+            </frame>
+            <frame_black x="-67" y="-77" width="1034" height="778">
+                <auto_static x="0" y="0" width="1034" height="778" stretch="1">
+                    <texture>ui_new_game_black_back</texture>
+                </auto_static>
+            </frame_black>
+
+            <cap_icon x="254" y="0" width="132" height="22">
+                <text r="190" g="190" b="190" font="graffiti32" align="c">st_mm_new_game_icon</text>
+            </cap_icon>
+
+            <scroll_icon x="14" y="42" width="600" height="535" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0" />
+            <templ_icon x="0" y="0" width="600" height="535" />
+
+            <!-- original values: width="123" height="87"-->
+            <temp_icon x="0" y="0" width="86" height="60" stretch="1" />
+            <btn_icon x="0" y="0" width="86" height="60" stretch="1">
+                <texture>ui_new_game_btn_icon</texture>
+            </btn_icon>
+
+            <btn_close x="500" y="0" width="80" height="27" stretch="1">
+                <text r="150" g="150" b="150" font="letterica18" align="c">ui_mm_fe_cancel_2</text>
+                <texture>ui_inGame2_button</texture>
+            </btn_close>
+        </popup_icon>
+
+    </main_dialog>
+
+
+    <hint_wnd x="0" y="0" width="300" height="100">
+        <background x="0" y="0" width="300" height="100">
+            <texture>ui_icons_PDA_tooltips</texture>
+        </background>
+        <text x="20" y="20" width="275" height="100">
+            <text font="letterica16" color="ui_6" complex_mode="1" align="l" vert_align="t" />
+        </text>
+    </hint_wnd>
+</w>

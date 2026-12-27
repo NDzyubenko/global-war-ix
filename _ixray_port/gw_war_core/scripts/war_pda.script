@@ -1,0 +1,150 @@
+--[[
+	The war's part of the PDA on top of IX's pda.script: tabs, statistics, map spots, ranking. war_hooks calls install().
+]]
+
+local TOP = 20
+local TABS = { eptFactions = "ui_pda_factions_tab", eptRadio = "ui_pda_radio_tab", eptContacts = "ui_pda_contacts_tab",
+	eptEncyclopedia = "ui_pda_encyclopedia_tab" }
+local MORE_SLEEP = { "bar_actor_sleep_zone_id", "agr_sr_sleep_tunnel_id", "agr_sr_sleep_wagon_id", "esc_basement_sleep_area_id",
+	"yan_bunker_sleep_restrictor_id", "rad_sleep_room_id", "hgr_baza2_sleep_zone_id" }
+local WHITE, RED, GREEN = "%c[255,255,255,1]", "%c[255,255,1,1]", "%c[255,1,255,1]"
+
+-------------------------------------------------------------------------------
+-- ranking
+-------------------------------------------------------------------------------
+local rows, place = {}, 0		-- row -> id, the player's place; his own row is TOP + 1
+
+local function rank_all()
+	local sim, stories = alife(), story_objects.get_story_objects_registry()
+	local all = { { 0, sim:actor():rank() } }
+	-- everybody lives in a squad, no need to look through all objects of the Zone
+	for _, squad in pairs(SIMBOARD.squads) do
+		local f = squad.player_id
+		if f ~= "zombied" and f ~= "trader" and squad.squad_members then
+			for k in squad:squad_members() do
+				local se = alife_object(k.id)
+				if se and IsStalker(nil, se:clsid()) and se:alive() and not stories:get_story_id(se.id) then
+					all[#all + 1] = { se.id, se:rank() }
+				end
+			end
+		end
+	end
+	table.sort(all, function(a, b) return a[2] > b[2] or (a[2] == b[2] and a[1] < b[1]) end)
+	rows = {}
+	for i, r in ipairs(all) do
+		if i <= TOP then rows[i] = r[1] end
+		if r[1] == 0 then place = i end
+	end
+	rows[TOP + 1] = 0
+end
+
+local function row(i) return rows[i] and alife_object(rows[i]) end
+
+local function colored(value, low, high)
+	return value <= low and RED or value >= high and GREEN or WHITE
+end
+
+local function describe(se)
+	local f, rep = se:community(), se:reputation()
+	local rel = f == sim_brain.actor_faction and 1000 or war_util.relation(sim_brain.actor_faction, f) or 0
+	return strformat([[ %s: %s%s%c[default] \n %s: %c[255,215,215,215]%s %c[255,110,110,255]%s%c[default] \n %s: %s%s%c[default] ]],
+		GetString("ui_st_community"), colored(rel, -1000, 1000), GetString(f),
+		GetString("ui_st_rank"), GetString("st_rank_" .. ranks.get_se_obj_rank_name(se)), se:rank(),
+		GetString("ui_st_reputation"), colored(rep, -500, 500), GetString(alun_utils.get_reputation_name(rep)))
+end
+
+local function hint(se)
+	if se.id == 0 then return "" end
+	local d = alife_storage_manager.get_se_obj_state(se)
+	local t = d and d.last_seen_time
+	if not (d and d.last_seen_level and t and t.dateToString) then return "" end
+	local lines = { GetString("st_last_seen") .. ": " .. GetString(d.last_seen_level) .. " (" .. t:dateToString(game.CTime.DateToDay) .. ")" }
+	for _, k in ipairs({ "stalkers_killed", "mutants_killed", "artefacts_found", "items_sold" }) do
+		if d[k] then lines[#lines + 1] = GetString("st_" .. k) .. ": " .. tostring(d[k]) end
+	end
+	return table.concat(lines, [[ \n]])
+end
+
+local function icon(se)
+	local name
+	if se.id == 0 then
+		name = db.actor:character_icon()
+	else
+		local npc = db.storage[se.id] and db.storage[se.id].object
+		name = (npc or se):character_icon()
+	end
+	return name and name ~= "" and name or "ui\\ui_noise"
+end
+
+local function ranking(P)
+	local function text(f)
+		return function(i)
+			local se = row(i)
+			return se and f(se, i) or ""
+		end
+	end
+	P.calculate_rankings = rank_all
+	P.get_rankings_array_size = function() return TOP end
+	P.coc_rankings_can_show = function(i) return not has_alife_info("ui_pda_hide") and row(i) ~= nil end
+	P.coc_rankings_set_name = text(function(se, i) return strformat("%s. %s", se.id == 0 and place or i, se:character_name()) end)
+	P.coc_rankings_set_description = text(describe)
+	P.coc_rankings_set_hint = text(hint)
+	P.coc_rankings_set_icon = text(icon)
+	P.coc_rankings_show_border = function(i) return rows[i] == 0 end
+end
+
+-------------------------------------------------------------------------------
+-- the rest
+-------------------------------------------------------------------------------
+local function spots(list, spot, own_hint)
+	for _, z in ipairs(list) do
+		local name = type(z) == "table" and z.target or z
+		local id = get_story_object_id(name)
+		if id and level.map_has_object_spot(id, spot) == 0 then
+			level.map_add_object_spot_ser(id, spot, type(z) == "table" and z.hint or own_hint and name or "st_ui_pda_sleep_place")
+		end
+	end
+end
+
+function install()
+	local P = pda
+	ranking(P)
+
+	local tab = P.set_active_subdialog
+	P.set_active_subdialog = function(section)
+		local m = TABS[section]
+		if m then return _G[m].get_ui() end
+		return tab(section)
+	end
+
+	local stat = P.get_stat
+	P.get_stat = function(i)
+		if i == 9 then return tostring(xr_statistic.actor_statistic.smart_captured) end
+		if i == 17 then
+			local n = 0
+			for _ in pairs(sim_tables.active_levels) do n = n + 1 end
+			return xr_statistic.get_levels_visited_count() .. "/" .. n
+		end
+		return stat(i)
+	end
+
+	local fill = P.fill_primary_objects
+	P.fill_primary_objects = function()
+		spots(sim_tables.anomaly_zone_spots, "primary_object", true)
+		fill()
+		spots(MORE_SLEEP, "ui_pda2_actor_sleep_location")
+		-- IX marks its own beds too, those that GW does not have turn into object 0, which is the player
+		for _ = 1, 50 do
+			if level.map_has_object_spot(0, "ui_pda2_actor_sleep_location") == 0 then break end
+			level.map_remove_object_spot(0, "ui_pda2_actor_sleep_location")
+		end
+	end
+
+	-- the talk is over: IX only says so while the inventory window is open
+	local mode = P.actor_menu_mode
+	P.actor_menu_mode = function(m)
+		local who = inventory_upgrades.victim_id
+		mode(m)
+		if m == 11 and who and inventory_upgrades.victim_id == who then SendScriptCallback("actor_on_leave_dialog", who) end
+	end
+end

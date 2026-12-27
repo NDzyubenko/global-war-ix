@@ -1,0 +1,791 @@
+--[[
+	What the player can change about factions: how it is kept in files. The faction editor edits a copy made by open(),
+	nothing is written before save(). ui_mm_faction_editor gives the answers to the rest of the war.
+]]
+
+CONFIG, DEFAULTS = "faction_editor_config.ltx", "faction_editor_default_config.ltx"
+local PRESETS = "faction_editor_presets.ltx"
+local BASES, BASES_DEFAULT = "misc\\simulations\\default_custom.ltx", "misc\\simulations\\default.ltx"
+local TYPES, TYPES_DEFAULT = "misc\\simulation_objects_props_custom.ltx", "misc\\simulation_objects_props.ltx"
+local RELATIONS = "creatures\\game_relations_custom.ltx"
+local SQUADS = "misc\\squad_descr\\custom\\%s.ltx"
+local MAX_CUSTOM = 10
+local KITS = 3		-- kits of a rank the editor shows
+
+POINT_TYPES = { "resource", "base", "camp", "point", "lair", "territory" }
+PRESET_KEYS = { "very_weak", "weak", "normal", "strong", "very_strong", "custom" }
+TACTICS = { "novice", "experienced", "proffi", "veteran", "master", "legend", "default", "aggressive", "passive", "defense", "economy" }
+EVENTS = { "none", "vendeta", "punishment", "disbandment", "dominoes", "hegemony", "psydecay", "wolf_ticket", "setup",
+	"random_event", "vassalitet", "deaf_defense", "aggressive_expansion", "treachery", "immortal_leader" }
+SWITCHES = { enable_events_without_player = false, enable_events_with_azazel_mode = true,
+	enable_change_beh_factions = true, enable_respawn_factions = true }
+
+local RANK_OF = { advanced = "professional", advanvet = "veteran", masleg = "master", nachunaushu = "experienced",
+	novadvan = "trainee", novnachun = "trainee", rybech = "expert", vetmas = "expert", zelen = "novice", zelnov = "novice" }
+local NOT_COUNTED = { leader = true, trader = true, mechanic = true, barmen = true, medik = true, unik = true, explorer = true }
+local KIT_FLAGS = { silencer = true, scope = true, grenade_launcher = true, use_ap_ammo = true }
+local LEADER = "_sim_squad_leader"
+
+-- fields of a faction: type of the ini value and what it is without a line
+local FIELDS = {
+	descr_diff = { 2, 2 }, power = { 2, 10 }, power_leader = { 2, 20 },
+	spot_color_r = { 2, 255 }, spot_color_g = { 2, 255 }, spot_color_b = { 2, 255 },
+	isEnabled = { 1, true }, isCreated = { 1, false }, mutant_alliance = { 1, false },
+	snd_config = { 0, "" }, snd_config_leader = { 0, "" }, default_name_alias = { 0, "" },
+	fire_wound_preset = { 0, "normal" }, explosion_preset = { 0, "normal" },
+}
+-- the same kept with the options of the game
+local OPTIONS = { event = { "leaders_faction_%s_bahavior", 0, "none" }, tactic = { "behavior_%s", 0, "proffi" },
+	respawn = { "enable_respawn_%s", 1, true } }
+local NUMBERS = { "min_reputation", "max_reputation", "min_money", "max_money" }
+local PROTECTION = { "fire_wound", "explosion" }
+
+local config, defaults, language
+
+-------------------------------------------------------------------------------
+-- files
+-------------------------------------------------------------------------------
+function get_config()
+	config = config or ini_file_ex(CONFIG, true)
+	return config
+end
+
+function get_defaults()
+	defaults = defaults or ini_file_ex(DEFAULTS, true)
+	return defaults
+end
+
+local function lang()
+	language = language or utils.get_locale_suffix(ini_file_ex("localization.ltx"))
+	return language
+end
+
+local function delete(name)
+	if config_file_exists(name) then getFS():file_delete("$game_config$", name) end
+end
+
+local function lines(ini, section)
+	local t = {}
+	for i = 0, (ini:section_exist(section) and ini:line_count(section) or 0) - 1 do
+		local _, k, v = ini:r_line(section, i, "", "")
+		if k and k ~= "" then t[#t + 1] = { k, v or "" } end
+	end
+	return t
+end
+
+local function clear(cfg, section)
+	for _, l in ipairs(lines(cfg.ini, section)) do cfg:remove_line(section, l[1]) end
+end
+
+local function fresh(name)
+	local cfg = ini_file_ex(name, true)
+	cfg:truncate()
+	return cfg
+end
+
+local function same(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+	for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+	for k in pairs(b) do if a[k] == nil then return false end end
+	return true
+end
+
+-- spaces inside of a value are "_" in the files, "$" in names of pictures
+local function text(s) return (tostring(s or ""):gsub("_", " "):gsub("  +", " ")) end
+local function raw(s) return (tostring(s or ""):gsub("[;\"]", ""):gsub("[\r\n]+", "\\n"):gsub(" ", "_")) end
+local function picture(s) return (tostring(s or ""):gsub("%$", " ")) end
+local function raw_picture(s) return (tostring(s or ""):gsub(" ", "$")) end
+
+-------------------------------------------------------------------------------
+-- factions and ranks
+-------------------------------------------------------------------------------
+function is_slot(f) return f:match("^faction_%d+$") ~= nil end
+
+function each(fn)
+	for _, f in ipairs(sim_tables.factions) do
+		if f ~= "monster" then fn(f) end
+	end
+end
+
+local known
+function is_faction(f)
+	if not known then
+		known = {}
+		each(function(name) known[name] = true end)
+	end
+	return f ~= nil and known[f] == true
+end
+
+local ranks
+function rank_list()
+	if ranks then return ranks end
+	ranks = {}
+	for _, r in ipairs(alun_utils.parse_list_str(system_ini():r_string("game_relations", "rating") .. ",999999")) do ranks[#ranks + 1] = r.key end
+	ranks[#ranks + 1] = "leader"
+	return ranks
+end
+
+-- squad section of the faction that stands for the given one: "stalker_sim_squad_zelen" -> "dolg_sim_squad_zelen" or its kin
+function squad_section(faction, section)
+	if not faction or faction == "" or not section or section == "" then return end
+	local ini, suffix = system_ini(), section:match("_sim_squad_(.+)$") or section
+	local prefix, rank = faction .. "_sim_squad_", RANK_OF[suffix] or suffix
+	if ini:section_exist(prefix .. suffix) then return prefix .. suffix end
+	if ini:section_exist(prefix .. rank) then return prefix .. rank end
+	for alias, r in pairs(RANK_OF) do
+		if r == rank and ini:section_exist(prefix .. alias) then return prefix .. alias end
+	end
+	return ini:section_exist(prefix .. "advanced") and prefix .. "advanced" or nil
+end
+
+-------------------------------------------------------------------------------
+-- short answers, used all over the war
+-------------------------------------------------------------------------------
+-- a field from the player's file, else from the default one, else the given value
+function value(f, key, typ, def)
+	local v = get_config():r_value(f, key, typ)
+	if v == nil or v == "" then v = get_defaults():r_value(f, key, typ) end
+	if v == nil or v == "" then return def end
+	return v
+end
+
+local function in_language(cfg, f, key)
+	for _, k in ipairs({ key .. "_" .. lang(), key .. "_rus", key }) do
+		local v = cfg:r_value(f, k, 0)
+		if v and v ~= "" then return text(v) end
+	end
+end
+
+function name(f, cfg) return in_language(cfg or get_config(), f, "name") or in_language(get_defaults(), f, "name") or text(GetString(f)) end
+
+function descr(f, cfg)
+	return in_language(cfg or get_config(), f, "descr") or in_language(get_defaults(), f, "descr") or text(GetString("st_faction_" .. f .. "_desc"))
+end
+
+function icon(f, key, def, cfg)
+	return picture((cfg or get_config()):r_value(f, key, 0) or def)
+end
+
+function tell_names()
+	each(function(f)
+		local n = name(f)
+		game.replace_translate_string(f, n)
+		game.replace_translate_string("actor_" .. f, n)
+		game.register_string_token("faction_" .. f, n)
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- reading a faction
+-------------------------------------------------------------------------------
+local function model(path)
+	path = tostring(path):gsub("/", "\\"):gsub("^%s+", ""):gsub("%s+$", "")
+	local at = path:lower():find("actors\\", 1, true)
+	return at and path:sub(at) or path
+end
+
+local function read_models(cfg, f, rank)
+	local t = {}
+	for _, l in ipairs(lines(cfg.ini, f .. "_visuals_" .. rank)) do t[#t + 1] = model(l[2] ~= "" and l[2] or l[1]) end
+	if #t == 0 then
+		for v in string.gmatch(cfg:r_value(f .. "_" .. rank, "visuals", 0) or "", "[^,]+") do t[#t + 1] = model(v) end
+	end
+	if #t == 0 and rank == "leader" then
+		local v = cfg:r_value(f, "visual_leader", 0)
+		if v and v ~= "" then t[1] = model(v) end
+	end
+	return t
+end
+
+-- the files keep the share of the damage that gets through, the player sees the share that is stopped
+local function percent(v)
+	v = tonumber(v)
+	return v and math.floor((1 - math.min(v, 1)) * 100 + 0.5) or nil
+end
+
+-- one pass over the whole file for all factions
+local name_sections = {}
+local function names_of(cfg, f)
+	if not name_sections[cfg] then
+		local t = {}
+		cfg.ini:section_for_each(function(s)
+			local owner = s:match("^(.-)_names_")
+			if owner then
+				t[owner] = t[owner] or {}
+				table.insert(t[owner], s)
+			end
+		end)
+		name_sections[cfg] = t
+	end
+	return name_sections[cfg][f] or {}
+end
+
+local function read_names(cfg, f)
+	local t, prefix = {}, f .. "_names_"
+	for _, s in ipairs(names_of(cfg, f)) do
+		local set = { first = {}, last = {} }
+		for list, keys in pairs({ first = { "name_cnt", "name_" }, last = { "last_name_cnt", "lname_" } }) do
+			for i = 0, (cfg:r_value(s, keys[1], 2) or 0) - 1 do
+				local v = cfg:r_value(s, keys[2] .. i, 0)
+				if v and v ~= "" then table.insert(set[list], text(v)) end
+			end
+		end
+		if #set.first > 0 or #set.last > 0 then t[s:sub(#prefix + 1)] = set end
+	end
+	return t
+end
+
+local function range(s)
+	local a, b = tostring(s or ""):match("(%d+)%s*,?%s*(%d*)")
+	a = tonumber(a)
+	return a, tonumber(b) or a
+end
+
+local function squad_size(f, rank, by_default)
+	local files, sections = { system_ini() }, { f .. "_sim_squad_" .. rank }
+	for alias, r in pairs(RANK_OF) do if r == rank then sections[#sections + 1] = f .. "_sim_squad_" .. alias end end
+	local own = SQUADS:format(f)
+	if not by_default and config_file_exists(own) then table.insert(files, 1, ini_file(own)) end
+	for _, ini in ipairs(files) do
+		for _, s in ipairs(sections) do
+			if ini:section_exist(s) and ini:line_exist(s, "npc_in_squad") then return range(ini:r_string(s, "npc_in_squad")) end
+		end
+	end
+end
+
+local function read_faction(f, by_default)
+	local cfg = by_default and get_defaults() or get_config()
+	local d = {
+		name = name(f, cfg), descr = descr(f, cfg), name_leader = text(cfg:r_value(f, "name_leader", 0) or value(f, "name_leader", 0, "")),
+		icon = icon(f, "icon", "ui\\icons\\patches\\" .. f, cfg), sms_bg = icon(f, "sms_bg", "ui\\icons\\sms\\sms7", cfg),
+		names = read_names(cfg, f), visuals = {}, ranks = {},
+	}
+	for k, how in pairs(FIELDS) do
+		local v = cfg:r_value(f, k, how[1])
+		if v == nil and not by_default and k ~= "isCreated" then v = get_defaults():r_value(f, k, how[1]) end
+		if v == nil then v = how[2] end
+		d[k] = v
+	end
+	for k, how in pairs(OPTIONS) do
+		d[k] = how[3]
+		if not by_default then d[k] = axr_main.config:r_value("mm_options", how[1]:format(f), how[2], how[3]) end
+	end
+	for _, rank in ipairs(rank_list()) do
+		d.visuals[rank] = read_models(cfg, f, rank)
+		local p, lead = {}, rank == "leader"
+		for _, k in ipairs(NUMBERS) do
+			p[k] = tonumber(cfg:r_value(lead and f or f .. "_" .. rank, lead and "leader_" .. k or k, 0) or "")
+		end
+		for _, k in ipairs(PROTECTION) do
+			p[k] = percent(cfg:r_value(lead and f or f .. "_" .. rank, k .. "_immunity" .. (lead and "_leader" or ""), 0))
+		end
+		if not lead then p.squad_min, p.squad_max = squad_size(f, rank, by_default) end
+		d.ranks[rank] = p
+	end
+	return d
+end
+
+-- for the fighters themselves
+function models(f, rank, usual) return read_models(usual and get_defaults() or get_config(), f, rank) end
+
+value_text = text
+
+-- names the player gave to the faction: the set marked as the main one, else any
+function name_pool(f)
+	local sets = read_names(get_config(), f)
+	local main = get_config():r_value(f, "default_name_alias", 0)
+	if main and sets[main] then return sets[main] end
+	local _, any = next(sets)
+	return any
+end
+
+-------------------------------------------------------------------------------
+-- weapons
+-------------------------------------------------------------------------------
+-- a kit: weapons, things { id, count, chance }, and the lines it was read from, so a kit nobody touched is written as it was
+local function read_kits(f, by_default)
+	local name = by_default and gm_armament.FILE_NAME:format(f) or gm_armament.getFilePath(f)
+	local t = {}
+	if not config_file_exists(name) then return t end
+	local ini = ini_file(name)
+	ini:section_for_each(function(s)
+		local kit = { weapons = {}, things = {}, lines = lines(ini, s) }
+		for _, l in ipairs(kit.lines) do
+			local k, v = l[1], l[2]
+			if k == "rank" then kit.rank = v
+			elseif k:find("random", 1, true) then
+				for _, w in ipairs(alun_utils.parse_list_str_only_keys(v)) do table.insert(kit.weapons, w) end
+			elseif k:find("one_of", 1, true) then
+				for _, w in ipairs(alun_utils.split(v, ", ")) do table.insert(kit.weapons, w) end
+			elseif not KIT_FLAGS[k] then
+				local p = alun_utils.split(v, ", ")
+				table.insert(kit.things, { id = k, count = tonumber(p[1]) or 1, chance = tonumber(p[2]) })
+			end
+		end
+		if kit.rank then
+			t[kit.rank] = t[kit.rank] or {}
+			table.insert(t[kit.rank], kit)
+		end
+	end)
+	return t
+end
+
+local function write_kits(f, kits)
+	local pistols = {}
+	for _, s in ipairs(sections_registry.get_sections(sections_registry.section_type.sctypPistol)) do pistols[s] = true end
+	local cfg = fresh(gm_armament.FILE_CUSTOM_NAME:format(f))
+	for _, rank in ipairs(rank_list()) do
+		local n = 0
+		for _, kit in pairs(kits[rank] or {}) do
+			if kit.lines or #kit.weapons > 0 or #kit.things > 0 then
+				n = n + 1
+				local s = string.format("%s_%s_%d", f, rank, n)
+				if kit.lines then
+					for _, l in ipairs(kit.lines) do cfg:w_value(s, l[1], l[2]) end
+				else
+					local groups = { {}, {} }
+					for _, w in ipairs(kit.weapons) do table.insert(groups[pistols[w:match("^[^|]+")] and 1 or 2], w) end
+					cfg:w_value(s, "rank", rank)
+					for i, g in ipairs(groups) do
+						if #g > 0 then cfg:w_value(s, "one_of_" .. (i - 1), table.concat(g, ", ")) end
+					end
+					for _, i in ipairs(kit.things) do
+						cfg:w_value(s, i.id, i.chance and string.format("%d, %.2f", i.count, i.chance) or i.count)
+					end
+				end
+			end
+		end
+	end
+	cfg:save()
+end
+
+-------------------------------------------------------------------------------
+-- points on the map: who stands there at the start, and what kind of a point it is
+-------------------------------------------------------------------------------
+local function read_bases(name)
+	local t, ini = {}, ini_file(name)
+	ini:section_for_each(function(smart)
+		local list, seen = {}, {}
+		for _, l in ipairs(lines(ini, smart)) do
+			local count, f = l[2]:match("^%s*(%d*)%s*,?%s*([%w_]*)")
+			local key = l[1]
+			if f ~= "" and key:find("_sim_squad_", 1, true) then key = squad_section(f, key) end
+			if key and not seen[key] then
+				seen[key] = true
+				list[#list + 1] = { key = key, count = tonumber(count) or 1, faction = f }
+			end
+		end
+		if #list > 0 then t[smart] = list end
+	end)
+	return t
+end
+
+local function write_bases(bases)
+	local cfg = fresh(BASES)
+	for smart, list in pairs(bases) do
+		for _, s in ipairs(list) do cfg:w_value(smart, s.key, s.count .. ", " .. s.faction) end
+	end
+	cfg:save()
+end
+
+local function type_in(ini, smart)
+	if not (ini and ini:section_exist(smart)) then return end
+	for _, t in ipairs(POINT_TYPES) do
+		if ini:line_exist(smart, t) and ini:r_bool(smart, t) then return t end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- what the editor works with
+-------------------------------------------------------------------------------
+class "faction_data"
+
+function faction_data:__init()
+	self.factions, self.was, self.kits, self.relations, self.types, self.switches = {}, {}, {}, {}, {}, {}
+	self.touched = {}		-- which of the shared files have to be written
+end
+
+function open() return faction_data() end
+
+function faction_data:Get(f)
+	if not self.factions[f] then
+		self.was[f] = read_faction(f)
+		self.factions[f] = utils.deep_copy(self.was[f])
+	end
+	return self.factions[f]
+end
+
+function faction_data:Kit(f, rank, i)
+	self.kits[f] = self.kits[f] or read_kits(f)
+	return self.kits[f][rank] and self.kits[f][rank][i]
+end
+
+function faction_data:SetKit(f, rank, i, weapons, things)
+	self:Kit(f, rank, i)
+	local list = self.kits[f][rank] or {}
+	self.kits[f][rank] = list
+	for n = 1, i - 1 do list[n] = list[n] or { weapons = {}, things = {} } end
+	list[i] = { weapons = weapons, things = things }
+	self.kits[f].changed = true
+end
+
+function kits_shown() return KITS end
+
+-- a field without reading the whole faction
+function faction_data:Look(f, key)
+	local d = self.factions[f]
+	if d then return d[key] end
+	if key == "name" then return name(f) end
+	if key == "icon" then return icon(f, "icon", "ui\\icons\\patches\\" .. f) end
+	if key == "isCreated" then return get_config():r_value(f, key, 1, false) end
+	return value(f, key, unpack(FIELDS[key]))
+end
+
+-- factions there are now: the war's own and the player's
+function faction_data:List()
+	local t = {}
+	each(function(f)
+		if not is_slot(f) or self:Look(f, "isCreated") then t[#t + 1] = f end
+	end)
+	return t
+end
+
+function faction_data:FreeSlot()
+	for i = 1, MAX_CUSTOM do
+		if not self:Look("faction_" .. i, "isCreated") then return "faction_" .. i end
+	end
+end
+
+function faction_data:Create(from)
+	local f = self:FreeSlot()
+	if not f then return end
+	self:Get(f)		-- what is in the files, to compare with when saving
+	local d = read_faction(f, true)
+	if from then
+		local leader = d.name_leader
+		d = utils.deep_copy(self:Get(from))
+		d.name_leader = leader
+		self:Kit(from, "leader", 1)
+		self.kits[f] = utils.deep_copy(self.kits[from])
+		self.kits[f].changed = true
+	end
+	d.isCreated, d.isEnabled = true, true
+	self.factions[f] = d
+	return f
+end
+
+function faction_data:Reset(f)
+	local made = is_slot(f) and self:Get(f).isCreated
+	self:Get(f)
+	self.factions[f] = read_faction(f, true)
+	if made then self.factions[f].isCreated = true end
+	self.kits[f] = read_kits(f, true)
+	self.kits[f].reset = true
+	each(function(other)
+		if other ~= f then self:SetRelation(f, other, nil) end
+	end)
+end
+
+function faction_data:ResetAll()
+	each(function(f)
+		self:Get(f)
+		self.factions[f] = read_faction(f, true)
+		self.kits[f] = read_kits(f, true)
+		self.kits[f].reset = true
+	end)
+	self.relations, self.types, self.bases = {}, {}, read_bases(BASES_DEFAULT)
+	self.touched = { relations = true, types = true, bases = true }
+	self.types_read, self.relations_read = true, true
+end
+
+function faction_data:Changed()
+	if next(self.touched) ~= nil then return true end
+	for _, k in pairs(self.kits) do if k.changed or k.reset then return true end end
+	for f, d in pairs(self.factions) do if not same(d, self.was[f]) then return true end end
+	for k, v in pairs(self.switches) do if v ~= self:SwitchWas(k) then return true end end
+	return false
+end
+
+function faction_data:SwitchWas(k) return axr_main.config:r_value("mm_options", k, 1, SWITCHES[k]) end
+
+function faction_data:Switch(k)
+	if self.switches[k] == nil then return self:SwitchWas(k) end
+	return self.switches[k]
+end
+
+-- protection of all ranks at once -------------------------------------------
+local presets
+function faction_data:ApplyPreset(f, field, key)
+	local d = self:Get(f)
+	d[field .. "_preset"] = key
+	if key == "custom" then return end
+	presets = presets or ini_file_ex(PRESETS)
+	local def = key == "normal" and read_faction(f, true)
+	for _, rank in ipairs(rank_list()) do
+		if def then
+			d.ranks[rank][field] = def.ranks[rank][field]
+		else
+			d.ranks[rank][field] = percent(presets:r_value(field .. "_preset_" .. key, rank .. "_immunity", 0)) or d.ranks[rank][field]
+		end
+	end
+end
+
+-- the preset all factions have, "custom" when they differ
+function faction_data:CommonPreset(field)
+	local key
+	each(function(f)
+		local k = self:Look(f, field .. "_preset")
+		key = (key == nil or key == k) and k or "custom"
+	end)
+	return key
+end
+
+-- relations -------------------------------------------------------------------
+local function usual(a, b) return relation_registry.community_default_relation(a, b) or 0 end
+
+function faction_data:ReadRelations()
+	if self.relations_read then return end
+	self.relations_read = true
+	if not config_file_exists(RELATIONS) then return end
+	local ini = ini_file(RELATIONS)
+	each(function(a)
+		for _, l in ipairs(lines(ini, a)) do
+			if tonumber(l[2]) then self:SetRelation(a, l[1], tonumber(l[2]), true) end
+		end
+	end)
+end
+
+function faction_data:Relation(a, b)
+	self:ReadRelations()
+	return self.relations[a] and self.relations[a][b] or usual(a, b)
+end
+
+function faction_data:SetRelation(a, b, v, reading)
+	self:ReadRelations()
+	if v == usual(a, b) then v = nil end
+	for _, p in ipairs({ { a, b }, { b, a } }) do
+		self.relations[p[1]] = self.relations[p[1]] or {}
+		if self.relations[p[1]][p[2]] ~= v then
+			self.relations[p[1]][p[2]] = v
+			if not reading then self.touched.relations = true end
+		end
+	end
+end
+
+function faction_data:SaveRelations()
+	local cfg = fresh(RELATIONS)
+	each(function(a)
+		each(function(b)
+			if a == b then return end
+			local v = self.relations[a] and self.relations[a][b]
+			if v then cfg:w_value(a, b, v) end
+			if level.present() then game_relations.set_factions_community_num(a, b, v or usual(a, b)) end
+		end)
+	end)
+	cfg:save()
+end
+
+-- points ------------------------------------------------------------------------
+function faction_data:Bases()
+	self.bases = self.bases or read_bases(config_file_exists(BASES) and BASES or BASES_DEFAULT)
+	return self.bases
+end
+
+function faction_data:Owner(smart)
+	local list = self:Bases()[smart]
+	for _, s in ipairs(list or {}) do if s.faction ~= "" then return s.faction end end
+end
+
+local function is_leader(s) return s.key:sub(-#LEADER) == LEADER end
+
+function faction_data:HasLeader(smart)
+	for _, s in ipairs(self:Bases()[smart] or {}) do if is_leader(s) then return true end end
+	return false
+end
+
+function faction_data:LeaderPoint(f)
+	for smart, list in pairs(self:Bases()) do
+		for _, s in ipairs(list) do if s.key == f .. LEADER then return smart end end
+	end
+end
+
+function faction_data:Clear(smart)
+	self:Bases()[smart] = nil
+	self.touched.bases = true
+end
+
+-- the same squads as before, but of another faction; its leader stays where he is
+function faction_data:Assign(smart, f)
+	local bases, list, seen = self:Bases(), {}, {}
+	if self:Owner(smart) == f then return end
+	for _, s in ipairs(bases[smart] or read_bases(BASES_DEFAULT)[smart] or {}) do
+		local key = not is_leader(s) and squad_section(f, s.key)
+		if key and not seen[key] then
+			seen[key] = true
+			list[#list + 1] = { key = key, count = s.count, faction = f }
+		end
+	end
+	if #list == 0 then list[1] = { key = f .. "_sim_squad_advanced", count = 1, faction = f } end
+	bases[smart] = list
+	self.touched.bases = true
+end
+
+function faction_data:SetLeader(smart, f)
+	if not self:Owner(smart) then self:Assign(smart, f) end
+	f = self:Owner(smart)
+	local bases = self:Bases()
+	for point, list in pairs(bases) do
+		for i = #list, 1, -1 do
+			if list[i].key == f .. LEADER or point == smart and is_leader(list[i]) then table.remove(list, i) end
+		end
+	end
+	table.insert(bases[smart], { key = f .. LEADER, count = 1, faction = f })
+	self.touched.bases = true
+	return f
+end
+
+function faction_data:WithoutLeader()
+	local with, t = {}, {}
+	for _, list in pairs(self:Bases()) do
+		for _, s in ipairs(list) do if is_leader(s) then with[s.key] = true end end
+	end
+	for _, f in ipairs(self:List()) do
+		if self:Look(f, "isEnabled") and not with[f .. LEADER] then t[#t + 1] = f end
+	end
+	return t
+end
+
+local usual_types
+function faction_data:ReadTypes()
+	if self.types_read then return end
+	self.types_read = true
+	if not config_file_exists(TYPES) then return end
+	local ini = ini_file(TYPES)
+	ini:section_for_each(function(smart) self.types[smart] = type_in(ini, smart) end)
+end
+
+function faction_data:PointType(smart)
+	self:ReadTypes()
+	usual_types = usual_types or ini_file(TYPES_DEFAULT)
+	return self.types[smart] or type_in(usual_types, smart) or "territory"
+end
+
+function faction_data:SetPointType(smart, kind)
+	if self:PointType(smart) == kind then return end
+	self.types[smart] = kind
+	if type_in(usual_types, smart) == kind then self.types[smart] = nil end
+	self.touched.types = true
+end
+
+function faction_data:SaveTypes()
+	if next(self.types) == nil then
+		delete(TYPES)
+	else
+		local cfg = fresh(TYPES)
+		for smart, kind in pairs(self.types) do
+			for _, t in ipairs(POINT_TYPES) do cfg:w_value(smart, t, t == kind and 1 or 0) end
+		end
+		cfg:save()
+	end
+	if simulation_objects.reload_props_custom then simulation_objects.reload_props_custom() end
+end
+
+-------------------------------------------------------------------------------
+-- writing
+-------------------------------------------------------------------------------
+local function write_faction(cfg, f, d, was)
+	local function put(section, key, v, old)
+		if v == old then return end
+		if v == nil then cfg:remove_line(section, key) else cfg:w_value(section, key, v) end
+	end
+	put(f, "name_" .. lang(), raw(d.name), raw(was.name))
+	put(f, "descr_" .. lang(), raw(d.descr), raw(was.descr))
+	put(f, "name_leader", raw(d.name_leader), raw(was.name_leader))
+	put(f, "icon", raw_picture(d.icon), raw_picture(was.icon))
+	put(f, "sms_bg", raw_picture(d.sms_bg), raw_picture(was.sms_bg))
+	for k in pairs(FIELDS) do put(f, k, d[k], was[k]) end
+	for k, how in pairs(OPTIONS) do
+		if d[k] ~= was[k] then axr_main.config:w_value("mm_options", how[1]:format(f), d[k]) end
+	end
+	for _, rank in ipairs(rank_list()) do
+		if not same(d.visuals[rank], was.visuals[rank]) then
+			local s = f .. "_visuals_" .. rank
+			clear(cfg, s)
+			if cfg:line_exist(f .. "_" .. rank, "visuals") then cfg:remove_line(f .. "_" .. rank, "visuals") end
+			for _, v in ipairs(d.visuals[rank]) do cfg:w_value(s, v, "") end
+			if rank == "leader" then put(f, "visual_leader", d.visuals.leader[1] or "") end
+		end
+		local p, o, lead = d.ranks[rank], was.ranks[rank], rank == "leader"
+		local s = lead and f or f .. "_" .. rank
+		for _, k in ipairs(NUMBERS) do put(s, lead and "leader_" .. k or k, p[k], o[k]) end
+		for _, k in ipairs(PROTECTION) do
+			local function share(v) return v and string.format("%.2f", 1 - v / 100) end
+			put(s, k .. "_immunity" .. (lead and "_leader" or ""), share(p[k]), share(o[k]))
+		end
+	end
+	if not same(d.names, was.names) then
+		for set in pairs(was.names) do clear(cfg, f .. "_names_" .. set) end
+		for set, n in pairs(d.names) do
+			local s = f .. "_names_" .. set
+			cfg:w_value(s, "name_cnt", #n.first)
+			cfg:w_value(s, "last_name_cnt", #n.last)
+			for i, v in ipairs(n.first) do cfg:w_value(s, "name_" .. (i - 1), raw(v)) end
+			for i, v in ipairs(n.last) do cfg:w_value(s, "lname_" .. (i - 1), raw(v)) end
+		end
+	end
+end
+
+local function sizes(d)
+	local t = {}
+	for rank, p in pairs(d.ranks) do t[rank] = { p.squad_min, p.squad_max } end
+	return t
+end
+
+-- how many fighters every squad of the faction has, by its rank
+local function write_sizes(f, d)
+	local cfg, prefix, ini = fresh(SQUADS:format(f)), f .. "_sim_squad_", system_ini()
+	ini:section_for_each(function(s)
+		if not (ini:line_exist(s, "faction") and ini:line_exist(s, "npc_in_squad")) or ini:r_string(s, "faction") ~= f then return end
+		local suffix = s:sub(1, #prefix) == prefix and s:sub(#prefix + 1) or s
+		local _, most = range(ini:r_string(s, "npc_in_squad"))
+		local p = d.ranks[RANK_OF[suffix] or suffix]
+		if NOT_COUNTED[suffix] or (most or 0) <= 1 or not (p and p.squad_min and p.squad_max) then return end
+		cfg:w_value(s, "npc_in_squad", p.squad_min .. ", " .. p.squad_max)
+	end)
+	cfg:save()
+end
+
+function faction_data:Save()
+	if not self:Changed() then return false end
+	local cfg = get_config()
+	for f, d in pairs(self.factions) do
+		if not same(d, self.was[f]) then
+			write_faction(cfg, f, d, self.was[f])
+			if not same(sizes(d), sizes(self.was[f])) then
+				if same(sizes(d), sizes(read_faction(f, true))) then delete(SQUADS:format(f)) else write_sizes(f, d) end
+			end
+			self.was[f] = utils.deep_copy(d)
+		end
+	end
+	for f, k in pairs(self.kits) do
+		if k.changed then write_kits(f, k) elseif k.reset then delete(gm_armament.FILE_CUSTOM_NAME:format(f)) end
+	end
+	self.kits = {}
+	if self.touched.relations then self:SaveRelations() end
+	if self.touched.bases then write_bases(self:Bases()) end
+	if self.touched.types then self:SaveTypes() end
+	self.touched = {}
+	for k, v in pairs(self.switches) do axr_main.config:w_value("mm_options", k, v) end
+	cfg:save()
+	cfg:reload()
+	name_sections = {}
+	axr_main.config:save()
+	gm_armament.initializeSpawnProps()
+	ui_mm_faction_editor.forget()
+	war_faction_people.forget()
+	war_squads.forget_counts()
+	war_people.read_mutant_friends()
+	sim_tables.on_game_start()
+	tell_names()
+	return true
+end

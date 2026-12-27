@@ -62,26 +62,24 @@ XRCORE_API wchar_t* Platform::ANSI_TO_TCHAR_U8(const char* C)
 	return ANSI_TO_TCHAR(ANSI_TO_UTF8(C).c_str());
 }
 
+// [GW] a fixed buffer of 256 bytes was overrun here: a line of more than 127 Russian letters lost its end and turned to garbage
+static xr_string FromWide(UINT CodePage, const wchar_t* input)
+{
+	const int len = (int)wcslen(input);
+	const int size = len ? WideCharToMultiByte(CodePage, 0, input, len, nullptr, 0, nullptr, nullptr) : 0;
+	xr_string result;
+	result.resize(size);
+	if (size)
+		WideCharToMultiByte(CodePage, 0, input, len, result.data(), size, nullptr, nullptr);
+	return result;
+}
+
 XRCORE_API xr_string Platform::TCHAR_TO_ANSI_U8(const wchar_t* input)
 {
-	int size = WideCharToMultiByte(CP_UTF8, 0, input, (int)wcslen(input), nullptr, 0,
-		nullptr, nullptr);
-
-	static thread_local char buf[256] = {};
-	std::memset(&buf, 0, 256);
-
-	WideCharToMultiByte(1251, 0, input, (int)wcslen(input), buf, size, nullptr, nullptr);
-	return buf;
+	return FromWide(1251, input);
 }
 
 XRCORE_API xr_string Platform::CP_TCHAR_TO_ANSI_U8(const wchar_t* input)
 {
-	int size = WideCharToMultiByte(CP_UTF8, 0, input, (int)wcslen(input), nullptr, 0,
-		nullptr, nullptr);
-
-	static thread_local char buf[256] = {};
-	std::memset(&buf, 0, 256);
-
-	WideCharToMultiByte(CP_UTF8, 0, input, (int)wcslen(input), buf, size, nullptr, nullptr);
-	return buf;
+	return FromWide(CP_UTF8, input);
 }

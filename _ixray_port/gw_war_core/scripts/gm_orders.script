@@ -1,0 +1,147 @@
+-- War: orders at traders, from misc\orders\<faction>.ltx. The xml of a faction calls greatwar_init_orders_<faction>.
+--   [main] lists categories, categories list more categories or goods; goods have
+--   section + count (price = game price * markup), section + item_N = count, price, or section = kit + cost + item_N = thing, count
+
+local MARKUP = 1.3
+local MAX_LINES = 10
+
+local function str(faction, key)
+	return string.format("st_%s_trader_orders_%s", faction, key)
+end
+
+local function inv_name(section)
+	return GetString(system_ini():r_string_ex(section, "inv_name") or section)
+end
+
+local function pieces(n)
+	return strformat(GetString("st_gw_pieces"), n)
+end
+
+local function known(section, faction, from)
+	if section and system_ini():section_exist(section) then return true end
+	utils.warn("orders of %s: no item [%s] in [%s]", faction, section, from)
+	return false
+end
+
+-- item_0 .. item_10 as pairs; a line without the second value means 1
+local function lines(ini, section)
+	local r = {}
+	for i = 0, MAX_LINES do
+		local key = "item_" .. i
+		if ini:line_exist(section, key) then
+			local p = alun_utils.split(ini:r_string_ex(section, key), ", ")
+			if p[1] then r[#r + 1] = { p[1], tonumber(p[2]) } end
+		end
+	end
+	return r
+end
+
+local function confirm(faction, sum, goods)
+	return { { text = str(faction, "accept"), cond = war_dialog.can_pay(sum), act = function(a, b)
+		war_dialog.pay(sum)
+		for _, g in ipairs(goods) do dialogs.relocate_item_section_to_actor(a, b, g[1], g[2]) end
+	end }, { text = str(faction, "cancel") } }
+end
+
+local function price_text(faction, id, sum)
+	if war_dialog.has_string(id) then return id end
+	return strformat(GetString(str(faction, "cost_item_answer")), sum)
+end
+
+local function kit_goods(ini, section, faction)
+	local r = {}
+	for _, l in ipairs(lines(ini, section)) do
+		if known(l[1], faction, section) then r[#r + 1] = { l[1], l[2] or 1 } end
+	end
+	return r
+end
+
+local function kits_text(ini, faction)
+	local text = ""
+	for i = 0, ini:line_count("kit") - 1 do
+		local _, kit = ini:r_line("kit", i, "", "")
+		if ini:section_exist(kit) then
+			text = text .. "%c[255,0,255,0]" .. string.gsub(GetString(str(faction, kit)), "[.]", "") .. ":\\n%c[default]"
+			for _, g in ipairs(kit_goods(ini, kit, faction)) do
+				text = text .. "\\n - " .. inv_name(g[1]) .. " - " .. pieces(g[2])
+			end
+			text = text .. "\\n \\n"
+		end
+	end
+	return text
+end
+
+local function list_text(ini, section, faction)
+	local text = GetString(str(faction, "categoty_list_answer"))
+	for i = 0, ini:line_count(section) - 1 do
+		local _, key = ini:r_line(section, i, "", "")
+		local item = ini:section_exist(key) and ini:r_string_ex(key, "section")
+		if item and system_ini():section_exist(item) then text = text .. "\\n - " .. inv_name(item) end
+	end
+	return text
+end
+
+local function phrase(ini, section, faction)
+	if not ini:section_exist(section) then
+		utils.warn("orders of %s: no section [%s]", faction, section)
+		return nil
+	end
+	if ini:line_count(section) == 0 then return nil end
+	local id, answer = str(faction, section), str(faction, section .. "_answer")
+	local item = ini:line_exist(section, "section") and ini:r_string_ex(section, "section")
+
+	if item == "kit" then
+		local sum = tonumber(ini:line_exist(section, "cost") and ini:r_string_ex(section, "cost"))
+		local goods = kit_goods(ini, section, faction)
+		if not sum or #goods == 0 then
+			utils.warn("orders of %s: kit [%s] has no price or things", faction, section)
+			return nil
+		end
+		return { text = id, next = { { text = price_text(faction, answer, sum), next = confirm(faction, sum, goods) } } }
+	end
+
+	if item then
+		if not known(item, faction, section) then return nil end
+		if not ini:line_exist(section, "item_0") then
+			local count = tonumber(ini:line_exist(section, "count") and ini:r_string_ex(section, "count")) or 1
+			local sum = math.ceil((tonumber(system_ini():r_string_ex(item, "cost")) or 0) * count * MARKUP)
+			return { text = war_dialog.has_string(id) and id or inv_name(item),
+				next = { { text = price_text(faction, answer, sum), next = confirm(faction, sum, { { item, count } }) } } }
+		end
+		local choices = {}
+		for _, l in ipairs(lines(ini, section)) do
+			local count, sum = tonumber(l[1]), l[2]
+			if count and sum then
+				local key = string.format("item_%s_count_%d", section, count)
+				local text, own = str(faction, key), str(faction, key .. "_answer")
+				choices[#choices + 1] = {
+					text = war_dialog.has_string(text) and text or inv_name(item) .. " (" .. pieces(count) .. ")",
+					next = { { text = war_dialog.has_string(own) and strformat(GetString(own), sum) or price_text(faction, own, sum),
+						next = confirm(faction, sum, { { item, count } }) } } }
+			end
+		end
+		return { text = inv_name(item), next = { { text = str(faction, "all_items_answer"), next = choices } } }
+	end
+
+	local reply = { text = answer, next = {} }
+	if not war_dialog.has_string(answer) then
+		if section == "kit" then reply.text = kits_text(ini, faction)
+		elseif string.find(section, "gen_descr_", 1, true) then reply.text = list_text(ini, section, faction) end
+	end
+	for i = 0, ini:line_count(section) - 1 do
+		local _, key = ini:r_line(section, i, "", "")
+		local p = phrase(ini, key, faction)
+		if p then reply.next[#reply.next + 1] = p end
+	end
+	return { text = id, next = { reply } }
+end
+
+function on_game_start()
+	for _, faction in pairs(sim_tables.factions) do
+		local file = string.format("misc\\orders\\%s.ltx", faction)
+		if faction ~= "monster" and config_file_exists(file) then
+			local root = phrase(ini_file(file), "main", faction)
+			if root then war_dialog.register("orders_" .. faction, root, "greatwar_init_orders_" .. faction) end
+		end
+	end
+end

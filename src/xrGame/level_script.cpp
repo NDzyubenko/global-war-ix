@@ -2014,6 +2014,19 @@ static bool isUsedKeypressOnStart()
 	return g_keypress_on_start == 1;
 }
 
+// [GW] tests: height of the ledge in front of a point (negative: would be vaulted), 0 - none
+static float gw_parkour_probe(const Fvector& feet, const Fvector& dir)
+{
+	CActor* actor = Actor();
+	CActor::SGwLedge L;
+	Fvector fwd = { dir.x, 0.f, dir.z };
+	fwd.normalize_safe();
+	return actor && actor->GwParkourFind(L, feet, fwd, 1.65f) ? (L.Vault ? -L.Height : L.Height) : 0.f;
+}
+extern u32 GwParkourWhy[8];
+static u32 gw_parkour_why(u32 i) { return GwParkourWhy[i & 7]; }
+static bool gw_parkour_active() { return Actor() && Actor()->GwParkourActive(); }
+
 #pragma optimize("s",on)
 void CLevel::script_register(lua_State *L)
 {
@@ -2227,6 +2240,9 @@ void CLevel::script_register(lua_State *L)
 		def("set_inventory_volume_enabled",		&set_inventory_volume_enabled),
 		def("is_inventory_grid_disabled",		&is_inventory_grid_disabled),
 		def("set_inventory_grid_disabled",		&set_inventory_grid_disabled),
+		def("gw_parkour_probe",					&gw_parkour_probe),
+		def("gw_parkour_active",				&gw_parkour_active),
+		def("gw_parkour_why",					&gw_parkour_why),
 		def("add_cam_effector",					&add_cam_effector),
 		def("add_cam_effector2",				&add_cam_effector2),
 		def("add_cam_effector2",				&add_cam_effector_without_fov),

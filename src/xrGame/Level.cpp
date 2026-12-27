@@ -288,6 +288,7 @@ CLevel::~CLevel()
 	xr_delete(m_pScriptXRParser);
 #endif
 	xr_delete					(game);
+	GwSpawnClear				();
 	xr_delete					(game_events);
 	xr_delete					(Server);
 
@@ -501,6 +502,8 @@ void CLevel::ProcessGameEvents		()
 			Msg("- d[%d],ts[%d] -- E[svT=%d],[evT=%d]",Device.dwTimeGlobal,timeServer(),svT,game_events->queue.begin()->timestamp);
 		*/
 
+		GwSpawnStep			(false);
+
 		while	(game_events->available(svT))
 		{
 			u16 ID,dest,type;
@@ -518,7 +521,8 @@ void CLevel::ProcessGameEvents		()
 			case M_EVENT:
 				{
 					PROF_EVENT("M_EVENT");
-					cl_Process_Event(dest, type, P);
+					if (!GwEventPostpone(dest, type, P))
+						cl_Process_Event(dest, type, P);
 				}break;
 			case M_MOVE_PLAYERS:
 				{

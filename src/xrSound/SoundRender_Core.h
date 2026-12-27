@@ -41,6 +41,7 @@ protected:
 
 	// Containers
 	xr_vector<CSoundRender_Source*>		s_sources;
+	xr_map<xr_string, CSoundRender_Source*>	m_gw_sources;	// by name
 	xr_vector<CSoundRender_Emitter*>	s_emitters;
 	u32									s_emitters_u;			// emitter update marker
 	xr_vector<CSoundRender_Target*>		s_targets;

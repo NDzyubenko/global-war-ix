@@ -1,0 +1,3 @@
+name: gw_ixray_compat
+depends:
+  - ixray_core

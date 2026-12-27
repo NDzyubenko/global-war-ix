@@ -1,0 +1,68 @@
+-- War: what IX's companion dialog (dialogs_axr_companion) lacks: sending companions to take a point, and fighters
+-- who decide whether to join. IX's script stays as it is, these functions are added to it.
+
+local AGREE_CHANCE = 50
+local answers = {} -- npc id -> agreed
+
+local function takes_anybody()
+	return axr_main.config:r_value("mm_options", "enable_take_any_squad", 1, false)
+end
+
+local function rank_enough(a, b)
+	local se = alife_object(war_dialog.npc_of(a, b):id())
+	return se ~= nil and db.actor:character_rank() >= se:rank()
+end
+
+local functions = {
+	actor_rank_enought = rank_enough,
+	actor_rank_not_enought = function(a, b) return not takes_anybody() and not rank_enough(a, b) end,
+	set_rand_npc_agree_on_offer = function(a, b)
+		local id = war_dialog.npc_of(a, b):id()
+		if answers[id] == nil then answers[id] = math.random(100) <= AGREE_CHANCE end
+	end,
+	is_npc_agree_on_offer = function(a, b)
+		return takes_anybody() or rank_enough(a, b) and answers[war_dialog.npc_of(a, b):id()] == true
+	end,
+	is_not_npc_agree_on_offer = function(a, b)
+		return not takes_anybody() and rank_enough(a, b) and not answers[war_dialog.npc_of(a, b):id()]
+	end,
+}
+
+-- phrases 200+: levels, points and squads come from sim_smart, five on a page
+local function add_points(dialog)
+	local function add(parent, id, text, cond, act, scripted)
+		local p = dialog:AddPhrase(text, tostring(id), tostring(parent), -10000)
+		if not p then return end
+		local ps = p:GetPhraseScript()
+		if scripted then ps:SetScriptText(text) end
+		if cond then ps:AddPrecondition(cond) end
+		if act then ps:AddAction(act) end
+	end
+	add(1, 200, "axr_phrase_actor_give_command_point", nil, "sim_smart.init_smarts_list")
+	add(200, 201, "axr_phrase_actor_give_command_point_answer_1")
+	add(201, 903, "sim_smart.textinfo", nil, nil, true)
+	for i = 1, 5 do
+		add(201, 9000 + i, "sim_smart.txt" .. i, "sim_smart.condition_item_" .. i, "sim_smart.send_squad_" .. i, true)
+	end
+	add(201, 904, "axr_phrase_sim_smart_start_option_1_phrase_1", nil, "sim_smart.prev_item_page")
+	add(201, 905, "axr_phrase_sim_smart_start_option_2_phrase_1", nil, "sim_smart.next_item_page")
+	add(904, 201, "")
+	add(905, 201, "")
+	add(201, 998, "dm_traveler_actor_refuse")
+end
+
+function on_game_start()
+	local d = dialogs_axr_companion
+	for name, f in pairs(functions) do d[name] = f end
+
+	local init, become = d.dm_init_is_actor_companion, d.become_actor_companion
+	d.dm_init_is_actor_companion = function(dialog)
+		init(dialog)
+		add_points(dialog)
+	end
+	d.become_actor_companion = function(a, b)
+		local squad = get_object_squad(war_dialog.npc_of(a, b))
+		if squad and squad.current_target_id then sim_smart.already_captured_smarts[squad.current_target_id] = nil end
+		become(a, b)
+	end
+end

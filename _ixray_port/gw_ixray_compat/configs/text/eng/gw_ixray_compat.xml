@@ -1,0 +1,402 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mm_gw_war_options">
+		<text>Global War</text>
+	</string>
+	<string id="st_gw_scoc_save_failed">
+		<text>Global War: war data could not be written to the save, the previous copy is kept. See the log.</text>
+	</string>
+	<string id="st_gw_scoc_backup_used">
+		<text>Global War: the war data file of this save is damaged, the backup copy was loaded.</text>
+	</string>
+	<string id="st_gw_scoc_missing">
+		<text>Global War: this save has no war data file (.scoc). War state and statistics are reset.</text>
+	</string>
+	<string id="st_gw_econ_title">
+		<text>Territory economy</text>
+	</string>
+	<string id="st_gw_econ_income">
+		<text>Territory income: +%d RU (bases: %d, resources: %d, other points: %d)</text>
+	</string>
+	<string id="st_gw_econ_supplies">
+		<text>Supplies delivered from resource points: %d packs (medkits, bandages, ammo)</text>
+	</string>
+	<string id="st_gw_econ_recruits">
+		<text>Bases sent recruits: %d squads to our emptiest points</text>
+	</string>
+	<string id="st_gw_buy_attack_squad_here">
+		<text>Thanks for %s RU. The squad is already in place and fights for the point: %s.</text>
+	</string>
+	<string id="st_gw_lead_faction">
+		<text>Lead</text>
+	</string>
+	<string id="st_gw_lead_faction_confirm">
+		<text>Lead the %s? It gets its start points back, and the %s becomes its enemy.</text>
+	</string>
+	<string id="st_gw_lead_faction_title">
+		<text>Faction change</text>
+	</string>
+	<string id="st_gw_lead_faction_news">
+		<text>You now lead the %s. The war with the %s starts again.</text>
+	</string>
+	<string id="st_gw_actor_leader_you">
+		<text>You</text>
+	</string>
+	<string id="ui_mm_hegemony">
+		<text>Hegemony</text>
+	</string>
+	<string id="ui_mm_hegemony_hint">
+		<text>When you or your faction kill another faction's leader, all its points and squads on every level go over to you.</text>
+	</string>
+	<string id="st_gw_hegemony_news">
+		<text>The leader of the %s is dead. Its points (%d) and squads (%d) are ours now!</text>
+	</string>
+	<string id="st_gw_orders_title">
+		<text>Orders</text>
+	</string>
+	<string id="st_gw_orders_defend">
+		<text>Order: defend</text>
+	</string>
+	<string id="st_gw_orders_attack">
+		<text>Order: attack</text>
+	</string>
+	<string id="st_gw_orders_cancel">
+		<text>Cancel order</text>
+	</string>
+	<string id="st_gw_orders_defend_given">
+		<text>%s: squads hold the point and stay.</text>
+	</string>
+	<string id="st_gw_orders_attack_given">
+		<text>%s: squads attack the nearest enemy point, one stays on guard.</text>
+	</string>
+	<string id="st_gw_orders_cancelled">
+		<text>%s: order cancelled.</text>
+	</string>
+	<string id="st_gw_orders_lost">
+		<text>%s is lost, order dropped.</text>
+	</string>
+	<string id="st_gw_counterattack_title">
+		<text>Counterattack</text>
+	</string>
+	<string id="st_gw_counterattack_news">
+		<text>The %s are trying to win back %s!</text>
+	</string>
+	<string id="st_gw_task_issuer_hq">
+		<text>HQ</text>
+	</string>
+	<string id="st_gw_task_news_title">
+		<text>Task</text>
+	</string>
+	<string id="st_gw_task_news_given">
+		<text>%s: %s.</text>
+	</string>
+	<string id="st_gw_task_news_done">
+		<text>Task done. Reward: %d RU and squads (%d) at the point.</text>
+	</string>
+	<string id="st_gw_task_news_failed">
+		<text>Task failed.</text>
+	</string>
+	<string id="st_gw_task_capture_title">
+		<text>Capture %s</text>
+	</string>
+	<string id="st_gw_task_capture_descr">
+		<text>%s orders you to capture %s. Hours left: %d.</text>
+	</string>
+	<string id="st_gw_task_hold_title">
+		<text>Hold %s</text>
+	</string>
+	<string id="st_gw_task_hold_descr">
+		<text>%s orders you to hold %s. Hours to go: %d.</text>
+	</string>
+	<string id="st_gw_task_kill_title">
+		<text>Kill the leader: %s</text>
+	</string>
+	<string id="st_gw_task_kill_descr">
+		<text>%s orders you to kill the leader of the %s. Hours left: %d.</text>
+	</string>
+	<string id="st_gw_last_stand_title">
+		<text>Last stand</text>
+	</string>
+	<string id="st_gw_last_stand_warning">
+		<text>The war is won, but the Zone is restless. In %d h the Monolith and the zombies will strike.</text>
+	</string>
+	<string id="st_gw_last_stand_wave">
+		<text>Wave %d of %d: the enemy landed on our points (squads: %d)!</text>
+	</string>
+	<string id="st_gw_last_stand_won">
+		<text>The last stand held! Reward: %d RU.</text>
+	</string>
+	<string id="st_gw_last_stand_lost">
+		<text>Every point is lost. The last stand has fallen.</text>
+	</string>
+	<string id="st_cap_check_hegemony">
+		<text>Hegemony</text>
+	</string>
+	<string id="st_cap_check_last_stand">
+		<text>Last stand</text>
+	</string>
+	<string id="st_mm_ck_hegemony_desc">
+		<text>Hegemony: when you or your faction kill another faction's leader, all its points and squads on every level go over to you.</text>
+	</string>
+	<string id="st_mm_ck_last_stand_desc">
+		<text>Last stand: once the war is won, waves of Monolith and zombies strike your points. Hold what you took to earn a reward.</text>
+	</string>
+	<string id="st_gw_repair_done">
+		<text>%s: condition %d%% -> %d%%</text>
+	</string>
+	<string id="st_gw_repair_nothing">
+		<text>Nothing to repair: your gear is nearly new.</text>
+	</string>
+	<string id="st_gw_repair_too_worn">
+		<text>Your gear is too worn for this kit, see a technician.</text>
+	</string>
+	<string id="st_gw_repair_menu_title">
+		<text>%s: what to repair? (+%d%%)</text>
+	</string>
+	<string id="st_gw_repair_menu_hint">
+		<text>Click an item to repair it.</text>
+	</string>
+	<string id="st_gw_repair_menu_worn">
+		<text>too worn</text>
+	</string>
+	<string id="st_gw_repair_menu_new">
+		<text>like new</text>
+	</string>
+	<string id="st_gw_repair_menu_more">
+		<text>%d more items (the most worn are shown).</text>
+	</string>
+	<string id="st_gw_repair_menu_no_weapons">
+		<text>You carry no weapons to repair.</text>
+	</string>
+	<string id="st_gw_repair_menu_no_outfits">
+		<text>You carry no suits or helmets.</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_novice">
+		<text>Novice</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_stalker">
+		<text>Stalker</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_veteran">
+		<text>Veteran</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_master">
+		<text>Master</text>
+	</string>
+	<string id="ui_mm_recoil_style">
+		<text>Recoil</text>
+	</string>
+	<string id="ui_mm_recoil_style_hint">
+		<text>The muzzle climbs and you pull it down; every weapon has its own recoil pattern.</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_climb">
+		<text>Normal</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_classic">
+		<text>STCoP</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_soft">
+		<text>Soft</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_hard">
+		<text>Hard</text>
+	</string>
+	<string id="ui_mm_aim_style">
+		<text>Aiming</text>
+	</string>
+	<string id="ui_mm_aim_style_hint">
+		<text>Quick: the sight comes up at once, without sway or lag.</text>
+	</string>
+	<string id="ui_mm_list_gw_aim_item_fast">
+		<text>Quick</text>
+	</string>
+	<string id="ui_mm_list_gw_aim_item_classic">
+		<text>As in STCoP</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_auto">
+		<text>By weapon</text>
+	</string>
+	<string id="st_gw_hunter_line">
+		<text>%s\n %s (danger level: %s)</text>
+	</string>
+	<string id="st_gw_hunter_caption">
+		<text>Hunt for the player</text>
+	</string>
+	<string id="st_gw_hunter_called_off">
+		<text>The %s faction is no longer after you.</text>
+	</string>
+	<string id="st_gw_pieces">
+		<text>%s pcs.</text>
+	</string>
+	<string id="st_gw_squad_1">
+		<text>squad</text>
+	</string>
+	<string id="st_gw_squad_2">
+		<text>squads</text>
+	</string>
+	<string id="st_gw_squad_5">
+		<text>squads</text>
+	</string>
+	<string id="st_gw_blowout">
+		<text>blowout</text>
+	</string>
+	<string id="st_gw_psi_storm">
+		<text>psi-storm</text>
+	</string>
+	<string id="st_gw_recipes">
+		<text>These recipes are available now:</text>
+	</string>
+	<string id="st_gw_recipes_prev">
+		<text>Previous recipes</text>
+	</string>
+	<string id="st_gw_recipes_next">
+		<text>Next recipes</text>
+	</string>
+	<string id="st_gw_page">
+		<text>%s-%s of %s</text>
+	</string>
+	<string id="st_gw_transmutation">
+		<text>Artefact transmutation</text>
+	</string>
+	<string id="st_gw_transmutation_ordered">
+		<text>Your order: %s, price: %s rubles, is accepted. Wait for the result.</text>
+	</string>
+	<string id="st_gw_sakharov">
+		<text>Professor Sakharov</text>
+	</string>
+	<string id="st_gw_sakharov_recipes">
+		<text>Thanks to your help I have discovered some more useful recipes. Come by when you have time!</text>
+	</string>
+	<string id="st_gw_sakharov_errand">
+		<text>Young man, I have another errand for you. Please come.</text>
+	</string>
+	<string id="st_gw_owner_none">
+		<text>EMPTY</text>
+	</string>
+	<string id="st_gw_owner_monster">
+		<text>MUTANTS</text>
+	</string>
+	<string id="st_gw_zones_base">
+		<text>Bases</text>
+	</string>
+	<string id="st_gw_zones_resource">
+		<text>Resource points</text>
+	</string>
+	<string id="st_gw_zones_territory">
+		<text>Territories</text>
+	</string>
+	<string id="st_gw_zones_point">
+		<text>Key points</text>
+	</string>
+	<string id="st_gw_zones_camp">
+		<text>Camps</text>
+	</string>
+	<string id="st_gw_zones_lair">
+		<text>Lairs</text>
+	</string>
+	<string id="st_gw_leader_absent">
+		<text>None</text>
+	</string>
+	<string id="st_gw_war_declared">
+		<text>Declaration of war</text>
+	</string>
+	<string id="st_gw_war_declared_text">
+		<text>%s declared war on %s</text>
+	</string>
+	<string id="st_gw_relation_change">
+		<text>Relations</text>
+	</string>
+	<string id="st_gw_relation_no_money">
+		<text>Not enough money to change the relations.</text>
+	</string>
+	<string id="st_gw_relation_changed">
+		<text>Relations with %s have changed</text>
+	</string>
+	<string id="st_gw_opt_level">
+		<text>Level</text>
+	</string>
+	<string id="st_gw_need_name">
+		<text>Enter the name of your character.</text>
+	</string>
+	<string id="ui_mm_last_stand">
+		<text>Last stand</text>
+	</string>
+	<string id="ui_mm_last_stand_hint">
+		<text>For the current game. The "Last stand" mode offered when a character is created.</text>
+	</string>
+	<string id="st_gw_fe_enabled">
+		<text>Takes part in the war</text>
+	</string>
+	<string id="st_gw_fe_descr">
+		<text>Description</text>
+	</string>
+	<string id="st_gw_fe_leader">
+		<text>Leader</text>
+	</string>
+	<string id="st_gw_fe_rank">
+		<text>Rank</text>
+	</string>
+	<string id="st_gw_fe_voices">
+		<text>Voices</text>
+	</string>
+	<string id="st_gw_fe_kit">
+		<text>Kit</text>
+	</string>
+	<string id="st_gw_fe_addons">
+		<text>Addons: click the ones you need, then "Add"</text>
+	</string>
+	<string id="st_gw_fe_chance">
+		<text>Chance to get it, %</text>
+	</string>
+	<string id="st_gw_fe_toggle">
+		<text>Choose / drop</text>
+	</string>
+	<string id="st_gw_fe_listen">
+		<text>Listen</text>
+	</string>
+	<string id="st_gw_fe_armament_note">
+		<text>A fighter gets one of the kits of his rank. Kits, squad size, money and reputation work for new fighters, protection for everybody.</text>
+	</string>
+	<string id="st_gw_fe_visuals_note">
+		<text>A double click adds a model to the rank or removes it. A new fighter gets a random one of the list.</text>
+	</string>
+	<string id="st_gw_fe_bases_note">
+		<text>Choose an action and click a point. A big icon is a point with a leader. The setup works from a new game.</text>
+	</string>
+	<string id="st_gw_fe_names_note">
+		<text>New fighters get a random first and last name from the main set. No sets - standard names.</text>
+	</string>
+	<string id="st_gw_fe_voices_note">
+		<text>A double click chooses a voice. Several voices are shared among the fighters.</text>
+	</string>
+	<string id="st_gw_fe_clear">
+		<text>Clear</text>
+	</string>
+	<string id="kb_gw_parkour">
+		<text>Parkour: vault, climb</text>
+	</string>
+	<string id="kb_gw_prone">
+		<text>Lie down / get up</text>
+	</string>
+	<string id="gw_hud_health">
+		<text>HEALTH</text>
+	</string>
+	<string id="gw_hud_armor_name">
+		<text>ARMOR</text>
+	</string>
+	<string id="gw_menu_sub">
+		<text>War of the factions</text>
+	</string>
+	<string id="ui_fire_mode_single">
+		<text>SINGLE</text>
+	</string>
+	<string id="ui_fire_mode_auto">
+		<text>AUTO</text>
+	</string>
+	<string id="ui_fire_mode_burst_2">
+		<text>BURST 2</text>
+	</string>
+	<string id="ui_fire_mode_burst_3">
+		<text>BURST 3</text>
+	</string>
+</string_table>

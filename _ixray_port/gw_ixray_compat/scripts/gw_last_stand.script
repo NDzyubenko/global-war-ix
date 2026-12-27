@@ -1,0 +1,178 @@
+-- [GW compat] "Last stand": some game hours after the war is won, waves of Monolith and zombies come out all over
+-- the Zone and land on the actor's points. Hold out through every wave and clear them to win it.
+-- Settings: configs\misc\gw_war_plus.ltx [last_stand]. Runs once per game (and again after leading another
+-- faction to victory).
+
+local state = {}           -- { stage = "wait"|"waves"|"cleanup"|"done", at = ms, wave = n, war_id = n }
+local next_tick = 0
+local cfg
+
+local function T(id) return game.translate_string(id) end
+local function now_ms() return game.time() end
+local function H(h) return h * 3600000 end
+
+local function settings()
+	if cfg then return cfg end
+	local ini = ini_file("misc\\gw_war_plus.ltx")
+	local sec = "last_stand"
+	local function num(k, d) return ini and ini:section_exist(sec) and ini:line_exist(sec, k) and ini:r_float(sec, k) or d end
+	local factions = {}
+	local str = ini and ini:section_exist(sec) and ini:line_exist(sec, "factions") and ini:r_string(sec, "factions") or "monolith, zombied"
+	for f in string.gmatch(str, "[%w_]+") do factions[#factions + 1] = f end
+	cfg = {
+		enabled = num("enabled", 1) ~= 0,
+		start_h = num("start_hours", 12),
+		waves = math.floor(num("waves", 5)),
+		wave_h = num("wave_hours", 3),
+		first = math.floor(num("squads_first", 3)),
+		step = math.floor(num("squads_step", 2)),
+		factions = factions,
+		reward = num("reward", 200000),
+	}
+	return cfg
+end
+
+local function squad_section(faction)
+	for _, s in ipairs({ faction .. "_sim_squad_advanced", faction .. "_sim_squad_veteran", faction .. "_sim_squad_novice" }) do
+		if system_ini():section_exist(s) then return s end
+	end
+end
+
+local function make_hostile(fa, fb)
+	pcall(game_relations.change_relation_with_save, fa, fb, -5000)
+	pcall(game_relations.change_relation_with_save, fb, fa, -5000)
+end
+
+local function own_points()
+	local t, af = {}, sim_brain.actor_faction
+	for _, b in pairs(SIMBOARD.smarts) do
+		if b.smrt and b.smrt.owning_faction == af then t[#t + 1] = b.smrt end
+	end
+	return t
+end
+
+local function invaders_left()
+	local n = 0
+	for _, f in ipairs(settings().factions) do
+		for id, _ in pairs(sim_tables.registered_squads and sim_tables.registered_squads[f] or {}) do
+			local sq = alife_object(id)
+			if IsSquad(sq) and sq:get_squad_community() == f then n = n + 1 end
+		end
+	end
+	return n
+end
+
+local function spawn_wave(w)
+	local c = settings()
+	local pts = own_points()
+	if #pts == 0 then return 0 end
+	local count = c.first + (w - 1) * c.step
+	local n = 0
+	for i = 1, count do
+		local f = c.factions[math.random(#c.factions)]
+		-- no mutants in this game: no zombied either
+		if f == sim_tables.HORDE and not war_util.opt("enable_spawn_mutants", 1, true) then f = "monolith" end
+		local sec = squad_section(f)
+		local smart = pts[math.random(#pts)]
+		if sec and smart then
+			make_hostile(f, sim_brain.actor_faction)
+			local sq = sim_squad.create_squad(smart, f, smart, sec, nil, 1)
+			if sq then n = n + 1 end
+		end
+	end
+	utils.news(T("st_gw_last_stand_title"), string.format(T("st_gw_last_stand_wave"), w, c.waves, n))
+	log1(string.format("[GW compat] last stand: wave %d/%d, %d squads", w, c.waves, n))
+	return n
+end
+
+-- chosen on the new game screen (m_data.gw_mode_last_stand); off in games started before the choice existed
+function enabled()
+	local ok, st = pcall(alife_storage_manager.get_state)
+	return ok and type(st) == "table" and st.gw_mode_last_stand == true
+end
+
+local function tick()
+	local c = settings()
+	if not (c.enabled and enabled()) then return end
+	local over = gw_faction_switch and gw_faction_switch.war_over()
+	local t = now_ms()
+	if not state.stage then
+		if over then
+			state = { stage = "wait", at = t + H(c.start_h), faction = sim_brain.actor_faction }
+			utils.news(T("st_gw_last_stand_title"), string.format(T("st_gw_last_stand_warning"), math.floor(c.start_h)))
+		end
+		return
+	end
+	if state.stage == "done" then
+		-- a new war (after leading another faction) can bring a new last stand
+		if state.faction ~= sim_brain.actor_faction and not over then state = {} end
+		return
+	end
+	if state.stage == "wait" then
+		if t >= state.at then
+			state.stage, state.wave, state.at = "waves", 0, t
+		end
+		return
+	end
+	if state.stage == "waves" then
+		if t >= state.at then
+			state.wave = state.wave + 1
+			spawn_wave(state.wave)
+			state.at = t + H(c.wave_h)
+			if state.wave >= c.waves then state.stage = "cleanup" end
+		end
+		return
+	end
+	if state.stage == "cleanup" then
+		if #own_points() == 0 then
+			utils.news(T("st_gw_last_stand_title"), T("st_gw_last_stand_lost"))
+			state.stage = "done"
+		elseif invaders_left() == 0 then
+			db.actor:give_money(c.reward)
+			pcall(news_manager.relocate_money, db.actor, "in", c.reward)
+			utils.news(T("st_gw_last_stand_title"), string.format(T("st_gw_last_stand_won"), c.reward))
+			state.stage = "done"
+		end
+	end
+end
+
+local function actor_on_update()
+	local tg = time_global()
+	if tg < next_tick then return end
+	if next_tick == 0 then next_tick = tg + 30000 return end
+	next_tick = tg + 15000
+	if not (sim_brain.actor_faction and SIMBOARD and SIMBOARD.smarts and db.actor) then return end
+	local ok, err = pcall(tick)
+	if not ok then log1("! [GW compat] last stand: " .. tostring(err)) end
+end
+
+-- autotest / debug
+function force_wave(w) return spawn_wave(w or 1) end
+function get_state() return state end
+
+local function save_state(m_data)
+	m_data.gw_last_stand = { stage = state.stage, at = state.at, wave = state.wave, faction = state.faction }
+end
+
+local function load_state(m_data)
+	local d = type(m_data.gw_last_stand) == "table" and m_data.gw_last_stand or {}
+	state = {}
+	if type(d.stage) == "string" then
+		state.stage = d.stage
+		state.at = type(d.at) == "number" and d.at or now_ms()
+		state.wave = type(d.wave) == "number" and d.wave or 0
+		state.faction = type(d.faction) == "string" and d.faction or nil
+	end
+end
+
+function on_game_start()
+	cfg = nil
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	-- load_state fires while the save is read, before scripts register: read the stored table once the actor is in
+	RegisterScriptCallback("actor_on_first_update", function()
+		local ok, st = pcall(alife_storage_manager.get_state)
+		if ok and type(st) == "table" then load_state(st) end
+	end)
+end

@@ -1,0 +1,67 @@
+-- Artefacts on the belt, shown on the main screen (option enable_slot_hud)
+
+local SLOTS = 5
+local hud
+
+class "slot_hud" (CUIScriptWnd)
+function slot_hud:__init() super()
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_slot_hud.xml")
+	self.back = xml:InitStatic("static_slot_back", self)
+	self.slot = {}
+	for i = 1, SLOTS do self.slot[i] = xml:InitStatic("static_slot_back:slot_" .. i, self.back) end
+	self.back:Show(false)
+end
+function slot_hud:__finalize() end
+
+function slot_hud:refresh()
+	local ini, n = system_ini(), 0
+	db.actor:inventory_for_each(function(item)
+		if n < SLOTS and IsArtefact(item) and db.actor:is_on_belt(item) then
+			local icon = ini:r_string_ex(item:section(), "inv_icon")
+			if icon then
+				n = n + 1
+				self.slot[n]:InitTexture("ui\\" .. icon)
+				self.slot[n]:SetTextureRect(Frect():set(0, 0, INV_ICON_GRID_SIZE, INV_ICON_GRID_SIZE))
+				self.slot[n]:Show(true)
+			end
+		end
+	end)
+	for i = n + 1, SLOTS do self.slot[i]:Show(false) end
+	self.any = n > 0
+end
+
+-- the belt is read when it changed, on the next update: during the event the item is still in its old place
+local dirty
+local function changed(item) if hud and IsArtefact(item) then dirty = true end end
+
+local function update()
+	if dirty then
+		dirty = false
+		hud:refresh()
+	end
+	-- hidden together with the rest of the HUD: in the inventory, the PDA, dialogs
+	hud.back:Show(hud.any and level.indicators_shown() or false)
+end
+
+function activate_hud()
+	if hud then return end
+	hud = slot_hud()
+	get_hud():AddDialogToRender(hud)
+	dirty = true
+	RegisterScriptCallback("actor_on_update", update)
+end
+
+function deactivate_hud()
+	if not hud then return end
+	UnregisterScriptCallback("actor_on_update", update)
+	get_hud():RemoveDialogToRender(hud)
+	hud = nil
+end
+
+function on_game_start()
+	if not axr_main.config:r_value("mm_options", "enable_slot_hud", 1, false) then return end
+	RegisterScriptCallback("actor_on_first_update", activate_hud)
+	RegisterScriptCallback("actor_on_net_destroy", deactivate_hud)
+	for _, e in ipairs({ "actor_item_to_belt", "actor_item_to_ruck", "actor_on_item_drop" }) do RegisterScriptCallback(e, changed) end
+end

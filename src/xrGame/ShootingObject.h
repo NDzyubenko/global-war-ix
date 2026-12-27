@@ -199,6 +199,7 @@ protected:
 	xr_vector<xr_shared_ptr<CParticlesObject>> ShellParticles;
 	xr_vector<xr_shared_ptr<CParticlesObject>> smoke_particles;
 	xr_vector<xr_shared_ptr<CParticlesObject>> flame_particles;
+	bool m_gw_hide_flash = false;		// [GW compat] a flash hider is on the gun
 
 	ALife::_OBJECT_ID initiator_id;
 

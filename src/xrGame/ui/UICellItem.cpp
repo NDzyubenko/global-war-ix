@@ -612,6 +612,7 @@ void CUICellItem::UpdateCustomMarksAndText()
 	}
 }
 
+bool g_gw_test_lmb = false;	// [GW compat] autotests drag without a real mouse
 bool CUICellItem::OnMouseAction(float x, float y, EUIMessages mouse_action)
 {
 	if ( mouse_action == WINDOW_LBUTTON_DOWN )
@@ -623,7 +624,7 @@ bool CUICellItem::OnMouseAction(float x, float y, EUIMessages mouse_action)
 	}
 	else if ( mouse_action == WINDOW_MOUSE_MOVE )
 	{
-		if ( pInput->LeftMouseButtonPressed() && m_mouse_selected_item && m_mouse_selected_item == this )
+		if ( (pInput->LeftMouseButtonPressed() || g_gw_test_lmb) && m_mouse_selected_item && m_mouse_selected_item == this )
 		{
 			GetMessageTarget()->SendMessage( this, DRAG_DROP_ITEM_DRAG, nullptr );
 			return true;

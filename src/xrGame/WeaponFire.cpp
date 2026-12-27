@@ -134,7 +134,7 @@ void CWeapon::FireTrace		(const Fvector& P, const Fvector& D)
 		           SendHit);
 	}
 	
-	if(m_bLightShotEnabled) 
+	if(m_bLightShotEnabled && !m_gw_hide_flash) 
 		Light_Start			();
 
 	
@@ -235,7 +235,7 @@ void CWeapon::FireTraceChamber(const Fvector& P, const Fvector& D)
 				   SendHit);
 	}
 
-	if (m_bLightShotEnabled)
+	if (m_bLightShotEnabled && !m_gw_hide_flash)
 		Light_Start();
 
 	if (!infinite_fire() || m_bIAmWeaponRPG7)

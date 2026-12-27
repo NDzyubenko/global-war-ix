@@ -185,6 +185,8 @@ protected:
 	bool TransferStackAtCursor();
 	bool						OnItemSelected				(CUICellItem* itm);
 	bool						OnItemDrop					(CUICellItem* itm);
+	virtual bool				GwDropOnCard				(CUICellItem* cell) { return false; }		// [GW compat]
+	virtual bool				GwQuickAttach				(CUICellItem* cell) { return false; }		// [GW compat]
 	bool						OnItemFocusReceive			(CUICellItem* itm);
 	bool						OnItemDbClick				(CUICellItem* itm);
 

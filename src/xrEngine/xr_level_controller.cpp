@@ -183,6 +183,8 @@ ENGINE_API _action  actions[]		= {
 	{ "safemode",			kSAFEMODE				,_both,			agDefault },
 	{ "inv_unload_ruck",	kINV_UNLOAD_RUCK		,_both,			agUIGeneral},
 	{ "quick_bolt",			kQUICK_BOLT				,_both,			agDefault},
+	{ "prone",				kPRONE					,_sp,			agDefault}, // [GW] _sp: may share a key with the multiplayer-only actions
+	{ "parkour",			kPARKOUR				,_both,			agDefault}, // [GW]
 
 	{ nullptr, 				kLASTACTION				,_both,			agDefault}
 };															

@@ -7,6 +7,7 @@
 #include "../Include/xrRender/RenderFactory.h"
 #include "../Include/xrRender/FontRender.h"
 #include <freetype/freetype.h>
+#include <freetype/ftoutln.h>
 
 extern u32 TextureDimension;
 thread_local xr_vector<u32> FontBitmap;
@@ -325,9 +326,21 @@ void CGameFont::Initialize2(const char* name, const char* shader, const char* st
 	u32 index = 0;
 	auto LoadGlyph = [&](FT_ULong Codepoint, FT_UInt GlyphIndex)
 	{
-		FTError = FT_Load_Glyph(OurFont, GlyphIndex, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL);
+		FTError = FT_Load_Glyph(OurFont, GlyphIndex, (Style.bold ? FT_LOAD_NO_BITMAP : FT_LOAD_RENDER) | FT_LOAD_TARGET_NORMAL);
 		R_ASSERT3(FTError == 0, "FT_Load_Glyph return error", FullPath);
 		FT_GlyphSlot Glyph = OurFont->glyph;
+		if (Style.bold)
+		{
+			// GW: "style = bold" thickens the outline by 1/28 of the font size
+			if (Glyph->format == FT_GLYPH_FORMAT_OUTLINE && Glyph->outline.n_points > 0)
+			{
+				const FT_Pos Strength = FT_Pos(fHeight * 64.f / 28.f);
+				FT_Outline_Embolden(&Glyph->outline, Strength);
+				Glyph->metrics.horiAdvance += Strength;
+			}
+			FTError = FT_Render_Glyph(Glyph, FT_RENDER_MODE_NORMAL);
+			R_ASSERT3(FTError == 0, "FT_Render_Glyph return error", FullPath);
+		}
 		FT_Glyph_Metrics& GlyphMetrics = Glyph->metrics;
 
 		CopyGlyphImageToAtlas(Glyph->bitmap);

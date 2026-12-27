@@ -1,0 +1,70 @@
+-- War: hiring squads that follow the player.
+
+local gs = GetString
+local MAX_SQUADS = 5
+local IDS_NEEDED = 2000
+local WORD = { "st_gw_squad_1", "st_gw_squad_2", "st_gw_squad_2", "st_gw_squad_2", "st_gw_squad_5" }
+local RANKS = { { "novice", "rybech", 30000 }, { "experienced", "nachunaushu", 40000 }, { "professional", "advanced", 50000 },
+	{ "veteran", "veteran", 60000 }, { "master", "master", 70000 } } -- name in texts, squad section, price of one
+
+-- the point the seller stands on
+local function place(a, b)
+	local npc = alife_object(war_dialog.npc_of(a, b):id())
+	local id = npc and npc.m_smart_terrain_id
+	local smart = id and id ~= MAX_COUNT_ID_SIZE and alife_object(id)
+	return smart and IsSmart(smart) and smart or war_dialog.place_of(a, b)
+end
+
+-- only squads that did appear are paid for
+function order_squad(a, b, rank, count)
+	local smart = place(a, b)
+	if not smart then return 0 end
+	for _, r in ipairs(RANKS) do
+		if r[1] == rank then
+			local n = 0
+			for _ = 1, count do
+				local squad = alun_utils.create_squad(sim_brain.actor_faction .. "_sim_squad_" .. r[2], smart:name())
+				if not squad or not IsSquad(squad) then break end
+				n = n + 1
+				axr_companions.companion_squads[squad.id] = squad
+				SIMBOARD:assign_squad_to_smart(squad, nil)
+				utils.addSquadToActorCompanion(squad)
+			end
+			if n > 0 then
+				war_dialog.pay(r[3] * n)
+				utils.news(gs("st_info_1"), strformat(gs("st_info_2"), gs("dialog_order_squads_actor_answer_" .. rank), n))
+			end
+			return n
+		end
+	end
+	return 0
+end
+
+function initDialog(dialog)
+	war_dialog.build(dialog, "buy_squads")
+end
+
+function on_game_start()
+	local reject = "dialog_order_squads_actor_answer_reject"
+	local ranks = {}
+	for _, r in ipairs(RANKS) do
+		local counts = {}
+		for n = 1, MAX_SQUADS do
+			local sum, can_pay = r[3] * n, war_dialog.can_pay(r[3] * n)
+			counts[n] = { text = strformat(gs("dialog_order_squads_actor_answer_1111"), n, gs(WORD[n])),
+				next = { { text = strformat(gs("dialog_order_squads_trader_ask_11111"), sum), next = {
+					{ text = "dialog_order_squads_actor_answer_confirm",
+						cond = function(a, b) return can_pay() and place(a, b) ~= nil end,
+						act = function(a, b) order_squad(a, b, r[1], n) end },
+					{ text = reject } } } } }
+		end
+		counts[#counts + 1] = { text = reject }
+		ranks[#ranks + 1] = { text = "dialog_order_squads_actor_answer_" .. r[1],
+			next = { { text = "dialog_order_squads_trader_ask_111", next = counts } } }
+	end
+	ranks[#ranks + 1] = { text = reject }
+	war_dialog.register("buy_squads", { text = "dialog_order_squads_actor_ask_1", next = {
+		{ text = "dialog_order_squads_trader_answer_1", cond = function() return alife():has_enough_ids(IDS_NEEDED) end, next = ranks },
+		{ text = "dialog_order_squads_trader_answer_no_free_ids",
+			cond = function() return not alife():has_enough_ids(IDS_NEEDED) end } } })
+end

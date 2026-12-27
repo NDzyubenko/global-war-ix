@@ -1,0 +1,55 @@
+-- What a faction is called, how it looks and how strong it is. The files are read by war_faction_data,
+-- the window where the player changes all this is war_faction_editor.
+
+local answers = {}
+
+function forget() answers = {} end
+
+-- asked every frame by the interface, so every answer is kept until the editor writes the files
+local function kept(f, what, get)
+	local t = answers[f]
+	if not t then
+		t = {}
+		answers[f] = t
+	end
+	local v = t[what]
+	if v == nil then
+		v = get()
+		t[what] = v
+	end
+	return v
+end
+
+local function field(what, typ, default)
+	return function(f)
+		if not f then return default end
+		return kept(f, what, function() return war_faction_data.value(f, what, typ, default) end)
+	end
+end
+
+GetDescrDifficulty = field("descr_diff", 2, 2)
+GetFactionBoost = field("power", 2, 10)
+GetFactionLeaderBoost = field("power_leader", 2, 20)
+GetSpotColorR = field("spot_color_r", 2, 255)
+GetSpotColorG = field("spot_color_g", 2, 255)
+GetSpotColorB = field("spot_color_b", 2, 255)
+IsFactionActive = field("isEnabled", 1, true)
+
+function GetName(f) return f and kept(f, "name", function() return war_faction_data.name(f) end) or "" end
+function GetDescr(f) return kept(f, "descr", function() return war_faction_data.descr(f):gsub("\\n", "\n") end) end
+
+function GetLeaderName(f)
+	return f and kept(f, "leader", function() return war_faction_data.value_text(war_faction_data.value(f, "name_leader", 0, "")) end)
+end
+
+function GetIcon(f) return kept(f, "icon", function() return war_faction_data.icon(f, "icon", "ui\\icons\\patches\\" .. f) end) end
+function GetSmsBg(f) return kept(f, "sms_bg", function() return war_faction_data.icon(f, "sms_bg", "ui\\icons\\sms\\sms7") end) end
+
+-- the war's own factions always exist, the player's when he has made them
+function IsFactionCreated(f)
+	return not war_faction_data.is_slot(f) or kept(f, "created", function() return war_faction_data.get_config():r_value(f, "isCreated", 1, false) end)
+end
+
+function ResolveSquadSection(f, section) return war_faction_data.squad_section(f, section) end
+
+function on_game_start() war_faction_data.tell_names() end

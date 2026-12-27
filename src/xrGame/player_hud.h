@@ -315,6 +315,7 @@ struct animator_item
 	Fmatrix m_item_transform;
 	Fvector m_item_attach[2];
 	u32	m_upd_firedeps_frame = u32(-1);
+	float m_gw_speed = 1.f;
 	bool IsPlaying = false;
 	hud_item_measures::hud_hands_positions m_hands_positions;
 	player_hud_motion_container	m_hand_motions;
@@ -727,6 +728,21 @@ private:
 	bool								m_binverted;
 	int									item_idx_priority;
 	void  LeftArmCallback(CBoneInstance* B);
+	void  GwHoldGrip();			// [GW compat] the left hand on the grip module
+	void  UpdateWatches();
+	struct SGwHold
+	{
+		struct SBone { u16 Id; Fmatrix Place, Done; };
+		xr_vector<SBone> Bones;
+		xr_map<shared_str, Fvector> Rest;		// where the hand rests on a gun, from its idle animation
+		const void* Model = nullptr;
+		shared_str Gun;
+		Fvector Last = {};
+		float Still = 0.f, Weight = 0.f;
+		u32 Frame = 0;
+		int Hold = 0;
+		u16 Hand = BI_NONE, Palm = BI_NONE;
+	} m_gw_hold;
 	static void FingerCallback(CBoneInstance* B);
 public:
 	xr_map<EBoneCallbackParam, BoneCallbackParams*> m_bone_callback_params; // bonename,params

@@ -723,3 +723,21 @@ bool CUITalkDialogWnd::TryClickFinalizerQuestion()
 	}
 	return false;
 }
+
+// [GW compat]
+void CUITalkDialogWnd::GwPick(int n)
+{
+	CUIWindow* pick = nullptr;
+	int i = 0;
+	for (CUIWindow* w : UIQuestionsList->Items())
+	{
+		CUIQuestionItem* q = static_cast<CUIQuestionItem*>(w);
+		Msg("[talk] %d%s %s", ++i, i == n ? " <-" : "", q->m_text->GetText());
+		if (i == n) pick = w;
+	}
+	if (pick)
+	{
+		m_ClickedQuestionID = static_cast<CUIQuestionItem*>(pick)->m_s_value;
+		GetMessageTarget()->SendMessage(this, TALK_DIALOG_QUESTION_CLICKED);
+	}
+}

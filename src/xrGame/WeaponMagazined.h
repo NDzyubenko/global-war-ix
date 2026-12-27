@@ -144,6 +144,9 @@ public:
 	virtual bool	Action			(u16 cmd, u32 flags);
 	bool			IsAmmoAvailable	();
 	virtual void	UnloadMagazine	(bool spawn_ammo = true);
+	virtual void	GwResizeMagazine(int delta) override;	// [GW compat] magazine module
+public:
+	bool			GwAttachReplaces(PIItem addon);			// [GW compat] would attaching it push another addon off the gun?
 
 	virtual bool	GetBriefInfo	(II_BriefInfo& info);
 

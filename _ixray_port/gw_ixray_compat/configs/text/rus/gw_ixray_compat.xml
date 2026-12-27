@@ -1,0 +1,495 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mm_gw_war_options">
+		<text>Global War</text>
+	</string>
+	<string id="st_gw_scoc_save_failed">
+		<text>Global War: данные войны не удалось записать в сохранение, оставлена предыдущая копия. Подробности в логе.</text>
+	</string>
+	<string id="st_gw_scoc_backup_used">
+		<text>Global War: файл данных войны этого сохранения повреждён, загружена резервная копия.</text>
+	</string>
+	<string id="st_gw_scoc_missing">
+		<text>Global War: у этого сохранения нет файла данных войны (.scoc). Состояние войны и статистика сброшены.</text>
+	</string>
+	<string id="st_gw_econ_title">
+		<text>Экономика территорий</text>
+	</string>
+	<string id="st_gw_econ_income">
+		<text>Доход с территорий: +%d RU (баз: %d, ресурсов: %d, прочих точек: %d)</text>
+	</string>
+	<string id="st_gw_econ_supplies">
+		<text>С ресурсных точек доставлено снабжение: %d наб. (аптечки, бинты, патроны)</text>
+	</string>
+	<string id="st_gw_econ_recruits">
+		<text>Базы прислали новобранцев: %d отр. на самые пустые наши точки</text>
+	</string>
+	<string id="st_gw_buy_attack_squad_here">
+		<text>Благодарим за %s руб. Отряд уже на месте и начинает бой за точку: %s.</text>
+	</string>
+	<string id="st_gw_lead_faction">
+		<text>Возглавить</text>
+	</string>
+	<string id="st_gw_lead_faction_confirm">
+		<text>Возглавить группировку %s? Она вернёт свои стартовые точки, а %s станет ей врагом.</text>
+	</string>
+	<string id="st_gw_lead_faction_title">
+		<text>Смена группировки</text>
+	</string>
+	<string id="st_gw_lead_faction_news">
+		<text>Вы возглавили группировку %s. Война с группировкой %s начинается заново.</text>
+	</string>
+	<string id="st_gw_actor_leader_you">
+		<text>Вы</text>
+	</string>
+	<string id="ui_mm_hegemony">
+		<text>Гегемония</text>
+	</string>
+	<string id="ui_mm_hegemony_hint">
+		<text>Если вы или бойцы вашей группировки убьёте лидера другой группировки, все её точки и отряды на всех локациях перейдут к вам.</text>
+	</string>
+	<string id="st_gw_hegemony_news">
+		<text>Лидер группировки %s мёртв. Её точки (%d) и отряды (%d) переходят под наш контроль!</text>
+	</string>
+	<string id="st_gw_orders_title">
+		<text>Приказы</text>
+	</string>
+	<string id="st_gw_orders_defend">
+		<text>Приказ: оборона</text>
+	</string>
+	<string id="st_gw_orders_attack">
+		<text>Приказ: наступление</text>
+	</string>
+	<string id="st_gw_orders_cancel">
+		<text>Отменить приказ</text>
+	</string>
+	<string id="st_gw_orders_defend_given">
+		<text>Точка %s: отряды держат оборону и не уходят.</text>
+	</string>
+	<string id="st_gw_orders_attack_given">
+		<text>Точка %s: отряды наступают на ближайшую вражескую точку, один остаётся в охране.</text>
+	</string>
+	<string id="st_gw_orders_cancelled">
+		<text>Точка %s: приказ отменён.</text>
+	</string>
+	<string id="st_gw_orders_lost">
+		<text>Точка %s потеряна, приказ снят.</text>
+	</string>
+	<string id="st_gw_counterattack_title">
+		<text>Контратака</text>
+	</string>
+	<string id="st_gw_counterattack_news">
+		<text>Группировка %s пытается отбить точку %s!</text>
+	</string>
+	<string id="st_gw_task_issuer_hq">
+		<text>Штаб</text>
+	</string>
+	<string id="st_gw_task_news_title">
+		<text>Задание</text>
+	</string>
+	<string id="st_gw_task_news_given">
+		<text>%s: %s.</text>
+	</string>
+	<string id="st_gw_task_news_done">
+		<text>Задание выполнено. Награда: %d руб. и отряды (%d) на точке.</text>
+	</string>
+	<string id="st_gw_task_news_failed">
+		<text>Задание провалено.</text>
+	</string>
+	<string id="st_gw_task_capture_title">
+		<text>Захватить точку %s</text>
+	</string>
+	<string id="st_gw_task_capture_descr">
+		<text>%s приказывает захватить точку %s. Осталось часов: %d.</text>
+	</string>
+	<string id="st_gw_task_hold_title">
+		<text>Удержать точку %s</text>
+	</string>
+	<string id="st_gw_task_hold_descr">
+		<text>%s приказывает удержать точку %s. Держаться ещё часов: %d.</text>
+	</string>
+	<string id="st_gw_task_kill_title">
+		<text>Убить лидера: %s</text>
+	</string>
+	<string id="st_gw_task_kill_descr">
+		<text>%s приказывает убить лидера группировки %s. Осталось часов: %d.</text>
+	</string>
+	<string id="st_gw_last_stand_title">
+		<text>Последний рубеж</text>
+	</string>
+	<string id="st_gw_last_stand_warning">
+		<text>Война выиграна, но Зона неспокойна. Через %d ч. ждите удара Монолита и зомбированных.</text>
+	</string>
+	<string id="st_gw_last_stand_wave">
+		<text>Волна %d из %d: враг высадился на наших точках (отрядов: %d)!</text>
+	</string>
+	<string id="st_gw_last_stand_won">
+		<text>Последний рубеж выдержан! Награда: %d руб.</text>
+	</string>
+	<string id="st_gw_last_stand_lost">
+		<text>Все точки потеряны. Последний рубеж пал.</text>
+	</string>
+	<string id="st_cap_check_hegemony">
+		<text>Гегемония</text>
+	</string>
+	<string id="st_cap_check_last_stand">
+		<text>Последний рубеж</text>
+	</string>
+	<string id="st_mm_ck_hegemony_desc">
+		<text>Гегемония: если вы или бойцы вашей группировки убьёте лидера другой группировки, все её точки и отряды на всех локациях перейдут к вам.</text>
+	</string>
+	<string id="st_mm_ck_last_stand_desc">
+		<text>Последний рубеж: после победы в войне на ваши точки обрушатся волны Монолита и зомбированных. Удержите захваченное, чтобы получить награду.</text>
+	</string>
+	<string id="st_gw_repair_done">
+		<text>%s: состояние %d%% -> %d%%</text>
+	</string>
+	<string id="st_gw_repair_nothing">
+		<text>Нечего чинить: снаряжение и так почти как новое.</text>
+	</string>
+	<string id="st_gw_repair_too_worn">
+		<text>Снаряжение слишком изношено для этого набора, нужен техник.</text>
+	</string>
+	<string id="st_gw_repair_menu_title">
+		<text>%s: что починить? (+%d%%)</text>
+	</string>
+	<string id="st_gw_repair_menu_hint">
+		<text>Нажмите на предмет, чтобы починить его.</text>
+	</string>
+	<string id="st_gw_repair_menu_worn">
+		<text>износ</text>
+	</string>
+	<string id="st_gw_repair_menu_new">
+		<text>как новое</text>
+	</string>
+	<string id="st_gw_repair_menu_more">
+		<text>Ещё предметов: %d (показаны самые изношенные).</text>
+	</string>
+	<string id="st_gw_repair_menu_no_weapons">
+		<text>У вас нет оружия, которое можно починить.</text>
+	</string>
+	<string id="st_gw_repair_menu_no_outfits">
+		<text>У вас нет костюмов и шлемов.</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_novice">
+		<text>Новичок</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_stalker">
+		<text>Опытный</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_veteran">
+		<text>Ветеран</text>
+	</string>
+	<string id="ui_mm_list_gw_difficulty_item_gd_master">
+		<text>Мастер</text>
+	</string>
+	<string id="ui_mm_recoil_style">
+		<text>Отдача</text>
+	</string>
+	<string id="ui_mm_recoil_style_hint">
+		<text>Ствол уводит вверх, его надо тянуть вниз мышью, рисунок отдачи у каждого оружия свой.</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_climb">
+		<text>Обычная</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_classic">
+		<text>Как в STCoP</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_soft">
+		<text>Мягкая</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_hard">
+		<text>Жёсткая</text>
+	</string>
+	<string id="ui_mm_aim_style">
+		<text>Прицеливание</text>
+	</string>
+	<string id="ui_mm_aim_style_hint">
+		<text>Быстрое: оружие сразу встаёт на линию прицела, без покачивания и отставания.</text>
+	</string>
+	<string id="ui_mm_list_gw_aim_item_fast">
+		<text>Быстрое</text>
+	</string>
+	<string id="ui_mm_list_gw_aim_item_classic">
+		<text>Как в STCoP</text>
+	</string>
+	<string id="ui_mm_list_gw_recoil_item_auto">
+		<text>По оружию</text>
+	</string>
+	<string id="st_gw_hunter_line">
+		<text>%s\n %s (Уровень опасности: %s)</text>
+	</string>
+	<string id="st_gw_hunter_caption">
+		<text>Охота на игрока</text>
+	</string>
+	<string id="st_gw_hunter_called_off">
+		<text>Группировка %s больше не преследует вас.</text>
+	</string>
+	<string id="st_gw_pieces">
+		<text>%s шт.</text>
+	</string>
+	<string id="st_gw_squad_1">
+		<text>отряд</text>
+	</string>
+	<string id="st_gw_squad_2">
+		<text>отряда</text>
+	</string>
+	<string id="st_gw_squad_5">
+		<text>отрядов</text>
+	</string>
+	<string id="st_gw_blowout">
+		<text>выброс</text>
+	</string>
+	<string id="st_gw_psi_storm">
+		<text>пси-шторм</text>
+	</string>
+	<string id="st_gw_recipes">
+		<text>На данный момент доступны следующие рецепты:</text>
+	</string>
+	<string id="st_gw_recipes_prev">
+		<text>Предыдущие рецепты</text>
+	</string>
+	<string id="st_gw_recipes_next">
+		<text>Следующие рецепты</text>
+	</string>
+	<string id="st_gw_page">
+		<text>%s-%s, всего %s</text>
+	</string>
+	<string id="st_gw_transmutation">
+		<text>Трансмутация артефактов</text>
+	</string>
+	<string id="st_gw_transmutation_ordered">
+		<text>Ваш заказ: %s, стоимость: %s рублей, принят. Ожидайте результата.</text>
+	</string>
+	<string id="st_gw_sakharov">
+		<text>Профессор Сахаров</text>
+	</string>
+	<string id="st_gw_sakharov_recipes">
+		<text>Благодаря вашей помощи мне удалось открыть ещё несколько полезных рецептов. Как будет время, заходите!</text>
+	</string>
+	<string id="st_gw_sakharov_errand">
+		<text>Молодой человек, у меня есть ещё задание для вас. Приходите, пожалуйста.</text>
+	</string>
+	<string id="st_gw_whom_stalker">
+		<text>одиночек</text>
+	</string>
+	<string id="st_gw_whom_bandit">
+		<text>бандитов</text>
+	</string>
+	<string id="st_gw_whom_csky">
+		<text>чистое небо</text>
+	</string>
+	<string id="st_gw_whom_army">
+		<text>военных</text>
+	</string>
+	<string id="st_gw_whom_freedom">
+		<text>свободу</text>
+	</string>
+	<string id="st_gw_whom_dolg">
+		<text>долг</text>
+	</string>
+	<string id="st_gw_whom_ecolog">
+		<text>учёных</text>
+	</string>
+	<string id="st_gw_whom_killer">
+		<text>наёмников</text>
+	</string>
+	<string id="st_gw_whom_monolith">
+		<text>монолит</text>
+	</string>
+	<string id="st_gw_whom_zombied">
+		<text>зомбированных</text>
+	</string>
+	<string id="st_gw_whom_isg">
+		<text>исследователей</text>
+	</string>
+	<string id="st_gw_whom_darkstalker">
+		<text>тёмных сталкеров</text>
+	</string>
+	<string id="st_gw_whom_renegate">
+		<text>ренегатов</text>
+	</string>
+	<string id="st_gw_whom_varyag">
+		<text>вартовой</text>
+	</string>
+	<string id="st_gw_whom_slizni">
+		<text>чёрных слизней</text>
+	</string>
+	<string id="st_gw_whom_velhan">
+		<text>великих ханов</text>
+	</string>
+	<string id="st_gw_whom_fantom">
+		<text>фантомов</text>
+	</string>
+	<string id="st_gw_whom_veter">
+		<text>ветер</text>
+	</string>
+	<string id="st_gw_whom_osoznanie">
+		<text>О-Сознание</text>
+	</string>
+	<string id="st_gw_whom_alfa">
+		<text>альфовцев</text>
+	</string>
+	<string id="st_gw_whom_apocalypse">
+		<text>Апокалипсис</text>
+	</string>
+	<string id="st_gw_whom_deathsquadron">
+		<text>Эскадрон Смерти</text>
+	</string>
+	<string id="st_gw_whom_hunter">
+		<text>охотников</text>
+	</string>
+	<string id="st_gw_whom_kontrol">
+		<text>контрольщиков</text>
+	</string>
+	<string id="st_gw_whom_mirotvorec">
+		<text>миротворцев</text>
+	</string>
+	<string id="st_gw_whom_vgr">
+		<text>В.Г.Р.</text>
+	</string>
+	<string id="st_gw_whom_dead">
+		<text>Мертвецы</text>
+	</string>
+	<string id="st_gw_whom_angel">
+		<text>падших ангелов</text>
+	</string>
+	<string id="st_gw_whom_posleduden">
+		<text>Последний День</text>
+	</string>
+	<string id="st_gw_whom_greh">
+		<text>греховцев</text>
+	</string>
+	<string id="st_gw_whom_monster">
+		<text>мутантов</text>
+	</string>
+	<string id="st_gw_owner_none">
+		<text>ПУСТО</text>
+	</string>
+	<string id="st_gw_owner_monster">
+		<text>МУТАНТЫ</text>
+	</string>
+	<string id="st_gw_zones_base">
+		<text>Базы</text>
+	</string>
+	<string id="st_gw_zones_resource">
+		<text>Ресурсные точки</text>
+	</string>
+	<string id="st_gw_zones_territory">
+		<text>Территории</text>
+	</string>
+	<string id="st_gw_zones_point">
+		<text>Ключевые точки</text>
+	</string>
+	<string id="st_gw_zones_camp">
+		<text>Лагеря</text>
+	</string>
+	<string id="st_gw_zones_lair">
+		<text>Логова</text>
+	</string>
+	<string id="st_gw_leader_absent">
+		<text>Отсутствует</text>
+	</string>
+	<string id="st_gw_war_declared">
+		<text>Объявление войны</text>
+	</string>
+	<string id="st_gw_war_declared_text">
+		<text>Группировка %s объявила войну группировке %s</text>
+	</string>
+	<string id="st_gw_relation_change">
+		<text>Изменение отношений</text>
+	</string>
+	<string id="st_gw_relation_no_money">
+		<text>Недостаточно денег для изменения отношений.</text>
+	</string>
+	<string id="st_gw_relation_changed">
+		<text>Отношения с группировкой %s изменены</text>
+	</string>
+	<string id="st_gw_opt_level">
+		<text>Локация</text>
+	</string>
+	<string id="st_gw_need_name">
+		<text>Введите имя персонажа.</text>
+	</string>
+	<string id="ui_mm_last_stand">
+		<text>Последний рубеж</text>
+	</string>
+	<string id="ui_mm_last_stand_hint">
+		<text>Для текущей игры. Режим «Последний рубеж», который выбирается при создании персонажа.</text>
+	</string>
+	<string id="st_gw_fe_enabled">
+		<text>Участвует в войне</text>
+	</string>
+	<string id="st_gw_fe_descr">
+		<text>Описание</text>
+	</string>
+	<string id="st_gw_fe_leader">
+		<text>Лидер</text>
+	</string>
+	<string id="st_gw_fe_rank">
+		<text>Ранг</text>
+	</string>
+	<string id="st_gw_fe_voices">
+		<text>Голоса</text>
+	</string>
+	<string id="st_gw_fe_kit">
+		<text>Набор</text>
+	</string>
+	<string id="st_gw_fe_addons">
+		<text>Обвесы: клик по нужным, затем «Добавить»</text>
+	</string>
+	<string id="st_gw_fe_chance">
+		<text>Шанс выдачи, %</text>
+	</string>
+	<string id="st_gw_fe_toggle">
+		<text>Выбрать / убрать</text>
+	</string>
+	<string id="st_gw_fe_listen">
+		<text>Прослушать</text>
+	</string>
+	<string id="st_gw_fe_armament_note">
+		<text>Боец получает один из наборов своего ранга. Набор, размер отряда, деньги и репутация действуют на новых бойцов, защита - на всех.</text>
+	</string>
+	<string id="st_gw_fe_visuals_note">
+		<text>Двойной клик добавляет модель рангу или убирает её. Новый боец получает случайную из списка.</text>
+	</string>
+	<string id="st_gw_fe_bases_note">
+		<text>Выберите действие и нажмите на точку. Большой значок - точка с лидером. Расстановка действует с новой игры.</text>
+	</string>
+	<string id="st_gw_fe_names_note">
+		<text>Новые бойцы получают случайные имя и фамилию из главного набора. Пустой список наборов - стандартные имена.</text>
+	</string>
+	<string id="st_gw_fe_voices_note">
+		<text>Двойной клик выбирает голос. Если выбрано несколько, они раздаются бойцам поровну.</text>
+	</string>
+	<string id="st_gw_fe_clear">
+		<text>Очистить</text>
+	</string>
+	<string id="kb_gw_parkour">
+		<text>Паркур: перелезть, забраться</text>
+	</string>
+	<string id="kb_gw_prone">
+		<text>Лечь / встать</text>
+	</string>
+	<string id="gw_hud_health">
+		<text>ЗДОРОВЬЕ</text>
+	</string>
+	<string id="gw_hud_armor_name">
+		<text>БРОНЯ</text>
+	</string>
+	<string id="gw_menu_sub">
+		<text>Война группировок</text>
+	</string>
+	<string id="ui_fire_mode_single">
+		<text>ОДИНОЧНЫЕ</text>
+	</string>
+	<string id="ui_fire_mode_auto">
+		<text>АВТО</text>
+	</string>
+	<string id="ui_fire_mode_burst_2">
+		<text>ОЧЕРЕДЬ 2</text>
+	</string>
+	<string id="ui_fire_mode_burst_3">
+		<text>ОЧЕРЕДЬ 3</text>
+	</string>
+</string_table>

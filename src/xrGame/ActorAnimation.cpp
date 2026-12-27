@@ -953,7 +953,7 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 
 	if (!M_legs)
 	{
-		if ((mstate_rl & mcCrouch) && !isActorAccelerated(mstate_rl, IsZoomAimingMode()))//!(mstate_rl&mcAccel))
+		if (mstate_rl & mcProne)
 		{
 			M_legs = Visual()->dcast_PKinematicsAnimated()->ID_Cycle("cr_idle_1");
 		}
