@@ -380,12 +380,14 @@ if (Test-Path $staffLayer) { Remove-Item $staffLayer -Recurse -Force }
 Copy-Item (Join-Path $PortDir "gw_base_staff") $staffLayer -Recurse -Force
 Write-Host "gw_base_staff copied"
 
-# 4h. graphics mods made for Anomaly/GAMMA: layers 50-52, 58 (gen_gw_gamma.py) and 53-57 (gen_gw_gamma_textures.py)
+# 4h. graphics mods made for Anomaly/GAMMA: layers 50-52, 58 (gen_gw_gamma.py) 53-57 (gen_gw_gamma_textures.py) and 60 (gen_gw_gamma_weather.py)
 if ($GammaMods) {
     python (Join-Path $PortDir "gen_gw_gamma.py") $GammaMods (Join-Path $OutRoot "ixr_addons") (Join-Path $gd "particles.xr")
     if ($LASTEXITCODE) { throw "gen_gw_gamma.py failed" }
     python (Join-Path $PortDir "gen_gw_gamma_textures.py") $GammaMods $OutRoot
     if ($LASTEXITCODE) { throw "gen_gw_gamma_textures.py failed" }
+    python (Join-Path $PortDir "gen_gw_gamma_weather.py") $GammaMods (Join-Path $OutRoot "ixr_addons")
+    if ($LASTEXITCODE) { throw "gen_gw_gamma_weather.py failed" }
 }
 
 # 5. engine binaries

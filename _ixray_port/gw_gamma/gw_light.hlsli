@@ -6,7 +6,7 @@
 #define GW_SHADE_CLEAR 0.62f    // light of the shade under the sun; 1 = as it was
 #define GW_SHADE_OVERCAST 0.7f  // the same under clouds
 #define GW_SKY_CLEAR 0.75f      // brightness of a fair sky: at 1 its clouds burn out to plain white
-#define GW_SKY_OVERCAST 2.1f    // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
+#define GW_SKY_STORM 2.1f       // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
 #define GW_GRADE 1.0f           // 0 = the colours as they were
 
 // L_lumscale.w is the player's own r2_sun_lumscale_sky: the weather is judged without it
@@ -21,15 +21,16 @@ float GwDay()
 	return smoothstep(0.4f, 0.56f, GwSkyLevel());
 }
 
-// 0 in a storm, 1 in clear weather
+// 0 under clouds, 1 when the sun shines; the sky says nothing about it: in rain it is as bright as in fair weather
 float GwClear()
 {
-	return smoothstep(0.7f, 0.95f, GwSkyLevel());
+	float3 Sun = L_sun_color.xyz;
+	return smoothstep(0.2f, 0.55f, max(Sun.x, max(Sun.y, Sun.z)) * rcp(L_lumscale.x > 0.01f ? L_lumscale.x : 1.0f));
 }
 
 float GwSkyGain()
 {
-	return lerp(1.0f, lerp(GW_SKY_OVERCAST, GW_SKY_CLEAR, GwClear()), GwDay());
+	return lerp(1.0f, lerp(GW_SKY_STORM, GW_SKY_CLEAR, smoothstep(0.7f, 0.95f, GwSkyLevel())), GwDay());
 }
 
 float GwShade()

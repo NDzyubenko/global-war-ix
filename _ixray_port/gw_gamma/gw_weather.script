@@ -1,0 +1,41 @@
+-- Global War IX: more kinds of weather. The weather manager still decides whether it is clear, rainy and so on; by day
+-- this script picks how that weather looks. Nights keep the original cycles with their moon phases.
+VARIANTS = { -- false = the original cycle
+	clear  = {false, "gw_clear_1", "gw_clear_2"},
+	partly = {false, "gw_partly_1", "gw_clear_2"},
+	cloudy = {false, "gw_cloudy_1", "gw_cloudy_2"},
+	rain   = {false, "gw_rain_1", "gw_rain_2"},
+	storm  = {false, "gw_storm_1", "gw_storm_2"},
+}
+local FIRST_HOUR, LAST_HOUR = 5, 18 -- the engine blends into the new cycle at its next keyframe
+local BLOCK = 3 -- hours that one look lasts
+
+local original = nil
+
+-- the same time and weather always give the same look, so a loaded save shows the sky it was made under
+local function pick(count, state)
+	local Y, M, D, h = game.get_game_time():get(0, 0, 0, 0, 0, 0, 0)
+	local seed = (Y * 372 + M * 31 + D) * 8 + math.floor(h / BLOCK) + string.byte(state) * 101
+	return math.floor(((seed * 9301 + 49297) % 233280) / 233280 * count) + 1
+end
+
+function look_of(name)
+	local state = string.match(name, "^af3_%a+_(%a+)")
+	local variants = state and VARIANTS[state]
+	local hour = level.get_time_hours()
+	if not variants or string.find(name, "no_sun", 1, true) or hour < FIRST_HOUR or hour > LAST_HOUR then
+		return name
+	end
+	return variants[pick(#variants, state)] or name
+end
+
+function on_game_start()
+	if original then return end
+	original = level
+	-- only the weather manager sees this `level`
+	level_weathers.level = setmetatable({
+		set_weather = function(name, now)
+			original.set_weather(look_of(name), now)
+		end,
+	}, {__index = original})
+end
