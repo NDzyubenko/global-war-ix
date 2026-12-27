@@ -43,7 +43,7 @@ foreach ($line in Get-Content "$Raw\film.log") {
 	$a = 0.0
 	while ($a -lt $len) {
 		$minute = [math]::Floor(($from + $a * $rate) / 15 + 0.001) * 15
-		$b = [math]::Min($len, ($minute + 15 - $from) / $rate)
+		$b = [math]::Min([double]$len, ($minute + 15 - $from) / $rate)
 		$m = $minute % 1440; $id = "{0:d2}{1:d2}" -f [int][math]::Floor($m / 60), [int]($m % 60)
 		if (!(Test-Path "$cap\c$id.rgba")) { [Caption]::Save("$cap\c$id.rgba", $id.Insert(2, ":"), 40, 150, 64) }
 		$edl += "over src=cap/c$id.rgba t0=$(N ($t + $a)) t1=$(N ($t + $b)) x=60 y=858 anim=cut"

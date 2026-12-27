@@ -37,9 +37,13 @@ struct Reader { com_ptr<IMFSourceReader> r; double t=-1,next=-1; Img cur,nxt; bo
 		while(!eof&&next<=s+0.004){ std::swap(cur,nxt); t=next; eof=!Read(nxt,next); } return cur; } };
 static Img LoadPpmA(const std::string& p,int& w,int& h){ std::ifstream f(p,std::ios::binary); f.read((char*)&w,4); f.read((char*)&h,4); if(!f){ printf("no %s\n",p.c_str()); exit(1);} Img d(size_t(w)*h*4); f.read((char*)d.data(),d.size()); return d; }
 static void Ppm(const std::string& p,const Img& d,int w,int h){ std::ofstream f(p,std::ios::binary); f<<"P6\n"<<w<<" "<<h<<"\n255\n"; Img o(size_t(w)*h*3); for(size_t i=0;i<size_t(w)*h;++i){ o[i*3]=d[i*4+2]; o[i*3+1]=d[i*4+1]; o[i*3+2]=d[i*4]; } f.write((char*)o.data(),o.size()); }
+#ifdef GWEDIT_OGG // needs libvorbis
 #include <vorbis/vorbisfile.h>
 #pragma comment(lib,"libvorbisfile")
 static std::vector<float> Ogg(const std::string& p){ std::vector<float> o; OggVorbis_File f; if(ov_fopen(p.c_str(),&f)){ printf("no ogg %s\n",p.c_str()); return o; } auto* i=ov_info(&f,-1); std::vector<float> s; int ch=i->channels; double sr=i->rate; for(;;){ float** pc; int b; long n=ov_read_float(&f,&pc,4096,&b); if(n<=0) break; for(long k=0;k<n;++k){ s.push_back(pc[0][k]); s.push_back(pc[ch>1][k]); } } ov_clear(&f); size_t n=s.size()/2,m=size_t(n*48000/sr); for(size_t k=0;k+2<m;++k){ double x=k*sr/48000; size_t a=size_t(x); if(a+1>=n) break; float t=float(x-a); for(int h=0;h<2;++h) o.push_back(s[a*2+h]*(1-t)+s[a*2+2+h]*t); } return o; }
+#else
+static std::vector<float> Ogg(const std::string& p){ printf("built without ogg: %s\n",p.c_str()); return {}; }
+#endif
 struct Audio { std::vector<float> s; };	// 48000 stereo
 static std::vector<float> AudioOf(const std::string& p){ if(p.size()>4&&p.substr(p.size()-4)==".ogg") return Ogg(p); if(p.size()>4&&p.substr(p.size()-4)==".f32"){ std::ifstream f(p,std::ios::binary|std::ios::ate); std::vector<float> o(size_t(f.tellg())/4); f.seekg(0); f.read((char*)o.data(),o.size()*4); return o; } std::vector<float> o; com_ptr<IMFSourceReader> r; if(FAILED(MFCreateSourceReaderFromURL(Wd(p).c_str(),nullptr,r.put()))){ printf("no audio %s\n",p.c_str()); return o; } r->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS,FALSE); r->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM,TRUE);
 	com_ptr<IMFMediaType> t; MFCreateMediaType(t.put()); t->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio); t->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_Float); t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,48000); t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,2); t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,32); t->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,8); t->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,384000);
