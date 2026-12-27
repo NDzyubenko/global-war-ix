@@ -1,9 +1,10 @@
-# Layers 50-52: graphics mods made for Anomaly/GAMMA, adapted to IX-Ray. The mods themselves are other people's
+# Layers 50-52, 58: graphics mods made for Anomaly/GAMMA, adapted to IX-Ray. The mods themselves are other people's
 # work and are NOT in the repository: this script takes what is needed from the unpacked mods.
 # usage: python gen_gw_gamma.py <dir with the unpacked mods> <ixr_addons dir of the game> [particles.xr of the game]
 #   50_gw_anomalies  "Arrival": particles, textures, sounds and lights of the anomalies; damage and timing stay ours
 #   51_gw_marsh_fog  "Man I Love Fog": fog patches over the Marsh
-#   52_gw_puddles    dark glossy puddles as in "Glossy Puddles", written anew for IX-Ray's rain shader
+#   52_gw_puddles    puddles that reflect the place, after "Glossy Puddles", written anew for IX-Ray
+#   58_gw_light      haze that glows around the sun and calmer colours, as in GAMMA; written for IX-Ray, no files of mods
 import glob, os, re, shutil, struct, sys
 
 MODS, ADDONS = sys.argv[1:3]
@@ -193,36 +194,132 @@ def marsh_fog(known):
 
 
 def puddles():
-    """IX-Ray has puddles in its rain shader, but only where a level has a hand-made rain_mask texture. No map here
-    has one, so the places come from noise, and the water gets the dark glossy look."""
+    """IX-Ray has puddles in its rain shader, but only for the PBR light and where a level has a hand-made rain_mask.
+    The game runs with the old light and no map has a mask, so the water is ours: gw_gamma\\gw_puddles.hlsli."""
+    water = [
+        ('Texture2D s_occ;\n', 'Texture2D s_occ;\n' + PUDDLE_SCREEN + PUDDLE_REFLECT),
+        ('O.Material, O.Gloss, O.Hemi);\n#endif\n', 'O.Material, O.Gloss * (1.0f - Water), O.Hemi);\n#endif\n'),
+        ('#ifndef USE_LEGACY_LIGHT\n\tOcc *= O.AO;\n#endif\n', '#ifndef USE_LEGACY_LIGHT\n\tOcc *= O.AO;\n#else\n\tfloat Water = PuddleWater(O);\n#endif\n'),
+        (COMBINED, COMBINED + '#ifdef USE_LEGACY_LIGHT\n\tColor = PuddleReflect(O, Color, Water);\n#endif\n')]
     print('52_gw_puddles')
-    rel = os.path.join('shaders', 'd3d11', 'rain_render.cs.hlsl')
-    t = open(os.path.join(IX, 'gamedata_coc', rel), encoding='cp1251', newline='').read().replace('\r\n', '\n')
+    out = os.path.join(new_layer('52_gw_puddles'), 'shaders', 'd3d11')
+    os.makedirs(out)
+    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli'):
+        shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
 
-    def sub(old, new):
-        nonlocal t
-        if t.count(old) != 1:
-            die('rain_render.cs.hlsl has changed: %r' % old)
-        t = t.replace(old, new)
+    def patch(name, *subs):
+        with open(os.path.join(IX, 'gamedata_coc', 'shaders', 'd3d11', name), encoding='cp1251', newline='') as f:
+            t = f.read().replace('\r\n', '\n')
+        for old, new in subs:
+            if t.count(old) != 1:
+                die('%s has changed: %r' % (name, old))
+            t = t.replace(old, new)
+        with open(os.path.join(out, name), 'w', encoding='cp1251', newline='\n') as f:
+            f.write(t)
 
-    sub('float RainExposure(', '''// [GW IX] 0 = the deepest place of a puddle, 1 = never wet; about a third of flat ground at full wetness
-float PuddleNoise(float2 P)
+    mask = open(os.path.join(IX, 'gamedata_coc', 'shaders', 'd3d11', 'rain_render.cs.hlsl'), encoding='cp1251', newline='').read().replace('\r\n', '\n')
+    old_mask = mask[mask.index('#ifdef USE_RAIN_MASK\n\t[branch]'):mask.index('\tM.Color *= lerp(1.0f, lerp(0.66f, 1.0f, M.Metalness), s);')]
+    patch('rain_render.cs.hlsl',
+          ('float RainExposure(', PUDDLE_SCREEN + 'float RainExposure('),
+          ('#ifdef USE_LEGACY_LIGHT\n    s *= dot(', PUDDLE_LAY + '#ifdef USE_LEGACY_LIGHT\n    s *= dot('),
+          ('\tM.Gloss = saturate(0.8f * s + M.Gloss);\n', PUDDLE_OLD_LIGHT),
+          (old_mask, PUDDLE_PBR))
+    patch('combine_1.ps.hlsl', *water)
+
+    # its own copy of the puddles: any of the two layers can be deleted
+    print('58_gw_light')
+    out = os.path.join(new_layer('58_gw_light'), 'shaders', 'd3d11')
+    os.makedirs(out)
+    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli'):
+        shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
+    patch('combine_1.ps.hlsl', *water, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
+          ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
+    patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
+          ('    // Apply after exposure so dark', '    Color = GwGrade(Color);\n\n    // Apply after exposure so dark'))
+
+
+COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
+HAZE_PLACE = '    float Fog = saturate(O.ViewDist * fog_params.w + fog_params.x);\n'
+LIGHT_HAZE = '''	// [GW IX] haze
+	if (O.Depth > 0.02f)
+	{
+		float3 SkyThere = CompureDiffuseIrradance(O.View, 1.0f);
+		Color = lerp(Color, GwHazeColor(SkyThere, Ldynamic_color.xyz, -dot(O.View, Ldynamic_dir.xyz)), GwHaze(O.ViewDist, O.Hemi));
+	}
+
+'''
+PUDDLE_SCREEN = '''
+// [GW IX] puddles
+#include "gw_puddles_screen.hlsli"
+
+'''
+PUDDLE_LAY = '''
+	// [GW IX] the water: World is not HUD, not a model, not a leaf
+	float Water = 0.0f, Damp = 0.0f;
+	float3 PuddleUp = -Ldynamic_dir.xyz;
+	[branch]
+	if (RainDensity.z > 0.01f && M.Depth > 0.02f && M.MaterialID != OBJECT_ID && M.MaterialID != FOLIAGE_ID && dot(M.Normal, PuddleUp) > 0.3f)
+	{
+		float Level = GwPuddleLevel(WorldPoint.xz, RainDensity.z);
+		[branch]
+		if (Level > -0.14f)
+		{
+			Level -= (1.0f - GwLevelGround(M.Point, WorldX.xyz, PuddleUp, WorldZ.xyz)) * 0.25f + (1.0f - Shadow) * 0.2f + GwRelief(M.Color.xyz);
+			Water = GwWater(Level) * fAtten;
+			Damp = GwDamp(Level) * fAtten;
+			float3 Ripple = mul((float3x3)m_V, waterSplash) * r * 0.012f;
+			N = lerp(N, PuddleUp + Ripple, Water);
+			s *= 1.0f - Water;
+		}
+	}
+
+'''
+PUDDLE_OLD_LIGHT = '''	M.Color.xyz *= 1.0f - 0.35f * Damp - 0.2f * Water;
+	M.Gloss = lerp(saturate(0.8f * s + M.Gloss), 1.0f, Water);
+'''
+PUDDLE_PBR = '''	M.Roughness = lerp(M.Roughness, 0.03f, Water);
+	M.Specular = lerp(M.Specular, 0.5f, Water);
+	M.Color.xyz *= 1.0f - 0.35f * Damp - 0.2f * Water;
+	M.AO = lerp(M.AO, 1.0f, Water);
+
+'''
+PUDDLE_REFLECT = '''
+#ifdef USE_LEGACY_LIGHT
+uniform float4 rain_params; // y = how wet the ground is
+
+// The old G-buffer has no room for a mark, so water is a glossy level place where the puddles are
+float PuddleWater(IXRayGbuffer O)
 {
-	float N = ValueNoise(P * 0.22f) * 0.6f + ValueNoise(P * 0.71f + 17.3f) * 0.28f + ValueNoise(P * 2.9f + 5.1f) * 0.12f;
-	return saturate((N - 0.2f) * 4.0f);
+	float3 Up = mul((float3x3)m_V, float3(0.0f, 1.0f, 0.0f));
+	[branch]
+	if (rain_params.y < 0.01f || O.Depth < 0.02f || O.MaterialID == OBJECT_ID || O.MaterialID == FOLIAGE_ID || dot(O.Normal, Up) < 0.97f)
+		return 0.0f;
+	float3 World = mul(m_invV, float4(O.Point.xyz, 1.0f)).xyz;
+	return smoothstep(0.5f, 0.95f, O.Gloss) * smoothstep(0.97f, 0.99f, dot(O.Normal, Up)) * GwWater(GwPuddleLevel(World.xz, rain_params.y));
 }
 
-float RainExposure(''')
-    sub('#ifdef USE_RAIN_MASK\n\t[branch]', '\t[branch]')
-    sub('\t\tfloat2 tc = WorldP.xz * m_level_scale.zw - m_level_scale.xy;\n', '')
-    sub('\t\tfloat mask = s_mask.SampleLevel(smp_linear, tc + Jitter.xy * 0.01f, 0).x;\n', '\t\tfloat mask = PuddleNoise(WorldP.xz);\n')
-    sub('mask *= smoothstep(0.6f, 0.8f, fIsUp) * Shadow;', 'mask *= smoothstep(0.94f, 0.985f, fIsUp) * Shadow * fAtten;')
-    sub('lerp(1.0f, 0.3f * M.AO, mask)', 'lerp(1.0f, 0.15f * M.AO, mask)')
-    sub('\t\ts *= 1.0f - mask;\n\t}\n#endif\n', '\t\ts *= 1.0f - mask;\n\t}\n')
-    out = os.path.join(new_layer('52_gw_puddles'), rel)
-    os.makedirs(os.path.dirname(out))
-    open(out, 'w', encoding='cp1251', newline='\n').write(t)
-
+float3 PuddleReflect(IXRayGbuffer O, float3 Color, float Water)
+{
+	[branch]
+	if (Water < 0.01f)
+		return Color;
+	float3 Ray = reflect(O.View, O.Normal);
+	float3 Mirror = CompureSpecularIrradance(Ray, saturate(O.Hemi * 1.5f + 0.2f), 0.0f);
+	float3 Hit = GwTraceReflection(O.Point.xyz, Ray);
+	[branch]
+	if (Hit.z > 0.0f)
+	{
+		IXRayGbuffer H = (IXRayGbuffer)NULL;
+		GbufferUnpack(uint2(Hit.xy * pos_decompression_params2.xy), H);
+		float3 Seen = H.Color * (CompureDiffuseIrradance(H.Normal, H.Hemi) + L_ambient.xyz);
+		Seen += s_accumulator.Load(int3(Hit.xy * pos_decompression_params2.xy, 0)).xyz;
+		Mirror = lerp(Mirror, Seen, Hit.z);
+	}
+	float Fresnel = 0.08f + 0.92f * pow(1.0f - saturate(-dot(O.View, O.Normal)), 5.0f);
+	return lerp(Color, Mirror, Fresnel * Water);
+}
+#endif
+'''
 
 known = xr_names(PARTICLES_XR) if PARTICLES_XR else None
 missing = anomalies(known) | marsh_fog(known)
