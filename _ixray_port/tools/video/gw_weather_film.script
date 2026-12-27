@@ -13,6 +13,11 @@ local MOMENTS = {
 	{"af3_slight_cloudy", 0}, {"gw_clear_1", 20}, {"gw_storm_1", 20}, {"gw_storm_1", 12}, {"gw_storm_2", 12}, {"gw_rain_1", 12},
 	{"gw_clear_1", 12}, {"af3_%s_clear_4", 6}, {"af3_%s_clear_4", 11},
 }
+-- run("water"): the same clock, close to the water. Metres to step forward and radians to look down come last
+local WATER = {
+	{"gw_clear_1", 12, 0, 0}, {"gw_rain_1", 12, 0, 0}, {"gw_storm_1", 12, 0, 0},
+	{"gw_clear_1", 12, 4, 0.35}, {"gw_rain_1", 12, 4, 0.35}, {"gw_storm_1", 12, 4, 0.35}, {"af3_%s_rain", 0, 4, 0.35},
+}
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
 local dir, started, brightness = nil, 0, "slight"
 
@@ -38,7 +43,19 @@ local function set_hour(hour)
 	level.change_game_time(0, math.floor(minutes / 60), minutes % 60)
 end
 
+local place, heading
+local function stand(forward, down)
+	if not place then
+		place, heading = vector():set(db.actor:position()), vector():set(device().cam_dir):getH()
+	end
+	local to = vector():setHP(heading, 0):mul(forward)
+	db.actor:set_actor_position(vector():set(place.x + to.x, place.y + 0.1, place.z + to.z))
+	-- some builds take the pitch too
+	if not pcall(function() db.actor:set_actor_direction(-heading, down) end) then db.actor:set_actor_direction(-heading) end
+end
+
 local function prepare(s)
+	if s[5] then stand(s[5], s[6]) end
 	con("al_time_factor 10")
 	set_hour(s[2])
 	-- a night with the thickest fog
@@ -53,7 +70,7 @@ end
 function run(moments)
 	if moments then
 		SCENES = {}
-		for i, m in ipairs(MOMENTS) do SCENES[i] = {m[1], m[2], 10 * 6 / 3600, 6} end
+		for i, m in ipairs(moments == "water" and WATER or MOMENTS) do SCENES[i] = {m[1], m[2], 10 * 6 / 3600, 6, m[3], m[4]} end
 		PRE = 9000
 	end
 	brightness = atmosfear_options.config:r_value("atmosfear_current_parameters", "opt_night_brightness") or brightness
@@ -81,10 +98,12 @@ function run(moments)
 		elseif stage == "pre" and now - t0 > PRE then
 			local s = SCENES[n]
 			cmd(string.format("rec s%02d", n))
+			local at, dir = db.actor:position(), device().cam_dir
+			say(string.format("at %.2f %.2f %.2f heading %.2f pitch %.2f", at.x, at.y, at.z, dir:getH(), dir:getP()))
 			con("al_time_factor " .. string.format("%.2f", s[3] * 3600 / s[4]))
 			say(string.format("scene %d %s from %02d:%02d hours %.2f seconds %d weather %s", n, s.name, level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
 			stage, t0 = "roll", now
-		elseif moments and stage == "roll" and now - t0 > 3000 and now - t0 <= 6000 then
+		elseif moments == true and stage == "roll" and now - t0 > 3000 and now - t0 <= 6000 then
 			if not SCENES[n].plain then SCENES[n].plain = true con("r_developer_float_2 0") end
 		elseif stage == "roll" and now - t0 > SCENES[n][4] * 1000 then
 			say(string.format("done %d at %02d:%02d weather %s", n, level.get_time_hours(), level.get_time_minutes(), level.get_weather()))

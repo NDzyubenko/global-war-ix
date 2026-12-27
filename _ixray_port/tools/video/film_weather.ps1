@@ -1,13 +1,14 @@
 # Films gw_weather_film.script in the installed game, on a copy of the latest quick save.
 # powershell -ExecutionPolicy Bypass -File film_weather.ps1 -Cap <gwcap.exe>
-param([string]$Game = "D:\Games\Global War IX", [string]$Cap = "D:\gw_scratch\video\gwcap.exe", [switch]$Moments)
+param([string]$Game = "D:\Games\Global War IX", [string]$Cap = "D:\gw_scratch\video\gwcap.exe", [switch]$Moments, [switch]$Water)
 $ErrorActionPreference = "Stop"
 if (Get-Process xrEngine -ErrorAction SilentlyContinue) { "GAME RUNNING, nothing done"; exit 1 }
 if (!(Test-Path -LiteralPath $Cap)) { "NO RECORDER $Cap, nothing done"; exit 1 }
 $data = "$Game\appdata_ix"; $saves = "$data\savedgames"; $out = "$data\logs\gw_film"
 $layer = "$Game\ixr_addons\61_gw_weather_film"
 $test = "gwtest_weather"
-$arg = if ($Moments) { "true" } else { "" }
+# no quotes: they do not survive the command line
+$arg = if ($Water) { "[[water]]" } elseif ($Moments) { "true" } else { "" }
 if ((Test-Path -LiteralPath $layer) -or (Get-ChildItem -LiteralPath $saves | Where-Object Name -like "$test.*")) { "LEFTOVERS of an earlier run, nothing done"; exit 1 }
 
 $scop = Get-ChildItem -LiteralPath $saves | Where-Object { $_.Name -like "*``[1``].scop" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
