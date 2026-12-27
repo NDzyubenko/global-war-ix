@@ -32,6 +32,22 @@
 - `gw_mod_icons.jpg`: исходная картинка иконок модулей. Вместо неё берётся готовый атлас `generated\ui_icon_gw_mods.dds`;
 - `tools\data\grip_hold_pose.txt`: поза руки, снятая в игре. Готовый результат лежит в `generated\gw_grip_hold.ltx`.
 
+## Графические моды из GAMMA (ветка `gamma-graphics`)
+
+Самих модов в репозитории нет: это чужая работа. Их надо распаковать в одну папку, `gen_gw_gamma.py` возьмёт оттуда нужное и соберёт слои:
+
+    python _ixray_port\gen_gw_gamma.py <папка с распакованными модами> <игра>\ixr_addons <игра>\gamedata\particles.xr
+
+При полной сборке то же самое делает `assemble_clean.ps1 -GammaMods <папка>`.
+
+| Слой | Мод | Что взято |
+|---|---|---|
+| `50_gw_anomalies` | Arrival (S.e.m.i.t.o.n.e.) | частицы, текстуры, звуки и свет аномалий. Урон, тайминги и сами типы аномалий остаются нашими |
+| `51_gw_marsh_fog` | Man I Love Fog (Sickhowl) | туман на Болотах: точки и частицы из мода, скрипт свой (`gw_gamma\gw_marsh_fog.script`) |
+| `52_gw_puddles` | по мотивам Glossy Puddles (Erandis) | файлов мода нет: его шейдер рассчитан на Screen Space Shaders. Лужи включены в `rain_render` IX-Ray, места задаёт шум, `rain_mask` на картах не нужен |
+
+Слои 50-52 в самой игре пока не проверены.
+
 ## Не проверено
 
 - Сборка движка под Windows (MSVC) и полный прогон `assemble_clean.ps1` после восстановления.

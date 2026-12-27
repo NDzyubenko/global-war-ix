@@ -1,0 +1,65 @@
+-- Global War IX: fog patches over the Marsh.
+-- The places and the particles are from "Man I Love Fog" by Sickhowl and S.e.m.i.t.o.n.e.; this script is written
+-- for IX-Ray: it looks only at the points near the camera and has no MCM settings.
+
+local LEVEL = "k00_marsh"
+local PARTICLES = [[semitone\environmental\fog\ground_fog_3]]
+local NEAR, FAR = 50, 60 -- metres: fog appears closer than NEAR and goes away farther than FAR
+local MAX = 250 -- patches at a time
+local STEP = 1000 -- ms between checks
+local CELL = 60 -- metres, side of a grid cell; not less than FAR
+
+local grid, live, count, next_check = nil, {}, 0, 0
+
+local function cell_key(x, z)
+	return math.floor(x / CELL) * 10000 + math.floor(z / CELL)
+end
+
+local function build_grid()
+	grid = {}
+	for i, p in ipairs(gw_marsh_fog_points.points) do
+		local key = cell_key(p[1], p[2])
+		grid[key] = grid[key] or {}
+		table.insert(grid[key], { id = i, pos = vector():set(p[1], p[3] + 0.1 + math.random() * 0.1, p[2]) })
+	end
+end
+
+local function update()
+	local now = time_global()
+	if now < next_check then return end
+	next_check = now + STEP
+
+	local cam = device().cam_pos
+	for id, fog in pairs(live) do
+		if cam:distance_to_sqr(fog.pos) > FAR * FAR then
+			fog.object:stop_deffered()
+			live[id] = nil
+			count = count - 1
+		elseif not fog.object:playing() then
+			fog.object:play_at_pos(fog.pos)
+		end
+	end
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			for _, p in ipairs(grid[cell_key(cam.x + dx * CELL, cam.z + dz * CELL)] or {}) do
+				if count >= MAX then return end
+				if not live[p.id] and cam:distance_to_sqr(p.pos) < NEAR * NEAR then
+					local object = particles_object(PARTICLES)
+					object:play_at_pos(p.pos)
+					live[p.id] = { object = object, pos = p.pos }
+					count = count + 1
+				end
+			end
+		end
+	end
+end
+
+local function first_update()
+	if level.name() ~= LEVEL then return end
+	build_grid()
+	RegisterScriptCallback("actor_on_update", update)
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", first_update)
+end
