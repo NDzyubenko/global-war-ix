@@ -16,7 +16,7 @@ local original = nil
 local function pick(count, state)
 	local Y, M, D, h = game.get_game_time():get(0, 0, 0, 0, 0, 0, 0)
 	local seed = (Y * 372 + M * 31 + D) * 8 + math.floor(h / BLOCK) + string.byte(state) * 101
-	return math.floor(((seed * 9301 + 49297) % 233280) / 233280 * count) + 1
+	return math.floor(seed * 0.618034 % 1 * count) + 1
 end
 
 function look_of(name)

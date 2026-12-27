@@ -1,6 +1,8 @@
 -- Global War IX: fog patches over the Marsh.
 -- The places and the particles are from "Man I Love Fog" by Sickhowl and S.e.m.i.t.o.n.e.; this script is written
 -- for IX-Ray: it looks only at the points near the camera and has no MCM settings.
+-- The fog gathers in the evening, lies till the morning and is gone by day; some nights have little of it or none.
+-- Foggy weather keeps it all day, rain washes it away.
 
 local LEVEL = "k00_marsh"
 local PARTICLES = [[semitone\environmental\fog\ground_fog_3]]
@@ -8,8 +10,11 @@ local NEAR, FAR = 50, 60 -- metres: fog appears closer than NEAR and goes away f
 local MAX = 250 -- patches at a time
 local STEP = 1000 -- ms between checks
 local CELL = 60 -- metres, side of a grid cell; not less than FAR
+local EVENING, NIGHT, MORNING, DAY = 20, 23, 7, 10 -- hours: gathers from EVENING to NIGHT, melts from MORNING to DAY
+local NIGHTS = {0, 0.5, 1, 1} -- how much fog a night can have, one of these is picked for each night
 
-local grid, live, count, next_check = nil, {}, 0, 0
+local grid, live, fading, count, next_check = nil, {}, {}, 0, 0
+local first_noon
 
 local function cell_key(x, z)
 	return math.floor(x / CELL) * 10000 + math.floor(z / CELL)
@@ -20,8 +25,36 @@ local function build_grid()
 	for i, p in ipairs(gw_marsh_fog_points.points) do
 		local key = cell_key(p[1], p[2])
 		grid[key] = grid[key] or {}
-		table.insert(grid[key], { id = i, pos = vector():set(p[1], p[3] + 0.1 + math.random() * 0.1, p[2]) })
+		-- rank: which patches stay when there is not much fog
+		table.insert(grid[key], { id = i, rank = i * 0.618034 % 1, pos = vector():set(p[1], p[3] + 0.1 + math.random() * 0.1, p[2]) })
 	end
+end
+
+-- the same night always gets the same fog, so that a loaded save looks as it did
+local function fog_of_night()
+	if not first_noon then
+		first_noon = game.CTime()
+		first_noon:set(2012, 1, 1, 12, 0, 0, 0)
+	end
+	local night = math.floor(game.get_game_time():diffSec(first_noon) / 86400)
+	return NIGHTS[math.floor(night * 0.618034 % 1 * #NIGHTS) + 1]
+end
+
+-- 0 = no fog, 1 = every patch
+function density()
+	local weather = level.get_weather() or ""
+	if string.find(weather, "rain") or string.find(weather, "storm") or string.find(weather, "thunder") then return 0 end
+	if string.find(weather, "foggy") then return 1 end
+	local hour = level.get_time_hours() + level.get_time_minutes() / 60
+	local share = 1
+	if hour >= DAY and hour < EVENING then
+		return 0
+	elseif hour >= EVENING and hour < NIGHT then
+		share = (hour - EVENING) / (NIGHT - EVENING)
+	elseif hour >= MORNING and hour < DAY then
+		share = (DAY - hour) / (DAY - MORNING)
+	end
+	return share * fog_of_night()
 end
 
 local function update()
@@ -29,24 +62,30 @@ local function update()
 	if now < next_check then return end
 	next_check = now + STEP
 
-	local cam = device().cam_pos
+	local cam, much = device().cam_pos, density()
+	-- a stopped patch melts for a moment: without a reference it would vanish at once
+	for object in pairs(fading) do
+		if not object:playing() then fading[object] = nil end
+	end
 	for id, fog in pairs(live) do
-		if cam:distance_to_sqr(fog.pos) > FAR * FAR then
+		if fog.rank >= much or cam:distance_to_sqr(fog.pos) > FAR * FAR then
 			fog.object:stop_deffered()
+			fading[fog.object] = true
 			live[id] = nil
 			count = count - 1
 		elseif not fog.object:playing() then
 			fog.object:play_at_pos(fog.pos)
 		end
 	end
+	if much <= 0 then return end
 	for dx = -1, 1 do
 		for dz = -1, 1 do
 			for _, p in ipairs(grid[cell_key(cam.x + dx * CELL, cam.z + dz * CELL)] or {}) do
 				if count >= MAX then return end
-				if not live[p.id] and cam:distance_to_sqr(p.pos) < NEAR * NEAR then
+				if not live[p.id] and p.rank < much and cam:distance_to_sqr(p.pos) < NEAR * NEAR then
 					local object = particles_object(PARTICLES)
 					object:play_at_pos(p.pos)
-					live[p.id] = { object = object, pos = p.pos }
+					live[p.id] = { object = object, pos = p.pos, rank = p.rank }
 					count = count + 1
 				end
 			end

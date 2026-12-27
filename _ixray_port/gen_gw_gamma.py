@@ -175,6 +175,9 @@ def anomalies(known):
     return take_particles(wanted, gd, out, known)
 
 
+FOG = 'semitone\\environmental\\fog\\ground_fog_3'
+
+
 def marsh_fog(known):
     print('51_gw_marsh_fog')
     gd = find_gamedata('scripts\\swamp_fog_coords.script')
@@ -190,7 +193,19 @@ def marsh_fog(known):
         f.write('}\n')
     shutil.copyfile(os.path.join(HERE, 'gw_gamma', 'gw_marsh_fog.script'), os.path.join(out, 'scripts', 'gw_marsh_fog.script'))
     print('  %d points' % len(points))
-    return take_particles(['semitone\\environmental\\fog\\ground_fog_3'], gd, out, known, 'fog')
+    missing = take_particles([FOG], gd, out, known, 'fog')
+    # the mod's shader gives the texture as it is, white even at night: ours is lit by the sky
+    effect = os.path.join(out, 'particles', *(FOG + '.pe').split('\\'))
+    text = open(effect, encoding='cp1251', newline='').read()
+    text, n = re.subn(r'(?m)^(\s*shader\s*=\s*)particles\\blend\b', lambda m: m[1] + 'particles\\gw_fog', text)
+    if n != 1:
+        die('the fog has another shader')
+    open(effect, 'w', encoding='cp1251', newline='').write(text)
+    shaders = os.path.join(out, 'shaders', 'd3d11')
+    os.makedirs(shaders)
+    for f in ('particles_gw_fog.lua', 'particle_gw_fog.ps.hlsl'):
+        shutil.copy(os.path.join(HERE, 'gw_gamma', f), shaders)
+    return missing
 
 
 def puddles():
