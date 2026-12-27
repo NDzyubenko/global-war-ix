@@ -278,22 +278,24 @@ LIGHT_HAZE = '''	// [GW IX] haze
 WATER_DROPS = '''Navg).xyz);
 
 	// [GW IX] rain; none under a roof, where the sky does not reach
-	float3 Drops = 0.0f;
+	GwRain Drops = (GwRain)0;
 	float2 DropsX = ddx(I.pos.xz), DropsY = ddy(I.pos.xz);
 	float OpenSky = rain_params.x * smoothstep(0.05f, 0.2f, I.c0.w);
 	[branch]
 	if (OpenSky > 0.01f)
 	{
-		Drops = GwWaterRain(I.pos.xz, DropsX, DropsY, OpenSky) * (1.0f - base.w);
-		Nw = normalize(Nw - float3(Drops.x, 0.0f, Drops.y) * GW_RING_SLOPE);
+		Drops = GwWaterRain(I.pos.xz, I.v2point, DropsX, DropsY, OpenSky);
+		Drops.Slope *= 1.0f - base.w;
+		Nw = normalize(Nw - float3(Drops.Slope.x, 0.0f, Drops.Slope.y));
 	}
 '''
-WATER_CRESTS = '''	// a film of water over sand and boards has no rings
+WATER_CRESTS = '''	final *= GwRippleShade(Drops, I.v2point);
+	// a film of water over sand and boards does not splash
 #ifdef USE_SOFT_WATER
-	Drops.z *= smoothstep(0.03f, 0.15f, waterDepth);
+	Drops.Spray *= smoothstep(0.01f, 0.06f, waterDepth);
 #endif
-	final += color * Drops.z * GW_RING_LIGHT;
-	alpha = max(alpha, saturate(Drops.z * GW_RING_LIGHT));
+	final = lerp(final, color * 1.2f, Drops.Spray);
+	alpha = max(alpha, Drops.Spray);
 
 '''
 PUDDLE_SCREEN = '''
