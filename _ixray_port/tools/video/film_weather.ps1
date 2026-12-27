@@ -1,12 +1,13 @@
 # Films gw_weather_film.script in the installed game, on a copy of the latest quick save.
 # powershell -ExecutionPolicy Bypass -File film_weather.ps1 -Cap <gwcap.exe>
-param([string]$Game = "D:\Games\Global War IX", [string]$Cap = "D:\gw_scratch\video\gwcap.exe")
+param([string]$Game = "D:\Games\Global War IX", [string]$Cap = "D:\gw_scratch\video\gwcap.exe", [switch]$Moments)
 $ErrorActionPreference = "Stop"
 if (Get-Process xrEngine -ErrorAction SilentlyContinue) { "GAME RUNNING, nothing done"; exit 1 }
 if (!(Test-Path -LiteralPath $Cap)) { "NO RECORDER $Cap, nothing done"; exit 1 }
 $data = "$Game\appdata_ix"; $saves = "$data\savedgames"; $out = "$data\logs\gw_film"
 $layer = "$Game\ixr_addons\61_gw_weather_film"
 $test = "gwtest_weather"
+$arg = if ($Moments) { "true" } else { "" }
 if ((Test-Path -LiteralPath $layer) -or (Get-ChildItem -LiteralPath $saves | Where-Object Name -like "$test.*")) { "LEFTOVERS of an earlier run, nothing done"; exit 1 }
 
 $scop = Get-ChildItem -LiteralPath $saves | Where-Object { $_.Name -like "*``[1``].scop" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -25,7 +26,7 @@ try {
 	Set-Content -Encoding Ascii "$layer\addon.init" "name: gw_weather_film`ndepends:`n  - ixray_core"
 	foreach ($f in "cmd.txt", "film.log") { if (Test-Path "$out\$f") { Remove-Item "$out\$f" } }
 
-	$game_ = Start-Process "$Game\bin\xrEngine.exe" -WorkingDirectory $Game -PassThru -ArgumentList "-r4 -autotest -autotest_timeout 900 -gw_verbose -gw_video -autotest_frames 900000 -autotest_warmup 300 -autotest_post_cmd run_string gw_weather_film.run() -autotest_cmd start server($test/single/alife/load) client(localhost)"
+	$game_ = Start-Process "$Game\bin\xrEngine.exe" -WorkingDirectory $Game -PassThru -ArgumentList "-r4 -autotest -autotest_timeout 900 -gw_verbose -gw_video -autotest_frames 900000 -autotest_warmup 300 -autotest_post_cmd run_string gw_weather_film.run($arg) -autotest_cmd start server($test/single/alife/load) client(localhost)"
 	Start-Sleep 3
 	$rec = Start-Process $Cap -ArgumentList "0 `"$out`" ring" -PassThru -NoNewWindow -RedirectStandardOutput "$out\cap.txt"
 	if (!$game_.WaitForExit(960000)) { "TIMEOUT, closing the game"; Stop-Process -Id $game_.Id -Force }

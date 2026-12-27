@@ -77,7 +77,8 @@ float3 GwGrade(float3 Color)
 	Color = lerp(Color, saturate(Graded), GW_GRADE * GwDay());
 
 	// after the exposure, or the eye would adapt and make the night bright again
-	float3 Dark = lerp(Luma.xxx, Color, 0.8f) * float3(0.94f, 1.0f, 1.08f) * GW_NIGHT;
+	// what is nearly black stays as it was, or an overcast night turns into a black screen
+	float3 Dark = lerp(Luma.xxx, Color, 0.8f) * float3(0.94f, 1.0f, 1.08f) * lerp(1.0f, GW_NIGHT, smoothstep(0.015f, 0.1f, Luma));
 	return lerp(Color, lerp(Dark, Color, smoothstep(0.2f, 0.6f, Luma)), GwNight());
 }
 #endif

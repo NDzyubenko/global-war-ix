@@ -5,10 +5,16 @@ local SCENES = { -- cycle, first hour, hours, seconds
 	{"gw_cloudy_1", 5, 16, 15}, {"gw_cloudy_2", 5, 16, 15},
 	{"gw_rain_1", 5, 16, 15}, {"gw_rain_2", 5, 16, 15},
 	{"gw_storm_1", 5, 16, 15}, {"gw_storm_2", 5, 16, 15},
-	{"af3_slight_clear_4", 18, 17, 28}, {"af3_slight_cloudy", 20, 9, 12},
+	{"af3_%s_clear_4", 18, 17, 28}, {"af3_%s_cloudy", 20, 9, 12}, -- %s = how bright the player wants the nights
+}
+-- run(true) holds the clock and shows single moments; last part of each = the picture without the darker night
+local MOMENTS = {
+	{"af3_%s_clear_4", 0}, {"af3_%s_clear_4", 3}, {"af3_%s_cloudy", 0}, {"af3_%s_rain", 0}, {"af3_%s_foggy", 0},
+	{"af3_slight_cloudy", 0}, {"gw_clear_1", 20}, {"gw_storm_1", 20}, {"gw_storm_1", 12}, {"gw_storm_2", 12}, {"gw_rain_1", 12},
+	{"gw_clear_1", 12}, {"af3_%s_clear_4", 6}, {"af3_%s_clear_4", 11},
 }
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
-local dir, started, cmds = nil, 0, 0
+local dir, started, brightness = nil, 0, "slight"
 
 local function write(name, mode, text)
 	local f = io.open(dir .. name, mode)
@@ -40,18 +46,25 @@ local function prepare(s)
 		if level.name() ~= "k00_marsh" or gw_marsh_fog.fog_of_night() == 1 then break end
 		level.change_game_time(1, 0, 0)
 	end
-	level.set_weather(s[1], true)
+	s.name = string.gsub(s[1], "%%s", brightness)
+	level.set_weather(s.name, true)
 end
 
-function run()
+function run(moments)
+	if moments then
+		SCENES = {}
+		for i, m in ipairs(MOMENTS) do SCENES[i] = {m[1], m[2], 10 * 6 / 3600, 6} end
+		PRE = 9000
+	end
+	brightness = atmosfear_options.config:r_value("atmosfear_current_parameters", "opt_night_brightness") or brightness
 	dir = getFS():update_path("$logs$", "gw_film") .. "\\"
 	started = time_global()
 	pcall(function() game_object.give_game_news = function() end end)
 	-- the weather manager would change the cycle every game hour
 	level_weathers.level = setmetatable({set_weather = function() end}, {__index = level})
-	for _, c in ipairs({"g_god on", "hud_draw off", "hud_crosshair off", "hud_weapon off", "rs_fps off", "rs_fps_show off", "rs_stats off"}) do con(c) end
+	for _, c in ipairs({"g_god on", "r2_tonemap_adaptation 10", "r_developer_float_2 1", "hud_draw off", "hud_crosshair off", "hud_weapon off", "rs_fps_show off", "rs_stats off"}) do con(c) end
 	level.disable_input()
-	say("run " .. level.name())
+	say("run " .. level.name() .. " nights " .. brightness)
 	local n, stage, t0 = 0, "next", 0
 	level.add_call(function()
 		local now = time_global()
@@ -69,11 +82,14 @@ function run()
 			local s = SCENES[n]
 			cmd(string.format("rec s%02d", n))
 			con("al_time_factor " .. string.format("%.2f", s[3] * 3600 / s[4]))
-			say(string.format("scene %d %s from %02d:%02d hours %d seconds %d weather %s", n, s[1], level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
+			say(string.format("scene %d %s from %02d:%02d hours %.2f seconds %d weather %s", n, s.name, level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
 			stage, t0 = "roll", now
+		elseif moments and stage == "roll" and now - t0 > 3000 and now - t0 <= 6000 then
+			if not SCENES[n].plain then SCENES[n].plain = true con("r_developer_float_2 0") end
 		elseif stage == "roll" and now - t0 > SCENES[n][4] * 1000 then
 			say(string.format("done %d at %02d:%02d weather %s", n, level.get_time_hours(), level.get_time_minutes(), level.get_weather()))
 			cmd("stop")
+			con("r_developer_float_2 1")
 			stage = "next"
 		elseif stage == "last" and now - t0 > 2000 then
 			cmd("quit")
