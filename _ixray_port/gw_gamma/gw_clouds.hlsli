@@ -113,6 +113,13 @@ float GwHeap(float2 Place, float Base, bool Fine)
 	return (Sum - Base) * 3.4f;
 }
 
+// The palette of a blue sky is blue all over, clouds in the sun are not; warm evening light stays
+float3 GwWhiter(float3 Color, float Share)
+{
+	float Blue = saturate((Color.z - Color.x) * 3.0f / max(Color.z, 0.0001f));
+	return lerp(Color, dot(Color, float3(0.3f, 0.59f, 0.11f)) * float3(1.03f, 1.0f, 0.98f), Blue * Share);
+}
+
 struct GwCloudLook
 {
 	float3 Color; // already weighted by Cover
@@ -134,6 +141,8 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 	float Closed = smoothstep(0.65f, 0.95f, Cover);
 	float3 Lit = lerp(max(Colors.Bright, Colors.Mean * 1.3f) * lerp(1.0f, 1.18f, Shine), Colors.Mean * lerp(1.32f, 1.5f, Storm), Closed);
 	float3 Dull = lerp(lerp(Colors.Middle, Colors.Mean, 0.6f) * lerp(0.72f, 0.88f, Shine), Colors.Mean * lerp(0.74f, 0.46f, Storm), Closed);
+	Lit = GwWhiter(Lit, Shine * 0.9f);
+	Dull = GwWhiter(Dull, Shine * 0.55f);
 	Lit *= 1.0f + Shine * 0.45f * pow(Toward, 6.0f) * (1.0f - Closed);
 
 	float3 Sum = 0.0f;

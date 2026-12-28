@@ -317,7 +317,7 @@ SKY_PICTURE = """	// [GW IX] clouds that are made and drift; without gw_clouds.s
 	}
 
 	float3 Stars = 0.0f;
-	float Seen = GwStarsSeen(Sight) * (1.0f - GwDay()) * (1.0f - Clouds.Cover);
+	float Seen = GwStarsSeen(Sight) * (1.0f - GwDay()) * pow(saturate(1.0f - Clouds.Cover), 4.0f);
 	[branch]
 	if (Seen > 0.0f)
 		Stars = GwStars(Straight, Pixel, timers.x) * Seen;
