@@ -244,6 +244,8 @@ def puddles():
     patch('water.ps.hlsl', ('\tfloat4 base = s_base', '\tO = (IXRayForward)0;\n\tfloat4 base = s_base'),
           ('uniform float3 water_intensity;\n', 'uniform float3 water_intensity;\nuniform float4 rain_params;\n\n#include "gw_water_rain.hlsli"\n'),
           ('Navg).xyz);\n', WATER_DROPS),
+          ('uniform float3 water_intensity;', 'uniform float test_exp_to_shaders_3; // 2 + share of clouds, from gw_clouds.script\nuniform float3 water_intensity;'),
+          ('	float3 env = lerp(env0, env1, L_ambient.w);\n', WATER_SKY),
           ('\tfloat fog_fade = GammaToLinear(', WATER_CRESTS + '\tfloat fog_fade = GammaToLinear('))
     scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
     os.makedirs(scripts)
@@ -273,6 +275,10 @@ def puddles():
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_clouds.script'), scripts)
 
 
+WATER_SKY = '''	float3 env = lerp(env0, env1, L_ambient.w);
+	// [GW IX] no painted sunset in the water under a closed sky
+	env = lerp(env, dot(env, float3(0.3f, 0.59f, 0.11f)), 0.85f * smoothstep(0.6f, 0.8f, test_exp_to_shaders_3 - 2.0f));
+'''
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
 LIGHT_COMBINED = '''	[branch]
 	if (GwClosed() > 0.0f)
@@ -305,7 +311,7 @@ SKY_PICTURE = """	// [GW IX] clouds that are made and drift; without gw_clouds.s
 			Colors = GwMix(Colors, GwPaletteOf(s_sky1, smp_rtlinear, GwDay()), I.factor.w);
 		float3 Sun = -normalize(L_sun_dir_w.xyz);
 		float Cover = saturate(test_exp_to_shaders_3 - 2.0f), Shine = GwDay() * GwClear();
-		sky = GwClearSky(Colors, Straight);
+		sky = GwUnderClouds(GwClearSky(Colors, Straight), GwClosed());
 		sky += Colors.Bright * pow(saturate(dot(Straight, Sun)), 24.0f) * 0.22f * Shine * (1.0f - Cover);
 		Sight = sky;
 		float Grain = frac(52.9829189f * frac(dot(floor(I.hpos.xy), float2(0.06711056f, 0.00583715f))));

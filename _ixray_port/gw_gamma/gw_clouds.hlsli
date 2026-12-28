@@ -310,7 +310,7 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 		P = mul(GwTurn2, P + (GwNoise2(P * 3.0f) - 0.5f) * 0.12f);
 		Comb += GwNoise2(P * float2(2.6f, 4.1f) + 9.0f) * 0.28f + GwNoise2(P * float2(6.3f, 11.0f)) * 0.20f + GwNoise2(P * float2(17.0f, 27.0f)) * 0.14f;
 		float Veil = smoothstep(0.42f, 0.85f, Comb) * Patch * Ice * Through;
-		Out.Color += lerp(Colors.Mean, Lit, 0.8f) * Veil;
+		Out.Color += max(lerp(Colors.Mean, Lit, 0.8f), GwClearSky(Colors, Look) * 1.12f) * Veil; // never a dark spot on the blue
 		Out.Cover += Veil;
 	}
 
