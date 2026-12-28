@@ -11,7 +11,7 @@ W, H = 596, 82                                   # pixels of a 1080p screen; the
 CELL, GAP = 10, 16                               # a cell of the bar; metal between the stages
 PIECE = 170                                      # length of one stage
 X0, Y0, BH = (W - PIECE * 3 - GAP * 2) // 2, 38, 14
-COLORS = ((226, 58, 46), (112, 160, 220), (118, 190, 92))    # stage 1 health, 2 armour, 3 healing
+COLORS = ((242, 208, 62), (238, 132, 38), (222, 48, 38))      # stage 1 yellow, 2 orange, 3 red
 
 
 def card(hot):
