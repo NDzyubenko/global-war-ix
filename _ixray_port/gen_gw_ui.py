@@ -333,7 +333,7 @@ a.put(r, segments(r[2], r[3], 10, gap=2))
 # ------------------------------------------------------------------ PDA
 a = atlas('ui_actor_pda')
 r = a.get('ui_ingame2_pda_texture')
-body = glass(1536, 1080, .80, 24, True, cracks=((.93, .90, 150, 0), (.05, .09, 90, 0)), seed=5, dirt=.6)
+body = glass(1536, 1080, .80, 24, True, cracks=((.93, .90, 150, 0), (.02, .62, 90, 0)), seed=5, dirt=.6)
 a.put(r, fit(body.image(), r[2], r[3]))
 a.im.paste(BG + (0,), (0, 28, 96, 63))           # the strips behind the tabs, with all their old edges
 a.im.paste(LIGHT + (0,), (18, 231, 108, 238))

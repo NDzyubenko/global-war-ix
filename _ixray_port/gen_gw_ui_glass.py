@@ -372,7 +372,7 @@ def rounded(w, h, radius=8, fill=BG + (232,), line=LIGHT + (34,), lw=1.0, corner
     a = fill[3] / 255 * CLEAR_K
     big = radius >= 10 and min(W, H) > 300
     if big:
-        c = [(.90, .88, min(W, H) * .30, 0)] + ([(.07, .10, min(W, H) * .16, 0)] if W * H > 450000 else [])
+        c = [(.90, .88, min(W, H) * .30, 0)] + ([(.02, .60, min(W, H) * .16, 0)] if W * H > 450000 else [])
         return fit(glass(W, H, a, 11 if min(W, H) > 460 else 8, True, cracks=c).image(), w, h)
     c = [(r.choice([.06, .94]), r.choice([.1, .9]), min(W, H) * .42, 0)] if min(W, H) > 120 and r.random() < .4 else []
     t = 6 if min(W, H) > 110 else 4 if min(W, H) > 40 else 3
@@ -444,7 +444,8 @@ def lit(s, x, y, r, on, power=1.0):
     if on:
         xx, yy = grid(s.w, s.h)
         d2 = np.hypot(xx + .5 - x, yy + .5 - y)
-        s.over(LAMP, np.where(d2 > r + 1.5, np.exp(-(d2 - r - 1.5) / (r * .8)) * .38 * power, 0))
+        rim = np.minimum(np.minimum(xx, s.w - 1 - xx), np.minimum(yy, s.h - 1 - yy))
+        s.over(LAMP, np.where(d2 > r + 1.5, np.exp(-(d2 - r - 1.5) / (r * .8)) * .38 * power, 0) * np.clip(rim / max(1, r * .9), 0, 1))
 
 
 def segments(w, h, step, on=None, gap=2, u=1.0):

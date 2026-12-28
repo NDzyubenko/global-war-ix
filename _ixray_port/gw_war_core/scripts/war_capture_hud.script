@@ -72,9 +72,16 @@ function hide(smart)
 	end
 end
 
+-- the glass of the menus lets the cards through
+local function menu_shown()
+	local pda, bag = ActorMenu.get_pda_menu(), ActorMenu.get_actor_menu()
+	return pda and pda:IsShown() or bag and bag:IsShown()
+end
+
 -- the player captures a point by hand
 local function capture(smart)
 	if not option("enable_smart_capture_progress") or not smart.manual_capture then return end
+	if menu_shown() then return hide(smart) end
 	local bar = bar_of(smart.id) or new_bar(smart.id)
 	if not bar then return end
 	lamps(bar, true)
@@ -88,7 +95,7 @@ local function info(smart)
 	if not (smart.online and smart.props and sim_brain.initialized) or smart.manual_capture then return end
 	local bar = bar_of(smart.id)
 	local near = alife():actor().position:distance_to_sqr(smart.position) < sim_smart_capture.capture_dist
-	if not near or not option("enable_smart_capture_info") then
+	if not near or menu_shown() or not option("enable_smart_capture_info") then
 		if bar then hide(smart) end
 		return
 	end

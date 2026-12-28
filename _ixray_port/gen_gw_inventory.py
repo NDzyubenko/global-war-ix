@@ -212,7 +212,7 @@ cards = ''
 for num, y in CARDS + [(4, GREN[1])]:
     w, h = (CARD_W, CARD_H) if num != 4 else GREN[2:]
     cards += '<gw_card slot="%d" x="%g" y="%g" width="%g" height="%g">\n' % (num, CARD_X, y, w, h)
-    cards += static('key', (7, 6, 20, 24), text='', font='graffiti22', align='c', color='ui_1')
+    cards += static('key', (7, 6, 20, 24), text='', font='graffiti22' if num != 4 else 'letterica16', align='c', color='ui_1')
     cards += static('name', (33, 6, 140 if num != 4 else 66, 24), text='', font='graffiti22' if num != 4 else 'letterica16', color='ui_1')
     if num != 4:
         cards += static('caliber', (160, 6, 60, 24), text='', align='r')

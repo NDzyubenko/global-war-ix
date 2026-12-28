@@ -252,7 +252,7 @@ PX, PY = 1920 - 24 - WW, 930                               # the panel of the we
 hud = ['<hud_states x="0" y="0" width="1024" height="768" stretch="1" group_ammo_reserves="1">',
        ] + ['<indik_%s x="%d" y="236" width="29" height="33" stretch="1"/>' % (n, 24 + 36 * i) for i, n in enumerate(('rad', 'fire', 'psi', 'acid'))] + [
     '<back %s stretch="1"><texture>gw_hud_weapon</texture></back>' % box(PX, PY, WW, WH),
-    '<static_weapon %s show="weapon">%s</static_weapon>' % (box(PX + 14, PY + 5, WW - 28, 20), text('letterica18', GREY)),
+    '<static_weapon %s show="weapon">%s</static_weapon>' % (box(PX + 14, PY + 4, WW - 28, 20), text('letterica18', GREY)),
     '<static_fire_mode %s mode="icon" stretch="1">%s%s</static_fire_mode>' % (box(PX + WW - 14 - 96, PY + 43, 96, 32), text('letterica16', ACC, 'r'),
         ''.join('<mode_mapping text="%s" icon="gw_fire_%s"/>' % q for q in (('1', '1'), ('2', '2'), ('3', '3'), ('4', '3'), ('5', '3'), ('A', '4'), ('a', '4'), ('GL', 'gl')))),
     '''<static_ammo_adaptive %s separator="/" total_gap="4" low="0.25" empty="0">
@@ -260,7 +260,7 @@ hud = ['<hud_states x="0" y="0" width="1024" height="768" stretch="1" group_ammo
 			<total_text %s>%s</total_text>
 			<low_color r="226" g="96" b="80" a="255"/>
 			<empty_color r="226" g="96" b="80" a="255"/>
-		</static_ammo_adaptive>''' % (box(PX + 14, PY + 26, 180, 52), text('graffiti50', INK), box(60, 17, 110, 28), text('graffiti22', GREY)),
+		</static_ammo_adaptive>''' % (box(PX + 14, PY + 29, 180, 52), text('graffiti50', INK), box(60, 17, 110, 28), text('graffiti22', GREY)),
     '<static_ammo_name %s>%s</static_ammo_name>' % (box(PX + 110, PY + 24, WW - 124, 18), text('letterica16', GREY, 'r')),
     '<static_health %s>%s</static_health>' % (box(PX + 14, PY + 79, 90, 18), text('letterica16', GREY, 'l', 'gw_hud_health')),
     '<static_health_value %s>%s</static_health_value>' % (box(PX + 14 + BAR - 50, PY + 79, 50, 18), text('letterica16', INK, 'r')),
