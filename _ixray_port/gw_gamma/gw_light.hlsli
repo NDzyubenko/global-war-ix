@@ -44,29 +44,6 @@ float GwNight()
 	return smoothstep(0.002f, 0.006f, Ambient) * (1.0f - smoothstep(0.0119f, 0.019f, Ambient)) * (1.0f - smoothstep(0.4f, 0.52f, GwSkyLevel()));
 }
 
-float GwSkyGain()
-{
-	return lerp(1.0f, lerp(GW_SKY_STORM, GW_SKY_CLEAR, smoothstep(0.7f, 0.95f, GwSkyLevel())), GwDay());
-}
-
-// Storm skies are dark pictures: made brighter, their packed colours show as green and pink patches
-float3 GwSky(float3 Sky)
-{
-	float Storm = GwDay() * (1.0f - smoothstep(0.7f, 0.95f, GwSkyLevel()));
-	float3 Grey = dot(Sky, float3(0.3f, 0.59f, 0.11f)) * float3(0.96f, 1.0f, 1.05f);
-	return lerp(Sky, Grey, 0.8f * Storm) * GwSkyGain();
-}
-
-float GwShade()
-{
-	return lerp(1.0f, lerp(GW_SHADE_OVERCAST, GW_SHADE_CLEAR, GwClear()), GwDay());
-}
-
-float3 GwSunlight()
-{
-	return lerp(1.0f, float3(1.25f, 1.1f, 0.92f), GwDay() * GwClear());
-}
-
 // How much of the sky is under clouds: before the change, after it, and how much of the change is over
 float3 GwCovers()
 {
@@ -97,6 +74,35 @@ float GwClosed()
 {
 	float3 Covers = GwCovers();
 	return smoothstep(0.6f, 0.8f, lerp(Covers.x, Covers.y, Covers.z));
+}
+
+// 1 under a fair sky, 0 in a storm. The sky is as dim at dusk: that is no storm, or it flares up white after sunset
+float GwFair()
+{
+	return max(smoothstep(0.7f, 0.95f, GwSkyLevel()), test_exp_to_shaders_3 > 1.9f ? 1.0f - GwClosed() : 0.0f);
+}
+
+float GwSkyGain()
+{
+	return lerp(1.0f, lerp(GW_SKY_STORM, GW_SKY_CLEAR, GwFair()), GwDay());
+}
+
+// Storm skies are dark pictures: made brighter, their packed colours show as green and pink patches
+float3 GwSky(float3 Sky)
+{
+	float Storm = GwDay() * (1.0f - GwFair());
+	float3 Grey = dot(Sky, float3(0.3f, 0.59f, 0.11f)) * float3(0.96f, 1.0f, 1.05f);
+	return lerp(Sky, Grey, 0.8f * Storm) * GwSkyGain();
+}
+
+float GwShade()
+{
+	return lerp(1.0f, lerp(GW_SHADE_OVERCAST, GW_SHADE_CLEAR, GwClear()), GwDay());
+}
+
+float3 GwSunlight()
+{
+	return lerp(1.0f, float3(1.25f, 1.1f, 0.92f), GwDay() * GwClear());
 }
 
 // The shade takes its colour from the painted sky, and that one has a red sunset even in bad weather
