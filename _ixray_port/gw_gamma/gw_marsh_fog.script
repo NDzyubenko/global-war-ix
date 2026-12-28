@@ -1,18 +1,18 @@
 -- Global War IX: fog patches over the Marsh.
 -- The places and the particles are from "Man I Love Fog" by Sickhowl and S.e.m.i.t.o.n.e.; this script is written
 -- for IX-Ray: it looks only at the points near the camera and has no MCM settings.
--- The fog gathers in the evening, lies till the morning and is gone by day; some nights have little of it or none.
+-- The fog gathers in the evening, lies till the morning and is gone by day; some nights have less of it.
 -- Foggy weather keeps it all day, rain washes it away.
 
 local LEVEL = "k00_marsh"
 local PARTICLES = [[semitone\environmental\fog\ground_fog_3]]
-local NEAR, FAR = 62, 70 -- metres: a patch appears and goes away out of sight, the shader hides fog from 50 m on
+local NEAR, FAR = 98, 106 -- metres: a patch appears and goes away out of sight, the shader hides fog from 85 m on
 local MAX = 250 -- patches at a time
 local STEP = 1000 -- ms between checks of the patches
 local FADE, FADE_STEP = 20000, 100 -- ms: from no fog to full fog, between changes
-local CELL = 70 -- metres, side of a grid cell; not less than FAR
-local EVENING, NIGHT, MORNING, DAY = 20, 23, 7, 10 -- hours: gathers from EVENING to NIGHT, melts from MORNING to DAY
-local NIGHTS = {0, 0.5, 1, 1} -- how much fog a night can have, one of these is picked for each night
+local CELL = 106 -- metres, side of a grid cell; not less than FAR
+local EVENING, NIGHT, MORNING, DAY = 20, 22, 8, 11 -- hours: gathers from EVENING to NIGHT, melts from MORNING to DAY
+local NIGHTS = {0.5, 0.75, 1, 1} -- how much fog a night can have, one of these is picked for each night
 
 -- how thick the fog is; particle_gw_fog.ps reads it as test_exp_to_shaders_1
 local THICKNESS = "r_developer_float_1"
@@ -30,7 +30,7 @@ local function build_grid()
 	for i, p in ipairs(gw_marsh_fog_points.points) do
 		local key = cell_key(p[1], p[2])
 		grid[key] = grid[key] or {}
-		table.insert(grid[key], { id = i, pos = vector():set(p[1], p[3] + 0.1 + math.random() * 0.1, p[2]) })
+		table.insert(grid[key], { id = i, pos = vector():set(p[1], p[3] + 0.4 + math.random() * 0.4, p[2]) })
 	end
 end
 

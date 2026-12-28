@@ -1,9 +1,11 @@
 #ifndef gw_light_h_included
 #define gw_light_h_included
 // [GW IX] The look of the light: readable cool shade, white sun, bright sky, clear air, dark nights.
-#define GW_HAZE_DENSITY 0.0048f // per metre; 0 = no haze
-#define GW_HAZE_LIMIT 0.62f     // the most that the haze can cover
-#define GW_HAZE_TONE float3(1.03f, 1.02f, 0.92f) // pale and a little warm, not the blue of the sky
+#define GW_HAZE_DENSITY 0.0038f // per metre; 0 = no haze
+#define GW_HAZE_LIMIT 0.5f     // the most that the haze can cover
+#define GW_HAZE_TONE float3(0.98f, 1.02f, 0.96f) // pale, not the blue of the sky; warmer than this it turns pink at sunrise
+#define GW_HAZE_LIGHT 0.68f     // brightness of the haze against the sky behind it: near 1 far trees turn white
+#define GW_HAZE_SUN 0.15f       // how much brighter it is towards the sun
 #define GW_HAZE_GREY 0.75f      // 0 = the colour of the sky behind, 1 = only the tone above
 #define GW_SHADE_CLEAR 1.0f     // light of the shade under the sun; 1 = as it was
 #define GW_SHADE_OVERCAST 1.35f // the same under clouds
@@ -18,7 +20,10 @@
 #define GW_YELLOW 0.66f         // colour left in strong yellow and orange; 1 = as it was
 #define GW_COLOUR 0.84f         // colour left in everything else
 #define GW_GREEN 0.6f           // colour left in fresh green
-#define GW_BLUE 0.5f            // colour left in the blue of the sky and of the shade
+#define GW_BLUE 0.5f            // colour left in the blue of the shade
+#define GW_BLUE_SKY 0.72f       // the same in the bright blue of a fair sky
+#define GW_SKY_BLUE 1.3f        // how much bluer a fair sky is than it is painted; 1 = as painted
+#define GW_SKY_DEEP 0.9f       // and how much darker overhead
 #define GW_TINT_DARK float3(1.07f, 1.0f, 0.89f)   // of the shadows
 #define GW_TINT_LIGHT float3(1.015f, 1.0f, 0.96f) // of the lights
 #define GW_TOE 0.75f            // how much lighter the darkest places get; 0 = as they were, and black under trees
@@ -26,6 +31,7 @@
 #define GW_SHARP 0.6f           // small detail; 0 = off
 #define GW_CLARITY 0.22f        // larger detail: relief of ground, bark, walls; 0 = off
 #define GW_SHAFTS 0.8f         // veil of light in the air; 1 = as it was
+#define GW_SHAFTS_LOW 0.4f     // the same under a low sun, where it covers everything
 
 // from gw_clouds.script; without it both are 1 and there are no clouds of ours
 uniform float test_exp_to_shaders_3; // 2 + share of the sky under clouds + 10 * percent of it before the change
@@ -109,6 +115,22 @@ float3 GwSky(float3 Sky)
 	return lerp(Sky, Grey, 0.8f * Storm) * GwSkyGain();
 }
 
+// The blue of a fair sky. Clouds are not blue and stay as they are, the horizon stays pale
+float3 GwSkyBlue(float3 Sky, float Up)
+{
+	float Fair = GwDay() * GwClear() * (1.0f - GwClosed());
+	float Luma = dot(Sky, float3(0.3f, 0.59f, 0.11f));
+	float Blue = saturate((Sky.z - Sky.x) * 7.0f / max(Sky.z, 0.0001f)) * smoothstep(0.0f, 0.3f, Up) * Fair;
+	float3 Deep = max(0.0f, Luma + (Sky - Luma) * GW_SKY_BLUE) * lerp(1.0f, GW_SKY_DEEP, smoothstep(0.05f, 0.7f, Up));
+	return lerp(Sky, Deep, Blue);
+}
+
+// L_sun_dir_w looks from the sun to the ground
+float GwShafts()
+{
+	return lerp(1.0f, lerp(GW_SHAFTS_LOW, GW_SHAFTS, smoothstep(0.2f, 0.65f, -L_sun_dir_w.y)), GwDay());
+}
+
 float GwShade()
 {
 	return lerp(1.0f, lerp(GW_SHADE_OVERCAST, GW_SHADE_CLEAR, GwClear()), GwDay());
@@ -152,7 +174,7 @@ float GwHaze(float Distance, float Hemi)
 float3 GwHazeColor(float3 SkyThere, float3 Sun, float ToSun)
 {
 	SkyThere = lerp(SkyThere, dot(SkyThere, float3(0.3f, 0.59f, 0.11f)) * GW_HAZE_TONE, GW_HAZE_GREY * GwDay());
-	return SkyThere * (0.8f + Sun * 0.4f * pow(saturate(ToSun), 6.0f));
+	return SkyThere * (lerp(0.8f, GW_HAZE_LIGHT, GwDay()) + min(Sun, 1.0f) * GW_HAZE_SUN * pow(saturate(ToSun), 6.0f));
 }
 
 // Colours of the shade under the sun: the open sky lights it, not the sun
@@ -189,7 +211,7 @@ float3 GwGrade(float3 Color)
 	float Yellow = saturate((min(Color.x, Color.y) - Color.z) / max(Most, 0.001f));
 	float Green = saturate((Color.y - max(Color.x, Color.z)) / max(Most, 0.001f) * 6.0f);
 	float Blue = saturate((Color.z - Color.x) / max(Most, 0.001f) * 4.0f);
-	float Left = lerp(lerp(lerp(GW_COLOUR, GW_YELLOW, smoothstep(0.2f, 0.7f, Yellow)), GW_GREEN, Green), GW_BLUE, Blue);
+	float Left = lerp(lerp(lerp(GW_COLOUR, GW_YELLOW, smoothstep(0.2f, 0.7f, Yellow)), GW_GREEN, Green), lerp(GW_BLUE, GW_BLUE_SKY, smoothstep(0.4f, 0.6f, Curve) * GwClear()), Blue);
 	float3 Graded = max(0.0f, lerp(Curve.xxx, Color * (Curve / Luma), Left));
 	Graded *= lerp(GW_TINT_DARK, GW_TINT_LIGHT, smoothstep(0.03f, 0.45f, Curve));
 	float Low = exp(-Curve * 9.0f);

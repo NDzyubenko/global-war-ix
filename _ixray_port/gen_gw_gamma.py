@@ -269,9 +269,9 @@ def puddles():
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 sky = lerp(s0, s1, I.factor.w);\n', SKY_PICTURE),
-          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
+          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSkyBlue(GwSky(sky.xyz), Straight.y) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
     patch('accum_volumetric_sun.ps.hlsl', ('#include "shadow.hlsli"\n\nfloat4 sun', '#include "shadow.hlsli"\n#include "gw_light.hlsli"\n\nfloat4 sun'),
-          ('GammaToLinear(res * Ldynamic_color);', 'GammaToLinear(res * Ldynamic_color * float4(GwSunlight() * lerp(1.0f, GW_SHAFTS, GwDay()), 1.0f)); // [GW IX] a thin veil, not yellow milk'))
+          ('GammaToLinear(res * Ldynamic_color);', 'GammaToLinear(res * Ldynamic_color * float4(GwSunlight() * GwShafts(), 1.0f)); // [GW IX] a thin veil, not yellow milk'))
     # the disc and the glow of the sun and the moon are drawn over the sky
     patch('effects_sun.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    return O;\n', '    O.Color *= 1.0f - smoothstep(0.6f, 0.8f, GwCoverAt(-normalize(L_sun_dir_w.xyz))); // [GW IX] not through a closed sky\n\n    return O;\n'))

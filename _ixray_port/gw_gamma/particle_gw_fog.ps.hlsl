@@ -1,9 +1,11 @@
 #include "common.hlsli"
 // [GW IX] particle.ps for fog: as dark as the sky above it, never brighter than the plain particle
 
-#define GW_FOG_LIGHT 0.7f // how much of the sky's light the fog gives back
-#define GW_FOG_NEAR 38.0f // metres: from here the fog thins out
-#define GW_FOG_FAR 50.0f  // and here it ends, so that patches come and go unseen
+#define GW_FOG_LIGHT 0.8f // how much of the sky's light the fog gives back
+#define GW_FOG_NEAR 60.0f // metres: from here the fog thins out
+#define GW_FOG_FAR 85.0f  // and here it ends, so that patches come and go unseen
+
+#define GW_FOG_THICK 1.5f // 1 = as thick as the particle is painted; the tall grass hides thin fog
 
 uniform float test_exp_to_shaders_1; // how thick the fog is, from gw_marsh_fog.script
 
@@ -41,7 +43,7 @@ void main(v2p I, out IXRayForward O)
     result *= Contrast(saturate(spaceDepth * 1.3f), 2.0f);
 #endif
 
-    result.w *= saturate(test_exp_to_shaders_1) * (1.0f - smoothstep(GW_FOG_NEAR, GW_FOG_FAR, length(I.tctexgen)));
+    result.w = saturate(result.w * GW_FOG_THICK) * saturate(test_exp_to_shaders_1) * (1.0f - smoothstep(GW_FOG_NEAR, GW_FOG_FAR, length(I.tctexgen)));
     result.xyz *= FogLight();
     result.xyz = lerp(fog_color.xyz, result.xyz, I.fog);
     O.Color.xyz = GammaToLinear(result.xyz);
