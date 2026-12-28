@@ -297,7 +297,7 @@ def puddles():
 		
 		pos_old.xz += calc_xz_wave(dir2D_old.xz * inten_old, I.pos.w);
 ''', '''		pos_old.xyz += GwGrassWind(det.pos, pos_world, I.pos.w, H, wave_old, dir2D_old.xz);
-'''), ('    float3 Pe = mul(m_WV, pos);\n', '    float3 Pe = mul(m_WV, pos);\n    hemi *= lerp(GW_GRASS_ROOT, 1.0f, saturate(I.pos.w));\n'))
+'''), ('    float3 Pe = mul(m_WV, pos);\n', '    float3 Pe = mul(m_WV, pos);\n    hemi *= GwGrassSky(det.pos, I.pos.w);\n'))
     patch('deffer_lod.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_trees.hlsli"\n'),
           ('''	N = mul(ViewTransform, N);
 ''', '''	#if defined(USE_TREEWAVE) && defined(USE_AREF)

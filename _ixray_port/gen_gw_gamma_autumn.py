@@ -19,7 +19,7 @@ from gen_gw_gamma_textures import atlas_dds, clean_edges
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIDE = 2048
-BRIGHT = .6     # the mod is 2-3 times darker than the game: 0 = leave it so, 1 = as bright as the game's own
+BRIGHT = .85    # the mod is 2-3 times darker than the game: 0 = leave it so, 1 = as bright as the game's own
 
 # ours: theirs, saturation
 SWAP = {
@@ -81,7 +81,7 @@ def main(game, mod, layer56, out):
             luma = (a @ np.array((.3, .59, .11), np.float32))[..., None]
             a = (luma + (a - luma) * colour) * gain
         else:
-            im, gain = old, .85
+            im, gain = old, 1.05
             a = dull(np.asarray(clean_edges(im, Image).convert('RGB')).astype(np.float32)) * gain
         new = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert('RGB')
         new.putalpha(im.getchannel('A'))

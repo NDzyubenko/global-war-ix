@@ -6,7 +6,9 @@
 #define GW_GRASS_SWAY 0.2f      // every tuft on its own
 #define GW_GRASS_FLUTTER 0.1f   // quick trembling of the tips; the four together must not exceed 1: the shadows count on it
 #define GW_GRASS_UP 0.5f        // how much of the light the tufts take as the ground does (0: every card is lit as a flat wall)
-#define GW_GRASS_ROOT 0.7f      // sky light at the roots
+#define GW_GRASS_ROOT 0.62f     // sky light at the roots
+#define GW_GRASS_TIP 1.45f      // the same at the tips: light tips keep the tufts apart in the shade
+#define GW_GRASS_UNLIKE 0.4f    // how much lighter or darker one tuft is than another; 0 = all the same
 
 // Root: where the tuft stands, World: the vertex, Frac: its height as a share of the tuft's, Height: in metres
 float3 GwGrassWind(float3 Root, float3 World, float Frac, float Height, float4 Wave, float2 Wind)
@@ -27,4 +29,11 @@ float3 GwGrassWind(float3 Root, float3 World, float Frac, float Height, float4 W
 float3 GwGrassNormal(float3 N)
 {
 	return normalize(lerp(normalize(N), mul((float3x3)m_V, float3(0.0f, 1.0f, 0.0f)), GW_GRASS_UP));
+}
+
+float GwGrassSky(float3 Root, float Frac)
+{
+	float Own = frac(sin(dot(floor(Root.xz * 16.0f), float2(39.3468f, 11.135f))) * 24634.6345f);
+	float Up = saturate(Frac);
+	return lerp(GW_GRASS_ROOT, GW_GRASS_TIP, Up * sqrt(Up)) * (1.0f + GW_GRASS_UNLIKE * (Own - 0.5f));
 }

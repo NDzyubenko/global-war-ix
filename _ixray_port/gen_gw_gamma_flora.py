@@ -22,7 +22,7 @@ from gen_gw_gamma_textures import atlas_dds, clean_edges, detail_models, thm_chu
 SIZE = 1.0      # height of all the new plants at once
 PATCHES = .72   # share of the ground where the new plants grow in patches
 ALONE = .55     # share of the rest where a single one stands
-LIGHT = .9      # brightness against the old grass of the level
+LIGHT = 1.2     # brightness against the old grass of the level
 COLOUR = .6     # saturation of the new plants, 1 as in the mod: too orange beside our dry olive grass
 SPREAD = 1.4, 1.4  # the game multiplies them by r__detail_rnd_scale_min and _max, .5 and .9 by default
 STRAW = 1.13, .6    # red and blue of the dry plants against their green

@@ -1,0 +1,155 @@
+-- shows places of the level with a gun in the hands (not shipped): run_string gw_shots.run()
+-- level.txt in $logs$\gw_film_shots names a level to go to first
+-- cmd.txt in $logs$\gw_film_shots drives gwcap.exe, film.log there says what is on the screen and when
+local GUN, GUN_2 = "wpn_ak74", "wpn_akm"
+local LOOKS = {{"gw_partly_1", 13}, {"gw_clear_1", 10}, {"gw_cloudy_1", 14}, {"gw_partly_1", 18}} -- cycle, hour
+local PLACES = 5
+local dir, started
+
+local function write(name, mode, text)
+	local f = io.open(dir .. name, mode)
+	f:write(text .. "\n")
+	f:close()
+end
+local function say(text) write("film.log", "a", (time_global() - started) .. " " .. text) end
+local function con(text) get_console():execute(text) end
+local function try(what, f)
+	local ok, err = pcall(f)
+	if not ok then say("error " .. what .. ": " .. tostring(err)) end
+end
+
+local function quiet_zone()
+	for _, m in ipairs({{"surge_manager", "SurgeManager", "last_surge_time"}, {"psi_storm_manager", "PsiStormManager", "last_psi_storm_time"}}) do
+		pcall(function() _G[m[1]][m[2]][m[3]] = game.get_game_time() end)
+	end
+	db.actor.health, db.actor.power, db.actor.radiation, db.actor.bleeding = 1, 1, -1, 1
+	pcall(function() db.actor.satiety = 1 end)
+end
+
+local function look(l)
+	local minutes = (l[2] * 60 - level.get_time_hours() * 60 - level.get_time_minutes()) % 1440
+	level.change_game_time(0, math.floor(minutes / 60), minutes % 60)
+	level.set_weather(l[1], true)
+	if gw_clouds then gw_clouds.jump() end
+end
+
+local function take(section)
+	local gun
+	db.actor:iterate_inventory(function(_, item)
+		if item:section() == section and not (gun and gun:id() > item:id()) then gun = item end -- the bare new one
+	end, db.actor)
+	if gun then db.actor:make_item_active(gun) end
+	say("gun " .. section .. " " .. tostring(gun ~= nil))
+end
+local function zoom(on)
+	local key = bind_to_dik(key_bindings.kWPN_ZOOM)
+	level.enable_input() -- or the game does not hear the key
+	if on then level.press_action(key) else level.release_action(key) end
+	level.disable_input()
+end
+
+-- the place of the save, then smart terrains as far from each other as possible
+local function places()
+	local id, all = game_graph():vertex(alife():actor().m_game_vertex_id):level_id(), {}
+	local r = {{name = "start", at = vector():set(db.actor:position())}}
+	for name, smart in pairs(SIMBOARD.smarts_by_names) do
+		if game_graph():vertex(smart.m_game_vertex_id):level_id() == id then
+			table.insert(all, {name = name, at = vector():set(level.vertex_position(smart.m_level_vertex_id))})
+		end
+	end
+	table.sort(all, function(a, b) return a.name < b.name end)
+	while #r <= PLACES and #all > 0 do
+		local best, far = 1, -1
+		for i, p in ipairs(all) do
+			local near = 1e9
+			for _, q in ipairs(r) do near = math.min(near, p.at:distance_to_sqr(q.at)) end
+			if near > far then best, far = i, near end
+		end
+		table.insert(r, table.remove(all, best))
+	end
+	return r
+end
+
+local function wanted_level()
+	local f = io.open(dir .. "level.txt", "r")
+	if not f then return end
+	local name = f:read("*l")
+	f:close()
+	return name and name:match("[%w_]+")
+end
+
+-- the other level is loaded anew, with nothing left of run() in the old one
+function on_game_start()
+	dir = getFS():update_path("$logs$", "gw_film_shots") .. "\\"
+	local jumped = io.open(dir .. "jumped.txt", "r")
+	if not jumped then return end
+	jumped:close()
+	RegisterScriptCallback("actor_on_first_update", function()
+		local at = time_global()
+		level.add_call(function() return time_global() - at > 6000 end, function() run() end)
+	end)
+end
+
+function run()
+	dir = getFS():update_path("$logs$", "gw_film_shots") .. "\\"
+	started = time_global()
+	local to = wanted_level()
+	if to and to ~= level.name() then
+		say("jump from " .. level.name() .. " to " .. to)
+		con("g_god on")
+		write("jumped.txt", "w", to)
+		con("jump_to_level " .. to)
+		return
+	end
+	pcall(function() game_object.give_game_news = function() end end)
+	-- the weather manager would change the cycle every game hour
+	level_weathers.level = setmetatable({set_weather = function() end}, {__index = level})
+	for _, c in ipairs({"g_god on", "al_time_factor 1", "hud_draw off", "hud_crosshair off", "hud_weapon on", "rs_stats off", "rs_fps_show off"}) do con(c) end
+	level.disable_input()
+	say("run " .. level.name())
+	for _, s in ipairs({GUN, GUN_2}) do
+		try("create " .. s, function() 
+			local a = db.actor
+			alife():create(s, a:position(), a:level_vertex_id(), a:game_vertex_id(), 0)
+		end)
+	end
+
+	local steps = {{4000, "load", function() look(LOOKS[1]) end}, {2500, "gun", function() take(GUN) end}}
+	local first = vector():set(device().cam_dir):getH()
+	for i, p in ipairs(places()) do
+		local l = LOOKS[(i - 1) % #LOOKS + 1]
+		for k = 0, i == 1 and 3 or 2 do
+			table.insert(steps, {k == 0 and 5000 or 2500, string.format("%s %s %02d look %d", p.name, l[1], l[2], k), function()
+				if k == 0 then
+					look(l)
+					db.actor:set_actor_position(vector():set(p.at.x, p.at.y + 0.1, p.at.z))
+				end
+				db.actor:set_actor_direction(-(first + k * (i == 1 and math.pi / 2 or 2 * math.pi / 3)))
+			end})
+		end
+	end
+	for _, s in ipairs({GUN, GUN_2}) do
+		table.insert(steps, {3000, "hold " .. s, function() take(s) end})
+		table.insert(steps, {2500, "aim " .. s, function() zoom(true) end})
+		table.insert(steps, {1500, "lower " .. s, function() zoom(false) end})
+	end
+	write("cmd.txt", "w", "rec shots")
+	local n, t0, frames = 0, -1e9, 0
+	level.add_call(function()
+		local now = time_global()
+		quiet_zone()
+		frames = frames + 1
+		if n > 0 and now - t0 <= steps[n][1] then return false end
+		if n > 0 then say(string.format("done %s, %d frames per second", steps[n][2], frames * 1000 / (now - t0))) end
+		n, t0, frames = n + 1, now, 0
+		if not steps[n] then
+			say("end")
+			write("cmd.txt", "w", "quit")
+			con("quit")
+			return true
+		end
+		say("step " .. steps[n][2])
+		try(steps[n][2], steps[n][3])
+		return false
+	end, function() end)
+end

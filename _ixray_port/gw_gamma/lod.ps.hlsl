@@ -6,7 +6,7 @@ float3 GwAutumn(float3 Color)
 {
 	float Luma = dot(Color, float3(0.3f, 0.59f, 0.11f));
 	float Green = saturate((Color.y - Color.x) / max(Color.y, 0.004f) * 4.0f);
-	return lerp(Luma, Color, 0.5f) * lerp(1.0f, float3(1.02f, 0.86f, 0.74f), Green) * 0.85f;
+	return lerp(Luma, Color, 0.5f) * lerp(1.0f, float3(1.02f, 0.86f, 0.74f), Green) * 0.95f;
 }
 
 void sample_Textures(inout float4 D, inout float4 H, float2 tc1, float2 tc0, float4 af)
