@@ -241,7 +241,7 @@ def puddles():
           (old_mask, PUDDLE_PBR))
     patch('combine_1.ps.hlsl', *water)
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_water_rain.hlsli'), out)
-    patch('water.ps.hlsl',
+    patch('water.ps.hlsl', ('\tfloat4 base = s_base', '\tO = (IXRayForward)0;\n\tfloat4 base = s_base'),
           ('uniform float3 water_intensity;\n', 'uniform float3 water_intensity;\nuniform float4 rain_params;\n\n#include "gw_water_rain.hlsli"\n'),
           ('Navg).xyz);\n', WATER_DROPS),
           ('\tfloat fog_fade = GammaToLinear(', WATER_CRESTS + '\tfloat fog_fade = GammaToLinear('))
@@ -289,12 +289,13 @@ WATER_DROPS = '''Navg).xyz);
 		Nw = normalize(Nw - float3(Drops.Slope.x, 0.0f, Drops.Slope.y));
 	}
 '''
-WATER_CRESTS = '''	final *= GwRippleShade(Drops, I.v2point);
+WATER_CRESTS = '''	float2 Ripple = GwRippleShade(Drops, I.v2point);
+	final = final * Ripple.x + color * Ripple.y;
 	// a film of water over sand and boards does not splash
 #ifdef USE_SOFT_WATER
 	Drops.Spray *= smoothstep(0.01f, 0.06f, waterDepth);
 #endif
-	final = lerp(final, color * 1.2f, Drops.Spray);
+	final = lerp(final, color, Drops.Spray);
 	alpha = max(alpha, Drops.Spray);
 
 '''

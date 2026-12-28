@@ -3,9 +3,10 @@
 // [GW IX] Rain on open water. A drop hits: a crown of spray opens, a thin jet jumps up and falls back, tight ripples run
 // out and die within a hand's breadth. The spray stands upright: the shader draws it over the water that it hides.
 #define GW_DROPS 1.0f          // share of the places that a downpour hits; 0 = none
-#define GW_SPRAY 0.9f          // how white the spray is
-#define GW_SPRAY_HEIGHT 0.055f // metres, the tallest jets
+#define GW_SPRAY 0.7f          // how white the spray is
+#define GW_SPRAY_HEIGHT 0.050f // metres, the tallest jets
 #define GW_RIPPLE 0.5f         // steepness of the ripples
+#define GW_RIPPLE_LIGHT 0.16f  // how much sky the raised side of a ripple catches
 #define GW_ROUGH 0.10f         // how much a downpour roughens the whole water
 
 float2 GwDropCell(float2 P)
@@ -41,24 +42,27 @@ void GwDrop(float2 Cell, float2 P, float Size, float Life, float Seed, float Rai
 		return;
 
 	float Time = frac(Clock) * Life;
-	float Big = lerp(0.45f, 1.0f, Kind.y * Kind.y);
-	float2 To = P - (Cell + 0.15f + 0.7f * Place) * Size;
+	float Big = lerp(0.35f, 1.0f, Kind.y * Kind.y);
+	float2 Spot = 0.26f + 0.48f * Place;
+	float2 To = P - (Cell + Spot) * Size;
+	float2 Edge = min(Spot, 1.0f - Spot);
+	float Room = min(Edge.x, Edge.y) * Size; // ripples die inside their own cell, its border would cut them
 
 	// ripples: a short train of waves behind a front that slows down
 	float Distance = length(To);
-	float Wave = 0.011f + 0.007f * Big;
-	float Front = 0.012f + 0.30f * Time * (1.0f - 0.45f * Time / Life);
+	float Wave = 0.015f + 0.009f * Big;
+	float Front = 0.012f + 0.26f * Time * (1.0f - 0.4f * Time / Life);
 	float Behind = (Front - Distance) / Wave;
-	float Train = smoothstep(-0.6f, 0.3f, Behind) * exp(-max(Behind, 0.0f) * 0.75f);
+	float Train = smoothstep(-0.6f, 0.3f, Behind) * exp(-max(Behind, 0.0f) * 0.9f);
 	float Calm = 1.0f - Time / Life;
-	float Fine = 1.0f - smoothstep(0.25f, 0.6f, max(Pixel.x, Pixel.y) / Wave);
-	Out.Slope += To / max(Distance, 0.001f) * cos(Behind * 6.2832f) * Train * Calm * Calm * Fine * Big;
+	float Fine = 1.0f - smoothstep(0.35f, 1.0f, max(Pixel.x, Pixel.y) / Wave);
+	Out.Slope += To / max(Distance, 0.001f) * cos(Behind * 6.2832f) * Train * Calm * Fine * lerp(0.6f, 1.0f, Big) * (1.0f - smoothstep(Room * 0.6f, Room, Distance));
 
 	// spray: X across the view, Y up
 	float Y = dot(To, Away) * Rise;
-	float X = dot(To, float2(-Away.y, Away.x)) - Y * (Place.x - 0.5f) * 0.7f; // no two lean alike
+	float X = dot(To, float2(-Away.y, Away.x)) - Y * (Place.x - 0.5f) * 0.22f; // no two lean alike
 	float Dot = Pixel.x;
-	if (Y < -Dot || Y > GW_SPRAY_HEIGHT * 1.3f)
+	if (Y < -0.015f || Y > GW_SPRAY_HEIGHT * 1.3f)
 		return;
 	float Foot = smoothstep(-Dot, Dot * 0.5f, Y);
 
@@ -73,17 +77,21 @@ void GwDrop(float2 Cell, float2 P, float Size, float Life, float Seed, float Rai
 		Crown *= 1.0f - smoothstep(Tall * 0.6f, Tall + Dot, Y);
 	}
 
-	// the jet: up and down again, with a bead that comes off its top
+	// the jet: up and down again, with a bead that may come off its top
 	float Jump = (Time - 0.05f) / 0.24f;
 	float Jet = 0.0f;
-	if (Jump > 0.0f && Jump < 1.0f)
+	if (Jump > 0.0f && Jump < 1.0f && Place.y > 0.4f) // weak drops only open a crown
 	{
 		float Top = GW_SPRAY_HEIGHT * Big * 4.0f * Jump * (1.0f - Jump);
-		Jet = GwStroke(X, lerp(0.0022f, 0.0036f, Place.y) * (1.2f - 0.7f * saturate(Y / max(Top, 0.001f))), Dot) * (1.0f - smoothstep(Top * 0.75f, Top + Dot, Y));
-		float2 Bead = float2(X, Y - Top * 1.12f);
-		Jet = max(Jet, GwStroke(length(Bead), 0.0038f, Dot) * saturate(Jump * 4.0f));
+		Jet = GwStroke(X, lerp(0.0012f, 0.0028f, Place.y) * (1.2f - 0.7f * saturate(Y / max(Top, 0.001f))), Dot) * (1.0f - smoothstep(Top * 0.75f, Top + Dot, Y));
+		float2 Bead = float2(X, Y - Top * lerp(0.9f, 1.35f, Kind.x / max(Rain, 0.001f)));
+		Jet = max(Jet, GwStroke(length(Bead), 0.0026f, Dot) * saturate(Jump * 4.0f));
 	}
-	Out.Spray = max(Out.Spray, saturate(max(Crown * 0.8f, Jet)) * Foot);
+	// the water swells around the foot, so that the jet grows out of it instead of standing on it
+	float Swell = (Place.y > 0.4f) * saturate(1.0f - abs(Jump - 0.5f) * 2.0f) * 0.45f * exp(-Distance * Distance / (0.00012f * Big + Dot * Dot));
+	Jet *= lerp(0.45f, 1.0f, saturate(Y / (GW_SPRAY_HEIGHT * Big))) * Foot;
+	// far spray is a haze of light, not a row of bright dots
+	Out.Spray = max(Out.Spray, saturate(max(max(Crown * 0.7f * Foot, Jet), Swell)) * lerp(0.35f, 1.0f, saturate(0.0045f / Dot)));
 }
 
 void GwDropLayer(float2 P, float2 Turn, float Size, float Life, float Seed, float Rain, float2 Away, float Rise, float2 PixelX, float2 PixelY, inout GwRain Out)
@@ -148,9 +156,10 @@ GwRain GwWaterRain(float2 P, float3 Look, float2 PixelX, float2 PixelY, float Ra
 	return Out;
 }
 
-// The near and the far sides of a ripple mirror different parts of the sky
-float GwRippleShade(GwRain Rain, float3 Look)
+// x = what the ripples leave of the water's own light, y = the sky they catch
+float2 GwRippleShade(GwRain Rain, float3 Look)
 {
-	return 1.0f + clamp(dot(Rain.Slope, normalize(Look.xz + 0.0001f)) * 3.0f, -0.6f, 1.2f);
+	float Tilt = dot(Rain.Slope, normalize(Look.xz + 0.0001f)) * 3.0f;
+	return float2(1.0f + clamp(Tilt, -0.6f, 0.6f), saturate(Tilt - 0.25f) * GW_RIPPLE_LIGHT);
 }
 #endif
