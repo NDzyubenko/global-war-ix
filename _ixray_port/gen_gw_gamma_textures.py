@@ -3,7 +3,7 @@
 # usage: python gen_gw_gamma_textures.py <dir with the unpacked mods> <game dir> [--out <ixr_addons dir>] [--max 2048]
 #   53_gw_ixrtr     "IXRTR" by diolator (the Anomaly version): walls, metal, wood, props
 #   54_gw_vehicles  "Vehicle Textures Redux"
-#   55_gw_terrain   "Terrain Textures Redone": ground details with relief (parallax)
+#   55_gw_terrain   "Terrain Textures Redone": ground details with relief (parallax), autumn colours for all maps
 #   56_gw_flora     "Grass and Trees" by PanceRide: bark, branches, reeds, ivy, grass (needs Pillow; the tufts
 #                   are rebuilt too, their wind is layer 62 of gen_gw_gamma.py)
 #   57_gw_skies     "Weather Expansion": sharper versions of the skies the game already has
@@ -256,7 +256,8 @@ class Layer:
 
 def take(layer, files, src, dst=None, match=None, colour=None, relief=None):
     """one texture of a mod with its bump and description, under the game's name `dst`.
-    match: None = as it is, 'light' = as bright as the game's own, 'colour' = also the same mean colour
+    match: None = as it is, 'light' = as bright as the game's own, 'colour' = also the same mean colour,
+    (r, g, b) = this mean colour
     colour: the finished picture, if somebody else has made it; relief: the size limit of the bump"""
     dst = dst or src
     dds, bump_name = files[src + '.dds'], None
@@ -281,11 +282,11 @@ def take(layer, files, src, dst=None, match=None, colour=None, relief=None):
     relief = min(relief or ARGS.max, ARGS.max)
     try:
         t = None if colour else Dds(dds)
-        old = Dds(GAME[dst + '.dds']).mean() if match else None
+        old = match if isinstance(match, tuple) else Dds(GAME[dst + '.dds']).mean() if match else None
         new = t.mean() if old else None
         if new and min(new) > 0:
             light = sum(x * y for x, y in zip(old, (.3, .59, .11))) / sum(x * y for x, y in zip(new, (.3, .59, .11)))
-            k = [x / y for x, y in zip(old, new)] if match == 'colour' else [light] * 3
+            k = [x / y for x, y in zip(old, new)] if match != 'light' else [light] * 3
             t.gain([min(4, max(.5, x)) for x in k])
         data = colour or t.shrink(ARGS.max).data()
         bumps = []
@@ -353,8 +354,10 @@ def vehicles():
     layer.report()
 
 
-GROUND = {'grass': 'ground_grass_01', 'asphalt': 'ground_asphalt_01', 'earth': 'ground_earth_01',
-          'yantar': 'ground_mud_01', 'plates': 'detail_grnd_plates'}
+# the mean colour is that of ours, or the one given here: dry ground, to go with the yellow grass of layer 56
+GROUND = {'grass': ('ground_grass_03', (108, 105, 80)), 'asphalt': ('ground_asphalt_01', 'colour'),
+          'earth': ('ground_earth_01', (120, 111, 96)), 'yantar': ('ground_mud_01', 'colour'),
+          'plates': ('detail_grnd_plates', 'colour')}
 
 
 def terrain():
@@ -373,10 +376,10 @@ def terrain():
     d = 'textures\\detail\\'
     # a detail texture is multiplied by the colour of the ground, grey 128 = no change. Anomaly's shaders expect
     # them two or three times darker, so the mean colour comes from ours
-    for ours, theirs in GROUND.items():
+    for ours, (theirs, colour) in GROUND.items():
         ours = d + 'detail_grnd_' + ours
         if ours + '.dds' in GAME and d + theirs + '.dds' in files:
-            take(layer, {k: v for k, v in files.items() if not k.endswith('.thm')}, d + theirs, ours, 'colour')
+            take(layer, {k: v for k, v in files.items() if not k.endswith('.thm')}, d + theirs, ours, colour)
     more = textures_of('detail', 'detail_grnd_cracked_bump#.dds') or {}
     for n in ('cracked', 'sand'):
         n = d + 'detail_grnd_' + n
@@ -389,7 +392,14 @@ def terrain():
     line = '#include "common.hlsli"\n'
     if t.count(line) != 1 or 'USE_TERRAIN_PARALLAX' not in t:
         die('deffer_impl.ps.hlsl has changed')
-    layer.put(rel, t.replace(line, '// [GW IX] relief of the ground, works with "steep parallax" in the options\n#define USE_TERRAIN_PARALLAX\n\n' + line).encode('cp1251'))
+    base = '    M.Color = s_base.Sample(smp_base, I.tcdh.xy);\n'
+    if t.count(base) != 1:
+        die('deffer_impl.ps.hlsl has changed')
+    t = t.replace(line, '// [GW IX] relief of the ground, works with "steep parallax" in the options\n#define USE_TERRAIN_PARALLAX\n\n' +
+                  line + '#include "gw_ground.hlsli"\n')
+    layer.put(rel, t.replace(base, base + '    M.Color.xyz = GwGroundColor(M.Color.xyz); // [GW IX]\n').encode('cp1251'))
+    with open(os.path.join(HERE, 'gw_gamma', 'gw_ground.hlsli'), 'rb') as f:
+        layer.put('shaders\\d3d11\\gw_ground.hlsli', f.read())
     layer.report()
 
 
