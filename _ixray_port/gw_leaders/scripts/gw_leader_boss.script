@@ -205,7 +205,8 @@ local function show(now)
 	end
 	if not bar then return end
 	local pda, bag = ActorMenu.get_pda_menu(), ActorMenu.get_actor_menu()
-	local on = npc ~= nil and level.indicators_shown() and not (pda and pda:IsShown() or bag and bag:IsShown())
+	-- not indicators_shown(): that one is off while the player aims through a scope
+	local on = npc ~= nil and level.is_ui_shown() and not (level.main_input_receiver() or pda and pda:IsShown() or bag and bag:IsShown())
 	if on then bar:draw(npc, e) end
 	if bar.on ~= on then
 		bar.on = on
