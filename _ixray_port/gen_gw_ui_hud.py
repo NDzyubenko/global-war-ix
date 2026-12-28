@@ -139,6 +139,8 @@ def card(hot):
         q = [(v[0] * Z, v[1] * Z) for v in ((x + 3, 30), (x + 12, 30), (x + 15, 33), (x + 15, 61), (x + 12, 64), (x + 3, 64), (x, 61), (x, 33))]
         ImageDraw.Draw(m).polygon(q, fill=255)
         metal(s, m, random.Random(x), 56, Z)
+    if hot:
+        halo(s, 15 * Z, 35 * Z, (W - 15) * Z, 59 * Z, .5, 12 * Z)
     rivets(s, [(v * Z, 47 * Z) for v in (7.5, W - 8.5)], 3 * Z)
     return over(s.image(), (CB[0], CB[1], track(CB[2], CB[3], 10)))
 
@@ -166,11 +168,12 @@ inside = (xx >= box_[0]) & (xx < box_[2]) & (yy >= box_[1]) & (yy < box_[3])
 s_.over((168, 206, 198), inside * np.clip(1 - (yy - box_[1]) / (box_[3] - box_[1]), 0, 1) ** 1.6 * .24)
 s_.over((150, 200, 190), inside * (yy < box_[1] + 1.5) * .7)
 s_.over((0, 0, 0), inside * (yy >= box_[3] - 2) * .7)
-lamps(s_, box_[0], box_[1] + 2, box_[2], box_[3] - 2, 1., 112 * u, 7 * u)
+lamps(s_, box_[0], box_[1] + 2, box_[2], box_[3] - 2, 1., 120 * u, 9 * u)
 for x in (0, MW + 1):
     m = Image.new('L', (s_.w, s_.h), 0)
     ImageDraw.Draw(m).polygon([(v[0] * u, v[1] * u) for v in ((x + 5, 0), (x + 22, 0), (x + 27, 5), (x + 27, 73), (x + 22, 77), (x + 5, 77), (x, 73), (x, 5))], fill=255)
     metal(s_, m, random.Random(x), 56, u)
+halo(s_, box_[0], box_[1], box_[2], box_[3], .6, 17 * u)
 rivets(s_, [(v * u, 39 * u) for v in (13.5, MW + 14.5)], 4 * u)
 parts['gw_menu_line'] = s_.image()
 for s_, c in zip('ehtd', (LIGHT + (200,), GOLD + (255,), GOLD + (255,), LIGHT + (70,))):    # the arrow of a drop-down list

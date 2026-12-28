@@ -118,7 +118,7 @@ def pane_at(x, y, w, h, alpha=.60, **kv):
 
 def key_lamp(x, y):                              # the number of a slot, lit
     p = [round(v) for v in (x * 1.875, y * 1.40625, (x + 20) * 1.875, (y + 24) * 1.40625)]
-    top = glass(p[2] - p[0], p[3] - p[1], .5, 3, lamp=.75, sides='l', dirt=.3, seed=x)
+    top = glass(p[2] - p[0], p[3] - p[1], .5, 3, lamp=1., sides='l', dirt=.3, seed=x)
     a.im.alpha_composite(top.image(), tuple(p[:2]))
 
 
@@ -151,7 +151,7 @@ x0, y0 = pane_at(370, 481, 274, 183, .66, t=9, seed=12, cracks=((.93, .9, 95, 0)
 condition(a.im, x0, y0, 1.875, 1.40625, bars=True)
 for i, on in (('gw_inv_cell', 0), ('gw_inv_cell_light', 1)):
     r = a.get(i)
-    a.put(r, glass(r[2], r[3], .4, 4, seed=7, dirt=.4, lamp=on, lift=.2 * on).image())
+    a.put(r, glass(r[2], r[3], .4, 4, seed=7, dirt=.4, lamp=.7 * on, lift=.2 * on).image())
 
 # the window of a new game: the same places, flat plates
 a = atlas('new_game/ui_new_game_main')

@@ -49,8 +49,10 @@ class Sheet:
         self.over(a[..., :3], a[..., 3] / 255)
 
     def light(self, g):
-        """light of the lamps: 0..1 and more in the middle"""
-        self.over(np.stack([np.full_like(g, 255), 182 + 60 * np.clip(g - .75, 0, 1), 56 + 150 * np.clip(g - .75, 0, 1)], -1), np.clip(g, 0, 1))
+        """light of a lamp: 0..1, white-hot near 1.4"""
+        t = np.clip(g, 0, 1.4)
+        stops = ((0, .12, .4, .8, 1.15, 1.4), (214, 232, 250, 255, 255, 255), (128, 150, 186, 218, 240, 250), (24, 30, 46, 84, 164, 216))
+        self.over(np.stack([np.interp(t, stops[0], c) for c in stops[1:]], -1), np.clip(g, 0, 1) ** .85)
 
     def image(self):
         a = np.concatenate([self.c, self.a[..., None] * 255], -1)
@@ -74,6 +76,63 @@ def fit(im, w, h):
 def grid(w, h):
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     return xx, yy
+
+
+def cloud(w, h, size, r, octaves=4, stretch=1.0):
+    """soft noise 0..1 with spots of about this size; stretch: taller than wide"""
+    g = np.random.default_rng(r.randint(0, 1 << 30))
+    out, k, total = np.zeros((h, w), np.float32), 1.0, 0
+    for _ in range(octaves):
+        a, b = max(2, math.ceil(h / (size * stretch)) + 2), max(2, math.ceil(w / size) + 2)
+        out += k * np.asarray(Image.fromarray(g.random((a, b)).astype(np.float32)).resize((w, h), Image.BICUBIC))
+        total += k
+        k, size = k * .55, max(1.5, size / 2.1)
+    return np.clip((out / total - .5) * 2.1 + .5, 0, 1)
+
+
+def smooth(x, a, b):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def scratches(w, h, r, n, u=1.0, longest=150):
+    """0..1: thin scratches in bundles, as if something was dragged over it"""
+    im = Image.new('L', (w * 2, h * 2), 0)
+    d = ImageDraw.Draw(im)
+    for _ in range(n):
+        x, y, an = r.uniform(0, w), r.uniform(0, h), r.gauss(-.6, .55)
+        for _ in range(r.choice([1, 1, 2, 3, 5, 8])):
+            L, a = r.uniform(.12, 1) ** 2 * longest * u, an + r.uniform(-.08, .08)
+            q, bend, al = [(x + r.gauss(0, 9 * u), y + r.gauss(0, 7 * u))], r.uniform(-.05, .05), r.uniform(28, 150)
+            for i in range(7):
+                q.append((q[-1][0] + math.cos(a) * L / 7, q[-1][1] + math.sin(a) * L / 7))
+                a += bend
+            for i in range(7):                   # it starts and ends lightly
+                d.line([v * 2 for v in q[i] + q[i + 1]], fill=int(al * math.sin((i + .7) / 7.4 * math.pi)), width=1 if r.random() < .8 else 2)
+    return np.asarray(im.resize((w, h), Image.BOX)).astype(np.float32) / 255
+
+
+def wear(s, r, u=1.0, k=1.0, e=None):
+    """years in the Zone: rubbed dull places, dried stains, streaks, dirt in the corners, scratches"""
+    w, h = s.w, s.h
+    big = min(1.0, min(w, h) / (150 * u))
+    rim = np.exp(-np.clip(e, 0, None) / (60 * u))
+    low, fine = cloud(w, h, 170 * u, r), cloud(w, h, 9 * u, r, 3)
+    s.over((118, 128, 120), smooth(low, .38, .85) * (.55 + .45 * fine) * .17 * k)                      # rubbed dull
+    photo = piece(DUST, w, h, r, 1.3 * u)
+    photo = np.clip((photo - photo.mean()) / (photo.std() + 1) * .5 + .35, 0, 1)                      # a real dirty screen
+    spot = smooth(cloud(w, h, 150 * u, r, 5) + rim * .10, .62, .86)
+    s.over((150, 158, 142), np.clip(spot * (.25 + photo * .5 + (fine - .5) * .7), 0, 1) * .30 * k * (.4 + .6 * big))    # dried stains
+    s.over((150, 158, 148), photo ** 2 * .13 * k)
+    run = smooth(cloud(w, h, 15 * u, r, 3, 26), .56, .86) * smooth(cloud(w, h, 210 * u, r, 2), .35, .75)
+    s.over((132, 138, 122), run * .11 * k)                                                           # streaks of rain
+    s.over((9, 9, 6), smooth(cloud(w, h, 15 * u, r, 3, 20), .60, .9) * .18 * k)
+    g = rim * 1.0 + cloud(w, h, 42 * u, r, 5) * .62
+    s.over((13, 12, 8), smooth(g, .74, 1.12) * .72 * k)                                               # dirt grown in from the frame
+    s.over((86, 78, 56), smooth(g, .66, .9) * (1 - smooth(g, .9, 1.15)) * smooth(fine, .4, .8) * .28 * k)
+    n = max(1, round(w * h / (15000 * u * u)))
+    s.over((188, 198, 188), scratches(w, h, r, n, u) * .70 * k)
+    s.over((0, 0, 0), scratches(w, h, r, max(1, n // 2), u, 90) * .5 * k)
 
 
 def metal(s, mask, r, base=METAL, u=1.0, plain=False):
@@ -100,6 +159,16 @@ def metal(s, mask, r, base=METAL, u=1.0, plain=False):
     s.over((112, 118, 115), edge(n, 0) * .3)
     s.over((0, 0, 0), edge(0, -n) * .8)
     s.over((0, 0, 0), edge(-n, 0) * .6)
+    if plain or min(w, h) < 24:
+        return
+    # age: rust, soot, paint rubbed off at the edges, scratches
+    soft = np.asarray(mask.filter(ImageFilter.GaussianBlur(2.2 * u))).astype(np.float32) / 255
+    near = np.clip((1 - soft) * 2.2, 0, 1)
+    grain, spots = cloud(w, h, 5 * u, r, 2), cloud(w, h, 34 * u, r, 4)
+    s.over((0, 0, 0), m * smooth(cloud(w, h, 60 * u, r, 4), .5, .85) * .38)
+    s.over((58, 42, 29), m * smooth(spots + near * .12, .62, .92) * (.2 + .8 * grain) * .62)
+    s.over((140, 140, 132), m * near * smooth(cloud(w, h, 13 * u, r, 3), .56, .84) * .45)
+    s.over((150, 152, 146), m * scratches(w, h, r, max(2, round((w + h) / (70 * u))), u, 26) * .75)
 
 
 def rivets(s, points, r):
@@ -115,7 +184,7 @@ def rivets(s, points, r):
     s.pic(im.resize((s.w, s.h), Image.BOX))
 
 
-def crack(s, cx, cy, R, r, rays=10, hole=0, u=1.0, power=1.0):
+def crack(s, cx, cy, R, r, rays=8, hole=0, u=1.0, power=1.0):
     """a web of cracks around a point; hole: a piece of the glass is missing"""
     S = 2
     im = Image.new('RGBA', (s.w * S, s.h * S), (190, 202, 194, 0))
@@ -128,8 +197,8 @@ def crack(s, cx, cy, R, r, rays=10, hole=0, u=1.0, power=1.0):
         d.line([a[0] * S, a[1] * S, b[0] * S, b[1] * S], fill=(196, 208, 200, al), width=w)
     out = []
     for i in range(rays):
-        an = (i + r.uniform(-.35, .35)) / rays * math.tau
-        L = R * r.choice([.35, .5, .7, 1, 1.15])
+        an = (i + r.uniform(-.48, .48)) / rays * math.tau
+        L = R * r.choice([.14, .22, .3, .5, .75, 1.15])
         k = max(4, int(L / (12 * u)))
         x, y, p = cx, cy, []
         for j in range(k + 1):
@@ -145,7 +214,7 @@ def crack(s, cx, cy, R, r, rays=10, hole=0, u=1.0, power=1.0):
     for i in range(rays):
         A, B = out[i], out[(i + 1) % rays]
         for j in range(1, min(len(A), len(B), 7)):
-            if r.random() < .62 / (1 + .12 * j):
+            if r.random() < .40 / (1 + .5 * j):
                 m = ((A[j][0] + B[j][0]) / 2 + r.uniform(-3, 3) * u, (A[j][1] + B[j][1]) / 2 + r.uniform(-3, 3) * u)
                 ln(A[j], m, 125 - 12 * j)
                 ln(m, B[j], 125 - 12 * j)
@@ -166,19 +235,34 @@ def crack(s, cx, cy, R, r, rays=10, hole=0, u=1.0, power=1.0):
 
 
 def lamps(s, x0, y0, x1, y1, power=1.0, reach=70.0, core=5.0, sides='lr'):
-    """a lit strip at the ends of a box, its light goes inwards"""
+    """a bulb behind the metal at the ends of a box: a white-hot spot, its light spreads, dies away and shows the dust"""
     xx, yy = grid(s.w, s.h)
-    h = y1 - y0
-    v = np.abs(yy + .5 - (y0 + y1) / 2) - h / 2
-    vert = np.where(v < 0, 1, np.exp(-np.clip(v, 0, None) / 2.5))
-    reach = min(reach, (x1 - x0) * (.5 if len(sides) > 1 else .9))
-    core = min(core, reach * .3)
+    h, mid = y1 - y0, (y0 + y1) / 2
+    reach = min(max(reach, h * .9), (x1 - x0) * (.62 if len(sides) > 1 else 1.1))
+    lit = s.c.mean(-1) / 255 * s.a                # what is light on the glass catches the light
+    dust = np.clip(.80 + (lit - lit.mean()) * 2.4, .5, 1.5)
+    dy = yy + .5 - mid
+    out = np.clip(np.abs(dy) - h / 2, 0, None)
     g = np.zeros_like(xx)
     for side in sides:
         d = xx + .5 - x0 if side == 'l' else x1 - xx - .5
-        t = np.clip((d - core) / max(1, reach - core), 0, 1)
-        g += np.where(d < 0, 0, np.where(d < core, 1.45, np.exp(-t * 4.6) * (1 - t) * .9)) * np.where(d < core, v < -1, vert)
-    s.light(g * power)
+        t = np.clip(d / reach, 0, 1)
+        fan = np.exp(-(dy / (h * (.30 + .42 * t))) ** 2)
+        far = (1 / (1 + (t * 4.2) ** 2) - .054) / .946 * (1 - t) ** .6
+        hot = np.exp(-(np.clip(d, 0, None) / max(2.2, core * 1.15)) ** 2 - (dy / (h * .27)) ** 2)
+        g = np.maximum(g, np.where(d < 0, 0, far * fan * dust * .84 + hot * .95))
+    s.light(g * power * np.exp(-out / 2.5))
+
+
+def halo(s, x0, y0, x1, y1, power, size, sides='lr'):
+    """the same light on the metal around the bulb"""
+    xx, yy = grid(s.w, s.h)
+    g = np.zeros_like(xx)
+    for side in sides:
+        d = np.hypot(xx + .5 - (x0 if side == 'l' else x1), (yy + .5 - (y0 + y1) / 2) * .62)
+        g = np.maximum(g, np.exp(-(d / size) ** 1.25))
+    rim = np.minimum(np.minimum(xx, s.w - 1 - xx), np.minimum(yy, s.h - 1 - yy))
+    s.over((255, 176, 62), np.clip(g - .06, 0, 1) * power * np.clip(rim / (size * .5), 0, 1))
 
 
 def lines(s, y0, y1, period, x0=0, x1=None, alpha=.27):
@@ -205,6 +289,8 @@ def pane(w, h, alpha, r, u=1.0, plain=False, period=7, dirt=.8, frame=0):
     xx, yy = grid(w, h)
     e = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy)) - frame
     s.over((96, 112, 104), np.clip(1 - yy / (h * .5 + 1), 0, 1) ** 1.5 * .10)
+    if min(w, h) > 26:
+        wear(s, r, u, min(1.0, dirt ** 1.8 * 1.05), e)
     s.over((112, 124, 116), np.clip(piece(DUST, w, h, r, 1.6 * u) - 34, 0, 120) / 255 * .42)
     s.over((4, 6, 5), piece(DIRT, w, h, r, 1.1 * u) / 255 * np.clip(1.15 - e / (90 * u), .3, 1) * dirt * .75)
     s.over((0, 0, 0), np.clip(1 - e / (34 * u), 0, 1) ** 1.6 * .42)
@@ -252,6 +338,8 @@ def glass(w, h, alpha=.6, t=5, big=False, u=1.0, cracks=(), lamp=0, sides='lr', 
         keep = np.asarray(c.resize((w, h), Image.BOX)).astype(np.float32) / 255
     s.a *= keep
     metal(s, m, r, base, u)
+    if lamp:
+        halo(s, x0, y0, x1, y1, .5 * lamp, max(6 * u, min(24 * u, (y1 - y0) * .42)), sides)
     s.a *= keep
     if big:
         rivets(s, [(x, y) for x in (t * 1.6, w - t * 1.6) for y in (t * 1.35, h - t * 1.25)], max(2.2 * u, t * .32))
