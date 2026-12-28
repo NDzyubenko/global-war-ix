@@ -244,7 +244,7 @@ def puddles():
     patch('water.ps.hlsl', ('\tfloat4 base = s_base', '\tO = (IXRayForward)0;\n\tfloat4 base = s_base'),
           ('uniform float3 water_intensity;\n', 'uniform float3 water_intensity;\nuniform float4 rain_params;\n\n#include "gw_water_rain.hlsli"\n'),
           ('Navg).xyz);\n', WATER_DROPS),
-          ('uniform float3 water_intensity;', 'uniform float test_exp_to_shaders_3; // 2 + share of clouds, from gw_clouds.script\nuniform float3 water_intensity;'),
+          ('uniform float3 water_intensity;', 'uniform float test_exp_to_shaders_3, test_exp_to_shaders_4; // share of clouds, from gw_clouds.script\nuniform float3 water_intensity;'),
           ('	float3 env = lerp(env0, env1, L_ambient.w);\n', WATER_SKY),
           ('\tfloat fog_fade = GammaToLinear(', WATER_CRESTS + '\tfloat fog_fade = GammaToLinear('))
     scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
@@ -262,14 +262,14 @@ def puddles():
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    // Apply after exposure so dark', '    Color = GwDither(GwGrade(Color), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
-    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\nuniform float test_exp_to_shaders_4; // 2 + their darkness\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
+    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 sky = lerp(s0, s1, I.factor.w);\n', SKY_PICTURE),
           ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
     # the disc and the glow of the sun and the moon are drawn over the sky
     patch('effects_sun.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
-          ('    return O;\n', '    O.Color *= 1.0f - GwClosed(); // [GW IX] not through a closed sky\n\n    return O;\n'))
+          ('    return O;\n', '    O.Color *= 1.0f - smoothstep(0.6f, 0.8f, GwCoverAt(-normalize(L_sun_dir_w.xyz))); // [GW IX] not through a closed sky\n\n    return O;\n'))
     scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
     os.makedirs(scripts)
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_clouds.script'), scripts)
@@ -277,7 +277,9 @@ def puddles():
 
 WATER_SKY = '''	float3 env = lerp(env0, env1, L_ambient.w);
 	// [GW IX] no painted sunset in the water under a closed sky
-	env = lerp(env, dot(env, float3(0.3f, 0.59f, 0.11f)), 0.85f * smoothstep(0.6f, 0.8f, test_exp_to_shaders_3 - 2.0f));
+	float2 Packed = float2(test_exp_to_shaders_3, test_exp_to_shaders_4) - 2.0f, Tens = floor(Packed * 0.1f); // GwCovers in gw_light.hlsli
+	float Closed = smoothstep(0.6f, 0.8f, lerp(Tens.x * 0.01f, Packed.x - Tens.x * 10.0f, Tens.y * 0.001f));
+	env = lerp(env, dot(env, float3(0.3f, 0.59f, 0.11f)), 0.85f * Closed);
 '''
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
 LIGHT_COMBINED = '''	[branch]
@@ -310,12 +312,12 @@ SKY_PICTURE = """	// [GW IX] clouds that are made and drift; without gw_clouds.s
 		if (I.factor.w > 0.002f)
 			Colors = GwMix(Colors, GwPaletteOf(s_sky1, smp_rtlinear, GwDay()), I.factor.w);
 		float3 Sun = -normalize(L_sun_dir_w.xyz);
-		float Cover = saturate(test_exp_to_shaders_3 - 2.0f), Shine = GwDay() * GwClear();
-		sky = GwUnderClouds(GwClearSky(Colors, Straight), GwClosed());
+		float Cover = GwCoverAt(Straight), Shine = GwDay() * GwClear();
+		sky = GwUnderClouds(GwClearSky(Colors, Straight), smoothstep(0.6f, 0.8f, Cover));
 		sky += Colors.Bright * pow(saturate(dot(Straight, Sun)), 24.0f) * 0.22f * Shine * (1.0f - Cover);
 		Sight = sky;
 		float Grain = frac(52.9829189f * frac(dot(floor(I.hpos.xy), float2(0.06711056f, 0.00583715f))));
-		Clouds = GwClouds(Colors, Straight, Sun, Cover, saturate(test_exp_to_shaders_4 - 2.0f), Shine, Grain, Pixel, timers.x);
+		Clouds = GwClouds(Colors, Straight, Sun, Cover, GwDarkClouds(), Shine, Grain, Pixel, timers.x);
 		sky = sky * (1.0f - Clouds.Cover) + Clouds.Color;
 	}
 	else

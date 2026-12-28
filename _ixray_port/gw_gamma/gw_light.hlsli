@@ -13,7 +13,10 @@
 #define GW_REED_DAY 0.8f        // the same later
 #define GW_GRADE 1.0f           // 0 = the colours as they were
 
-uniform float test_exp_to_shaders_3; // 2 + share of clouds, from gw_clouds.script
+// from gw_clouds.script; without it both are 1 and there are no clouds of ours
+uniform float test_exp_to_shaders_3; // 2 + share of the sky under clouds + 10 * percent of it before the change
+uniform float test_exp_to_shaders_4; // 2 + darkness of the clouds + 10 * thousandths of the change that are over
+#define GW_FRONT float2(0.86f, 0.51f) // new weather comes from here, against GW_WIND in gw_clouds.hlsli
 
 // L_lumscale.w is the player's own r2_sun_lumscale_sky: the weather is judged without it
 float GwSkyLevel()
@@ -64,10 +67,36 @@ float3 GwSunlight()
 	return lerp(1.0f, float3(1.25f, 1.1f, 0.92f), GwDay() * GwClear());
 }
 
-// 0 = open sky, 1 = closed; gw_clouds.script sends it, without the script the sky is never closed
+// How much of the sky is under clouds: before the change, after it, and how much of the change is over
+float3 GwCovers()
+{
+	float Tens = floor((test_exp_to_shaders_3 - 2.0f) * 0.1f);
+	return float3(Tens * 0.01f, test_exp_to_shaders_3 - 2.0f - Tens * 10.0f, floor((test_exp_to_shaders_4 - 2.0f) * 0.1f) * 0.001f);
+}
+
+// The same where one looks: new weather moves over the sky from one side to the other
+float GwCoverAt(float3 Look)
+{
+	float3 Covers = GwCovers();
+	float Up = max(Look.y, 0.0f);
+	float2 Place = Look.xz * (sqrt(2025.0f * Up * Up + 90.0f) - 45.0f * Up); // GwReach in gw_clouds.hlsli
+	// its edge is not straight
+	float Ragged = sin(dot(Place, float2(0.9f, -1.4f)) + 1.7f * sin(Place.x * 0.7f + 2.0f)) + 0.6f * sin(dot(Place, float2(-1.9f, -2.3f)) + 1.3f * sin(Place.y * 1.6f));
+	float Along = dot(Place, GW_FRONT) + Ragged * 0.9f, Front = lerp(14.0f, -14.0f, Covers.z);
+	return saturate(lerp(Covers.x, Covers.y, smoothstep(-3.4f, 3.4f, Along - Front)));
+}
+
+float GwDarkClouds()
+{
+	float Dark = test_exp_to_shaders_4 - 2.0f;
+	return saturate(Dark - floor(Dark * 0.1f) * 10.0f);
+}
+
+// 0 = open sky, 1 = closed; without the script the sky is never closed
 float GwClosed()
 {
-	return smoothstep(0.6f, 0.8f, test_exp_to_shaders_3 - 2.0f);
+	float3 Covers = GwCovers();
+	return smoothstep(0.6f, 0.8f, lerp(Covers.x, Covers.y, Covers.z));
 }
 
 // The shade takes its colour from the painted sky, and that one has a red sunset even in bad weather

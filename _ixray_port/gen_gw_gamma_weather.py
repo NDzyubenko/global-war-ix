@@ -56,6 +56,7 @@ CYCLES = {
                                         19: 'expedition_storm/19-00-storm'}),
 }
 DAY = 6 * 60, 19 * 60 + 59
+DUSK = {'20:00:00': .8, '20:30:00': .52, '21:00:00': .43, '21:30:00': .39}  # the brightest sky
 
 
 def die(text):
@@ -218,7 +219,7 @@ def main(mods, out):
     jobs = {}
     for cycle, (base, skies) in CYCLES.items():
         secs = sections(base)
-        sun = {t: (float(s['sun_altitude']), float(s['sun_longitude'])) for t, s in secs.items()}
+        sun = {t: float(s['sun_altitude']) for t, s in secs.items()}
         if len(secs) < 24:
             die('%s has only %d hours' % (base, len(secs)))
         for time, s in secs.items():
@@ -227,15 +228,11 @@ def main(mods, out):
                 continue
             hour = max(h for h in skies if h * 60 <= minute)
             sky = skies[hour]
-            # where our sun is at the first hour of this sky; the sky and the sun stand still until the next one
-            altitude, longitude = sun['%02d:00:00' % hour if hour > 6 else '07:00:00']
-            azimuth, elevation, angle = 180 - altitude, -longitude, 0
+            # the painted sun is turned to where ours is at the first hour of this sky; ours goes on along its way
+            altitude = sun['%02d:00:00' % hour if hour > 6 else '07:00:00']
+            azimuth, angle = 180 - altitude, 0
             if sky in SUN:
                 angle = round((azimuth - SUN[sky][0]) % 360, 1)
-                if SUN[sky][1]:
-                    elevation = max(SUN[sky][1], .75 * elevation)
-                    s['sun_altitude'] = '%f' % (180 - azimuth)
-                    s['sun_longitude'] = '%f' % -elevation
             key = sky, angle
             if key not in jobs:
                 jobs[key] = '%02d' % len(jobs)
@@ -247,6 +244,13 @@ def main(mods, out):
                 without_sunset(s)
         write_cycle(os.path.join(cfg, cycle + '.ltx'), secs)
     # the days of the original cycles, one file for all kinds of nights
+    # after sunset the painted skies stay as bright as by day and then go out at once
+    for cycle in ('clear', 'partly'):
+        secs = sections('af3_day_' + cycle)
+        for time, most in DUSK.items():
+            if time in secs:
+                secs[time]['sky_color'] = ', '.join('%f' % min(float(x), most) for x in secs[time]['sky_color'].split(','))
+        write_cycle(os.path.join(cfg, 'af3_day_%s.ltx' % cycle), secs)
     for cycle, most in (('cloudy', .11), ('foggy', .18), ('rain', .11), ('storm', .11)):
         secs = sections('af3_day_' + cycle)
         for s in secs.values():

@@ -20,9 +20,11 @@ local WATER = {
 }
 -- run("sky"): the same clock, looking up
 local SKY = {
-	{"gw_clear_1", 13, 0, -0.35}, {"af3_%s_clear_4", 9, 0, -0.35}, {"gw_cloudy_1", 19.75, 0, -0.2}, {"af3_%s_cloudy", 19.25, 0, -0.2},
-	{"af3_%s_foggy", 7, 0, -0.2}, {"gw_clear_1", 7.5, 0, 0}, {"af3_%s_clear_4", 10.5, 0, 0}, {"af3_%s_clear_4", 18.25, 0, 0},
-	{"af3_%s_clear_4", 23, 0, 0}, {"af3_%s_clear_4", 5, 0, 0},
+	{"gw_clear_2", 16.75, 0, -0.2, hours = 5.5, seconds = 30, changes = {[19] = "af3_%s_clear_4", [21] = "af3_%s_partly_4"}},
+	{"gw_clear_1", 11.75, 0, -0.35, hours = 1.75, seconds = 20, yaw = -1.92, changes = {[12] = "gw_rain_1"}},
+	{"gw_rain_1", 13.75, 0, -0.35, hours = 1.5, seconds = 15, yaw = -1.92, changes = {[14] = "gw_clear_1"}},
+	{"af3_%s_clear_4", 4.75, 0, -0.2, hours = 3.5, seconds = 20, yaw = 2.7, changes = {[6] = "gw_clear_1"}},
+	{"gw_cloudy_1", 19.5, 0, -0.1}, {"af3_%s_foggy", 7, 0, -0.1}, {"af3_%s_clear_4", 9, 0, -0.35},
 }
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
 local dir, started, brightness = nil, 0, "slight"
@@ -59,8 +61,8 @@ local function stand(forward, down)
 	db.actor:set_actor_direction(-heading)
 end
 -- set_actor_direction has no pitch: look at a point below the horizon, a little to the left, where the water is open
-local function look_down(down)
-	db.actor:actor_look_at_point(vector():set(device().cam_pos):add(vector():setHP(heading + 0.45, -down):mul(10)))
+local function look_down(down, yaw)
+	db.actor:actor_look_at_point(vector():set(device().cam_pos):add(vector():setHP(heading + (yaw or 0.45), -down):mul(10)))
 end
 
 local function prepare(s)
@@ -80,7 +82,7 @@ end
 function run(moments)
 	if moments then
 		SCENES = {}
-		for i, m in ipairs(moments == "water" and WATER or moments == "sky" and SKY or MOMENTS) do SCENES[i] = {m[1], m[2], 10 * 6 / 3600, 6, m[3], m[4]} end
+		for i, m in ipairs(moments == "water" and WATER or moments == "sky" and SKY or MOMENTS) do SCENES[i] = {m[1], m[2], m.hours or 10 * 6 / 3600, m.seconds or 6, m[3], m[4], yaw = m.yaw, changes = m.changes} end
 		PRE = 9000
 	end
 	brightness = atmosfear_options.config:r_value("atmosfear_current_parameters", "opt_night_brightness") or brightness
@@ -103,7 +105,12 @@ function run(moments)
 		local now = time_global()
 		quiet_zone()
 		frames = frames + 1
-		if stage == "pre" and (SCENES[n][6] or 0) ~= 0 then look_down(SCENES[n][6]) end
+		if stage == "pre" and (SCENES[n][6] or 0) ~= 0 then look_down(SCENES[n][6], SCENES[n].yaw) end
+		local other = stage == "roll" and SCENES[n].changes and SCENES[n].changes[level.get_time_hours()]
+		if other then -- as the weather manager does it, on the hour
+			other = string.gsub(other, "%%s", brightness)
+			if level.get_weather() ~= other then level.set_weather(other, false) end
+		end
 		if stage == "next" then
 			n = n + 1
 			if not SCENES[n] then
