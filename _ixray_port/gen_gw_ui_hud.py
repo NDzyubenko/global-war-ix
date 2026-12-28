@@ -158,9 +158,10 @@ shade = Image.new('RGBA', (8, 252), (6, 8, 9, 0))
 shade.putalpha(fade.resize((8, 252)))
 parts['gw_load_shade'] = shade
 parts['gw_load_bar'] = solid(GOLD + (255,))
-MW, MH, ROW = 480, 700, 66                       # the panel of the main menu and a line of it
+MW, MH, ROW = 480, 554, 66                       # the panel of the main menu and a line of it, as drawn
+MENU = .7                                        # and how much of that size it takes on the screen
 u = 1.25
-parts['gw_menu_panel'] = glass(round(MW * u), round(MH * u), .42, 13, True, u, ((.17, .10, 95, 0), (.76, .90, 215, 40)), seed=23, dirt=1., base=36).image()
+parts['gw_menu_panel'] = glass(round(MW * u), round(MH * u), .42, 13, True, u, ((.17, .10, 95, 0), (.90, .955, 170, 26)), seed=23, dirt=1., base=36).image()
 s_ = Sheet(round((MW + 28) * u), round(78 * u))  # the chosen line: it lies over the text, so its middle is almost clear
 xx, yy = grid(s_.w, s_.h)
 box_ = [round(v * u) for v in (27, 9, MW + 1, 69)]
@@ -346,7 +347,13 @@ write('ui/ui_smart_capture_info.xml', '''<?xml version="1.0" encoding="windows-1
 
 # ---- main menu: shade at the right, the name, a plain list
 s = source('ui/ui_mm_main_16.xml')
-MX, MY = 1250, 196                               # the panel, in pixels of the screen
+MX, MY = 1394, 336                               # the panel, in pixels of the screen
+
+
+def menu_box(x, y, w, h):
+    return box(x * MENU, y * MENU, w * MENU, h * MENU)
+
+
 s = once(s, r'<auto_static x="100" y="0" width="819" height="768" stretch="1">.*?</auto_static>', """<auto_static x="470" y="0" width="554" height="768" stretch="1">
 			<texture>gw_menu_shade</texture>
 		</auto_static>
@@ -355,7 +362,7 @@ s = once(s, r'<auto_static x="100" y="0" width="819" height="768" stretch="1">.*
 		</auto_static>
 		<auto_static %s stretch="1">
 			<texture>gw_menu_panel</texture>
-		</auto_static>""" % (box(MX - 60, 104, MW + 120, 70), text('graffiti50', INK, 'c', 'GLOBAL WAR'), box(MX, MY, MW, MH)))
+		</auto_static>""" % (box(MX - 60, MY - 62, MW * MENU + 120, 50), text('graffiti32', INK, 'c', 'GLOBAL WAR'), box(MX, MY, MW * MENU, MH * MENU)))
 s = once(s, r'<shniaga_wnd .*?</shniaga_wnd>', """<shniaga_wnd %s>
 		<buttons_region %s always_show_scroll="0"/>
 		<shniaga %s stretch="1">
@@ -365,9 +372,10 @@ s = once(s, r'<shniaga_wnd .*?</shniaga_wnd>', """<shniaga_wnd %s>
 			</magnifire>
 			<speed>120</speed>
 		</shniaga>
-	</shniaga_wnd>""" % (box(MX - 14, MY + 52, MW + 28, ROW * 8), box(27, 0, MW - 26, ROW * 8), box(0, -9, MW + 28, 78), box(27, 6, MW - 26, ROW)))
-s = once(s, r'<button h="24"/>', '<button h="%.2f"/>' % (ROW / KY))
-s = re.sub(r'(<menu_(?!sound|network)\w+) btn_height="\d+" font="\w+"(?: a="255" r="255" g="255" b="255")?', r'\1 btn_height="%.2f" font="graffiti32" a="255" r="226" g="230" b="222"' % (ROW / KY), s)
+	</shniaga_wnd>""" % (box(MX - 14 * MENU, MY + 46 * MENU, (MW + 28) * MENU, ROW * 7.2 * MENU), menu_box(27, 0, MW - 26, ROW * 7.2),
+                              menu_box(0, -9, MW + 28, 78), menu_box(27, 6, MW - 26, ROW)))
+s = once(s, r'<button h="24"/>', '<button h="%.2f"/>' % (ROW * MENU / KY))
+s = re.sub(r'(<menu_(?!sound|network)\w+) btn_height="\d+" font="\w+"(?: a="255" r="255" g="255" b="255")?', r'\1 btn_height="%.2f" font="graffiti22" a="255" r="226" g="230" b="222"' % (ROW * MENU / KY), s)
 s = once(s, r'<static_version .*?</static_version>', '''<static_version x="24" y="738" width="400" height="16">
 		%s
 	</static_version>''' % text('letterica16', GREY))
