@@ -1,0 +1,85 @@
+-- Global War IX, for tests only: the save "test_guns" gives every gun moved from GAMMA, with sights and modules.
+-- Other saves are left alone. Not for the release: delete the layer 59_gw_weather_test.
+local SAVE = "test_guns"
+local GUNS = [[
+wpn_abakan wpn_aek971 wpn_ak101 wpn_ak103 wpn_ak104 wpn_ak105 wpn_ak12 wpn_ak74 wpn_ak74m wpn_akm wpn_ak74u
+wpn_aug_a3 wpn_fal wpn_g36 wpn_g36_nimble wpn_groza wpn_l85 wpn_m4 wpn_m4_tac wpn_scar wpn_sig550 wpn_sig552
+wpn_val wpn_aps wpn_beretta wpn_colt1911 wpn_fn57 wpn_fnx45 wpn_glock wpn_gsh18 wpn_hpsa wpn_pb wpn_pm
+wpn_sig220 wpn_tt33 wpn_usp wpn_walther wpn_mr153 wpn_saiga wpn_saiga12s_isg wpn_toz34 wpn_toz34_obrez
+wpn_dvl10 wpn_gauss wpn_sks wpn_sks_pso wpn_sr25 wpn_svd wpn_svd_nimble wpn_vintorez wpn_vintorez_m1 wpn_pkm
+wpn_pkp wpn_rpk wpn_rpk74 wpn_rpg7 wpn_bizon wpn_kriss_vector wpn_mp5 wpn_p90 wpn_ak74u_snag wpn_groza_nimble
+wpn_sig550_luckygun wpn_pkm_zulus wpn_pm_actor
+]]
+local ADDONS = {
+	[5] = [[1p78 1pn93-1 ekp okp kobra ac10632 acog aimpoint eot pn23]],
+	[3] = [[pso1m21 pso1m2 1pn93-4 wpn_addon_scope wpn_addon_scope_susat
+		sil_tgp-a sil_556 sil_45 sil_pbs4 sil_762_nato wpn_addon_silencer wpn_addon_grenade_launcher]],
+	[2] = [[sil_tgp-v sil_hexagon sil_57 sil_p90 sil_6p9 sil_aps sil_pbs1 wpn_addon_grenade_launcher_m203
+		wpn_addon_grenade_launcher_gp34 wpn_addon_grenade_launcher_ag36 wpn_addon_grenade_launcher_l123a2]],
+}
+local MODULES = 5	-- of each kind
+local PORTION = 5	-- items at a time, so that the game does not stop
+local LIMIT = 10000	-- kg
+
+local fresh, queue = false, {}
+
+local function add(ini, sec, count)
+	if not ini:section_exist(sec) then return log1("! [test_guns] no section " .. sec) end
+	for _ = 1, count do queue[#queue + 1] = sec end
+end
+
+local function fill()
+	local ini = system_ini()
+	for sec in GUNS:gmatch("%S+") do add(ini, sec, 1) end
+	for count, list in pairs(ADDONS) do
+		for sec in list:gmatch("%S+") do add(ini, sec, count) end
+	end
+	ini:section_for_each(function(sec)
+		if sec:find("^gw_mod_") and ini:line_exist(sec, "gw_mod_slot") then add(ini, sec, MODULES) end
+	end)
+end
+
+local function daylight()
+	local hour = level.get_time_hours()
+	if hour >= 9 and hour < 17 then return end
+	level.change_game_time(0, (36 - hour) % 24, 0)
+	surge_manager.SurgeManager.last_surge_time = game.get_game_time()
+	psi_storm_manager.PsiStormManager.last_psi_storm_time = game.get_game_time()
+end
+
+local done, all = 0, 0
+local function give()
+	local a, sim = db.actor, alife()
+	for _ = 1, math.min(PORTION, all - done) do
+		done = done + 1
+		sim:create(queue[done], a:position(), a:level_vertex_id(), a:game_vertex_id(), 0)
+	end
+	if done < all then return false end
+	log1("[test_guns] given " .. done)
+	news_manager.send_tip(a, "Выданы пушки, прицелы и модули: " .. done .. " шт.", nil, nil, 10000)
+	return true
+end
+
+local function first_update()
+	local state = alife_storage_manager.get_state()
+	if not (fresh or state.gw_test_guns) then return end
+	db.actor:set_actor_max_weight(LIMIT)
+	db.actor:set_actor_max_walk_weight(LIMIT)
+	if state.gw_test_guns then return end
+	state.gw_test_guns = true
+	local ok, err = pcall(daylight)
+	if not ok then log1("! [test_guns] daylight: " .. tostring(err)) end
+	fill()
+	all = #queue
+	CreateTimeEvent("gw_test_guns", "give", 1, give)
+end
+
+function on_game_start()
+	-- the engine names the save only here
+	local read = war_saves.read_and_decode
+	war_saves.read_and_decode = function(fname)
+		fresh = fname:lower():gsub("/", "\\"):match("([^\\]+)%.%w+$") == SAVE
+		return read(fname)
+	end
+	RegisterScriptCallback("actor_on_first_update", first_update)
+end
