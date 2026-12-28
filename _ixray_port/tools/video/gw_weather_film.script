@@ -20,9 +20,8 @@ local WATER = {
 }
 -- run("sky"): the same clock, looking up
 local SKY = {
-	{"af3_%s_clear_4", 0, 0, -0.55}, {"af3_%s_clear_4", 3, 0, -0.55}, {"af3_%s_partly_6", 1, 0, -0.55}, {"af3_%s_cloudy", 0, 0, -0.45},
-	{"gw_clear_1", 13, 0, -0.35}, {"gw_clear_2", 11, 0, -0.35}, {"gw_partly_1", 9, 0, -0.35}, {"gw_storm_1", 12, 0, -0.35},
-	{"af3_%s_clear_4", 21, 0, -0.35},
+	{"gw_storm_1", 12, 0, -0.35}, {"gw_storm_2", 15, 2, -0.35}, {"gw_rain_1", 10, 0, -0.35}, {"gw_cloudy_1", 13, 0, -0.35},
+	{"gw_cloudy_2", 17, 2, -0.35}, {"af3_%s_cloudy", 0, 0, -0.45}, {"af3_%s_partly_6", 1, 0, -0.55}, {"gw_clear_1", 13, 0, -0.35},
 }
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
 local dir, started, brightness = nil, 0, "slight"

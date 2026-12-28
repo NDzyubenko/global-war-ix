@@ -8,6 +8,8 @@
 #define GW_CLOUD_THICK 0.42f  // thickness of the layer, in its heights above the ground
 #define GW_CLOUD_SIZE 0.62f   // more = smaller clouds
 #define GW_CLOUD_STEPS 16     // slices through the layer overhead, twice as many at the horizon; fewer = faster and coarser
+#define GW_STORM_SIZE 0.72f   // the same for the rolls of a closed sky
+#define GW_STORM_DEEP 0.45f   // how far they hang down
 #define GW_CIRRUS 0.28f       // thin high clouds of fair weather
 
 float GwHash2(float2 P)
@@ -120,6 +122,33 @@ float3 GwWhiter(float3 Color, float Share)
 	return lerp(Color, dot(Color, float3(0.3f, 0.59f, 0.11f)) * float3(1.03f, 1.0f, 0.98f), Blue * Share);
 }
 
+// Rounder than GwNoise2: slopes instead of heights in the corners, about -0.7..0.7
+float GwSwell(float2 P)
+{
+	float2 Cell = floor(P), F = P - Cell;
+	float2 S = F * F * F * (F * (F * 6.0f - 15.0f) + 10.0f);
+	float4 Turn = 6.2832f * float4(GwHash2(Cell), GwHash2(Cell + float2(1.0f, 0.0f)), GwHash2(Cell + float2(0.0f, 1.0f)), GwHash2(Cell + 1.0f));
+	float4 Slope = cos(Turn) * float4(F.x, F.x - 1.0f, F.x, F.x - 1.0f) + sin(Turn) * float4(F.y, F.y, F.y - 1.0f, F.y - 1.0f);
+	return lerp(lerp(Slope.x, Slope.y, S.x), lerp(Slope.z, Slope.w, S.x), S.y);
+}
+
+// How far the closed layer hangs down over the place, 0..1: round heavy rolls with narrow gaps between them
+float GwBelly(float2 Place, bool Fine)
+{
+	float2 P = Place * GW_STORM_SIZE;
+	P += float2(GwSwell(P * 0.6f + 3.0f), GwSwell(P * 0.6f + 31.0f)) * 0.9f;
+	float Wide = GwSwell(P * 0.45f + 9.0f);
+	float A = GwSwell(P);
+	P = mul(GwTurn2, P) * 2.13f + 5.7f;
+	float B = GwSwell(P), C = 0.0f;
+	if (Fine)
+	{
+		P = mul(GwTurn2, P) * 2.21f + 1.9f;
+		C = GwSwell(P);
+	}
+	return saturate(0.12f + Wide * 0.55f + sqrt(A * A + 0.01f) * 1.05f + sqrt(B * B + 0.006f) * 0.55f + C * 0.16f);
+}
+
 struct GwCloudLook
 {
 	float3 Color; // already weighted by Cover
@@ -138,7 +167,7 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 	float Toward = saturate(dot(Look, Sun));
 
 	// under a closed sky all light comes from everywhere
-	float Closed = smoothstep(0.65f, 0.95f, Cover);
+	float Closed = smoothstep(0.66f, 0.80f, Cover);
 	float3 Lit = lerp(max(Colors.Bright, Colors.Mean * 1.3f) * lerp(1.0f, 1.18f, Shine), Colors.Mean * lerp(1.32f, 1.5f, Storm), Closed);
 	float3 Dull = lerp(lerp(Colors.Middle, Colors.Mean, 0.6f) * lerp(0.72f, 0.88f, Shine), Colors.Mean * lerp(0.74f, 0.46f, Storm), Closed);
 	Lit = GwWhiter(Lit, Shine * 0.9f);
@@ -157,8 +186,47 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 	// curls smaller than a slice would come out as stripes
 	float Smooth = 1.0f - smoothstep(0.5f, 1.3f, Step * 12.0f);
 	float Coarse = (1.0f - smoothstep(0.15f, 0.5f, Pixel * Near * 8.0f)) * (1.0f - smoothstep(0.6f, 1.8f, Step * 28.7f));
+	[branch]
+	if (Closed > 0.0f)
+	{
+		int Slices = (int)lerp(26.0f, 18.0f, smoothstep(0.1f, 0.6f, Look.y));
+		float Low = GwReach(Look.y, 1.0f - GW_STORM_DEEP), Slice = (Near - Low) / Slices;
+		float Clear = 1.0f;
+		float2 Side = float2(0.8f, 0.6f) * 0.16f;
+		float2 Curly = 1.0f - smoothstep(0.5f, 1.6f, Slice * float2(10.0f, 24.0f));
+		[loop]
+		for (int k = 0; k < Slices + 2 && Clear > 0.03f; ++k)
+		{
+			float2 Place = Look.xz * (Low + Slice * (k + Grain)) + Drift;
+			float High = (k + Grain) / Slices;
+			float Belly = GwBelly(Place, true);
+			float Deep = High - 1.0f + Belly;
+			[branch]
+			if (Deep > -0.2f)
+			{
+				float3 P = float3(Place, High * GW_STORM_DEEP - Time * 0.003f) * 4.3f;
+				float Curl = GwNoise(P) * 0.6f;
+				P = mul(GwTurn, P) * 2.3f;
+				Curl += lerp(0.5f, GwNoise(P), Curly.x) * 0.34f;
+				P = mul(GwTurn, P) * 2.4f;
+				Curl += lerp(0.5f, GwNoise(P), Curly.y) * 0.24f - 0.59f;
+				float Thick = saturate((Deep + Curl * 0.55f) * 2.6f);
+				[branch]
+				if (Thick > 0.0f)
+				{
+					float Slope = Belly - GwBelly(Place + Side, false);
+					float Light = lerp(-0.12f, -0.3f, Storm) + 1.35f * saturate(High) + Slope * 1.3f + Curl * 0.75f;
+					float Stop = 1.0f - exp(-Thick * 30.0f / Slices);
+					Sum += lerp(Dull, Lit, saturate(Light)) * Stop * Clear;
+					Clear *= 1.0f - Stop;
+				}
+			}
+		}
+		Sum = (Sum + lerp(Dull, Lit, 0.9f) * Clear) * Closed;
+		Through = 1.0f - Closed;
+	}
 	[loop]
-	for (int i = 0; i < Steps; ++i)
+	for (int i = 0; i < Steps && Through > 0.03f; ++i)
 	{
 		float Way = Near + Step * (i + Grain);
 		float High = (i + Grain) / Steps;
@@ -214,8 +282,11 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 		Out.Cover += Veil;
 	}
 
+	// under the far edge of a storm it is lighter
+	Out.Color *= 1.0f + 0.30f * Closed * exp(-Look.y * 9.0f);
+
 	// far clouds drown in the air
-	float Clean = exp(-max(Near - 2.0f, 0.0f) * lerp(0.13f, 0.20f, Closed));
+	float Clean = exp(-max(Near - 2.0f, 0.0f) * lerp(0.13f, 0.27f, Closed));
 	Out.Color *= Clean;
 	Out.Cover *= Clean;
 	return Out;
