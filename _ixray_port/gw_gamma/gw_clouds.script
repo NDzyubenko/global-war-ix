@@ -1,0 +1,58 @@
+-- Global War IX: tells the sky shader (gw_clouds.hlsli) how many clouds the weather has.
+-- r_developer_float_3 = 2 + share of the sky under clouds, r_developer_float_4 = 2 + how dark they are.
+-- Without this script both stay at 1 and the shader shows the painted sky.
+local LOOKS = { -- part of the weather's name, fewest and most clouds, darkness; the first match counts
+	{"thunder", 1.00, 1.00, 1.0}, {"storm", 1.00, 1.00, 1.0}, {"rain", 0.90, 0.98, 0.4}, {"foggy", 0.80, 0.95, 0.1},
+	{"cloudy", 0.74, 0.92, 0.1}, {"partly", 0.32, 0.50, 0.0}, {"clear", 0.06, 0.24, 0.0},
+}
+local HOURS = 3 -- game hours that one share of clouds lasts
+local FADE, STEP = 60000, 100 -- ms: from no clouds to a closed sky, between changes
+
+local cover, dark, next_step = nil, nil, 0
+local sent = {}
+local first_day
+
+-- the same time and weather always give the same sky, so a loaded save looks as it did
+local function wanted()
+	local weather = level.get_weather() or ""
+	for i, look in ipairs(LOOKS) do
+		if string.find(weather, look[1], 1, true) then
+			if not first_day then
+				first_day = game.CTime()
+				first_day:set(2012, 1, 1, 0, 0, 0, 0)
+			end
+			local part = math.floor(game.get_game_time():diffSec(first_day) / 3600 / HOURS)
+			return look[2] + (look[3] - look[2]) * ((part * 0.618034 + i * 0.37) % 1), look[4]
+		end
+	end
+	return 0.35, 0 -- caves and scripted weather
+end
+
+local function send(name, value)
+	value = string.format("%.3f", 2 + value)
+	if value == sent[name] then return end
+	sent[name] = value
+	get_console():execute(name .. " " .. value)
+end
+
+local function update()
+	local now = time_global()
+	if now < next_step then return end
+	next_step = now + STEP
+	local to_cover, to_dark = wanted()
+	-- a player who speeds the day up sees the clouds keep pace
+	local most = STEP / FADE * math.max(1, level.get_time_factor() / 20)
+	cover = cover and cover + math.max(-most, math.min(most, to_cover - cover)) or to_cover
+	dark = dark and dark + math.max(-most, math.min(most, to_dark - dark)) or to_dark
+	send("r_developer_float_3", cover)
+	send("r_developer_float_4", dark)
+end
+
+-- the sky of the present weather at once
+function jump()
+	cover, dark, next_step = nil, nil, 0
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", update)
+end

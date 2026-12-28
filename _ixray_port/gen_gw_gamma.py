@@ -253,18 +253,21 @@ def puddles():
     print('58_gw_light')
     out = os.path.join(new_layer('58_gw_light'), 'shaders', 'd3d11')
     os.makedirs(out)
-    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli', 'gw_sky.hlsli'):
+    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli', 'gw_sky.hlsli', 'gw_clouds.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
     lit = [(old, new.replace(COMBINED, LIGHT_COMBINED)) for old, new in water]
     patch('combine_1.ps.hlsl', *lit, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    // Apply after exposure so dark', '    Color = GwDither(GwGrade(Color), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
-    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n#include "gw_sky.hlsli"\n'),
+    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\nuniform float test_exp_to_shaders_3; // 2 + share of clouds, from gw_clouds.script\nuniform float test_exp_to_shaders_4; // 2 + their darkness\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 sky = lerp(s0, s1, I.factor.w);\n', SKY_PICTURE),
           ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
+    scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
+    os.makedirs(scripts)
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_clouds.script'), scripts)
 
 
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
@@ -278,21 +281,43 @@ LIGHT_HAZE = '''	// [GW IX] haze
 	}
 
 '''
-SKY_PICTURE = """	// [GW IX] smooth clouds instead of texels; the stars are drawn, not painted
+SKY_PICTURE = """	// [GW IX] clouds that are made and drift; without gw_clouds.script the painted sky, made smooth
 	float3 Straight = normalize(I.p);
 	float Pixel = max(length(ddx(Straight)), length(ddy(Straight)));
-	TexCoord = Straight + GwFray(Straight, Pixel, timers.x);
-#ifndef USE_FULL_SKY_SPHERE
-	RemapVector(TexCoord);
-#endif
-	float4 Picture = GwSkyPicture(s_sky0, smp_rtlinear, TexCoord);
+	float3 sky, Sight;
+	GwCloudLook Clouds = (GwCloudLook)0;
 	[branch]
-	if (I.factor.w > 0.002f)
-		Picture = lerp(Picture, GwSkyPicture(s_sky1, smp_rtlinear, TexCoord), I.factor.w);
-	float3 sky = Picture.xyz * GwCloudDetail(Straight, Picture.w, Pixel);
+	if (test_exp_to_shaders_3 > 1.9f)
+	{
+		GwPalette Colors = GwPaletteOf(s_sky0, smp_rtlinear, GwDay());
+		[branch]
+		if (I.factor.w > 0.002f)
+			Colors = GwMix(Colors, GwPaletteOf(s_sky1, smp_rtlinear, GwDay()), I.factor.w);
+		float3 Sun = -normalize(L_sun_dir_w.xyz);
+		float Cover = saturate(test_exp_to_shaders_3 - 2.0f), Shine = GwDay() * GwClear();
+		sky = GwClearSky(Colors, Straight);
+		sky += Colors.Bright * pow(saturate(dot(Straight, Sun)), 24.0f) * 0.22f * Shine * (1.0f - Cover);
+		Sight = sky;
+		float Grain = frac(52.9829189f * frac(dot(floor(I.hpos.xy), float2(0.06711056f, 0.00583715f))));
+		Clouds = GwClouds(Colors, Straight, Sun, Cover, saturate(test_exp_to_shaders_4 - 2.0f), Shine, Grain, Pixel, timers.x);
+		sky = sky * (1.0f - Clouds.Cover) + Clouds.Color;
+	}
+	else
+	{
+		TexCoord = Straight + GwFray(Straight, Pixel, timers.x);
+#ifndef USE_FULL_SKY_SPHERE
+		RemapVector(TexCoord);
+#endif
+		float4 Picture = GwSkyPicture(s_sky0, smp_rtlinear, TexCoord);
+		[branch]
+		if (I.factor.w > 0.002f)
+			Picture = lerp(Picture, GwSkyPicture(s_sky1, smp_rtlinear, TexCoord), I.factor.w);
+		sky = Picture.xyz * GwCloudDetail(Straight, Picture.w, Pixel);
+		Sight = Picture.xyz;
+	}
 
 	float3 Stars = 0.0f;
-	float Seen = GwStarsSeen(Picture.xyz) * (1.0f - GwDay());
+	float Seen = GwStarsSeen(Sight) * (1.0f - GwDay()) * (1.0f - Clouds.Cover);
 	[branch]
 	if (Seen > 0.0f)
 		Stars = GwStars(Straight, Pixel, timers.x) * Seen;

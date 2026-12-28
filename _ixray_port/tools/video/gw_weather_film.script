@@ -74,6 +74,7 @@ local function prepare(s)
 	end
 	s.name = string.gsub(s[1], "%%s", brightness)
 	level.set_weather(s.name, true)
+	if gw_clouds then gw_clouds.jump() end
 end
 
 function run(moments)
