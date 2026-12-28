@@ -635,7 +635,8 @@ def grass(layer, files, Image):
         layer.put(d + 'build_details.dds', atlas_dds(new, Image, ImageStat))
 
 
-def atlas_dds(im, Image, ImageStat):
+def atlas_dds(im, Image, ImageStat, dxt5=False):
+    import io
     alpha = im.getchannel('A')
     # the colour under the holes shows through at the edges of the leaves
     fill = [round(x) for x in ImageStat.Stat(im.convert('RGB'), alpha.point(lambda a: 255 * (a > 127))).mean]
@@ -656,10 +657,16 @@ def atlas_dds(im, Image, ImageStat):
             a = a.point(lambda v: min(255, round(v * 128 / max(1, cut))))
         rgb = Image.composite(lvl.convert('RGB'), Image.new('RGB', (w, h), tuple(fill)), lvl.getchannel('A').point(lambda v: 255 * (v > 8)))
         r, g, b = rgb.split()
-        body += Image.merge('RGBA', (b, g, r, a)).tobytes()
+        if dxt5:
+            whole, f = Image.new('RGBA', ((w + 3) // 4 * 4, (h + 3) // 4 * 4), tuple(fill) + (0,)), io.BytesIO()
+            whole.paste(Image.merge('RGBA', (r, g, b, a)))
+            whole.save(f, 'DDS', pixel_format='DXT5')
+            body += f.getvalue()[128:]
+        else:
+            body += Image.merge('RGBA', (b, g, r, a)).tobytes()
         n += 1
         if w == h == 1:
-            return dds_header(im.width, im.height, n, b'') + body
+            return dds_header(im.width, im.height, n, b'DXT5' if dxt5 else b'') + body
         w, h = max(1, w // 2), max(1, h // 2)
 
 
