@@ -397,6 +397,10 @@ def terrain():
         die('deffer_impl.ps.hlsl has changed')
     t = t.replace(line, '// [GW IX] relief of the ground, works with "steep parallax" in the options\n#define USE_TERRAIN_PARALLAX\n\n' +
                   line + '#include "gw_ground.hlsli"\n')
+    ready = '    M.Normal = mul(float3x3(I.M1, I.M2, I.M3), M.Normal);\n'
+    if t.count(ready) != 1:
+        die('deffer_impl.ps.hlsl has changed')
+    t = t.replace(ready, '    M.Color.xyz = GwGroundSand(M.Color.xyz); // [GW IX]\n' + ready)
     layer.put(rel, t.replace(base, base + '    M.Color.xyz = GwGroundColor(M.Color.xyz); // [GW IX]\n').encode('cp1251'))
     with open(os.path.join(HERE, 'gw_gamma', 'gw_ground.hlsli'), 'rb') as f:
         layer.put('shaders\\d3d11\\gw_ground.hlsli', f.read())

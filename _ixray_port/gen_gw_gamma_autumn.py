@@ -81,7 +81,7 @@ def main(game, mod, layer56, out):
             luma = (a @ np.array((.3, .59, .11), np.float32))[..., None]
             a = (luma + (a - luma) * colour) * gain
         else:
-            im, gain = old, 1.05
+            im, gain = old, 1.35
             a = dull(np.asarray(clean_edges(im, Image).convert('RGB')).astype(np.float32)) * gain
         new = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert('RGB')
         new.putalpha(im.getchannel('A'))

@@ -6,7 +6,7 @@
 #define GW_HAZE_TONE float3(1.03f, 1.02f, 0.92f) // pale and a little warm, not the blue of the sky
 #define GW_HAZE_GREY 0.75f      // 0 = the colour of the sky behind, 1 = only the tone above
 #define GW_SHADE_CLEAR 1.0f     // light of the shade under the sun; 1 = as it was
-#define GW_SHADE_OVERCAST 1.15f // the same under clouds
+#define GW_SHADE_OVERCAST 1.35f // the same under clouds
 #define GW_SKY_CLEAR 0.86f      // brightness of a fair sky: at 1 its clouds burn out to plain white
 #define GW_SKY_STORM 1.6f       // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
 #define GW_NIGHT 0.55f          // brightness of the night; 1 = as it was, lamps and torches keep theirs
@@ -21,7 +21,7 @@
 #define GW_BLUE 0.5f            // colour left in the blue of the sky and of the shade
 #define GW_TINT_DARK float3(1.07f, 1.0f, 0.89f)   // of the shadows
 #define GW_TINT_LIGHT float3(1.015f, 1.0f, 0.96f) // of the lights
-#define GW_TOE 0.6f             // how much lighter the darkest places get; 0 = as they were, and black under trees
+#define GW_TOE 0.75f            // how much lighter the darkest places get; 0 = as they were, and black under trees
 #define GW_VEIL 0.014f          // air in the darkest places, they are never quite black
 #define GW_SHARP 0.6f           // small detail; 0 = off
 #define GW_CLARITY 0.22f        // larger detail: relief of ground, bark, walls; 0 = off
