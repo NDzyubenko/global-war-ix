@@ -3,7 +3,7 @@
 
     gen_gw_gamma_flora.py <layer 56 with levels/> <Aydin's AUTUMN .../gamedata> <out folder of the layer>
 
-The tufts of layer 56 stay as they are. Every level gets new detail objects (bushes, ferns, reeds, dry stalks), their
+The tufts of layer 56 keep their shape and get drier (WITHER). Every level gets new detail objects (bushes, ferns, reeds, dry stalks), their
 pictures are put beside the old ones in the atlas, and a part of the slots of level.details gets the new plants: in
 patches of one or two kinds, and here and there alone. Where a slot has an empty place it is taken, otherwise one of the
 bushes there gives way, so the number of tufts on the ground does not grow.
@@ -20,11 +20,13 @@ from PIL import Image, ImageStat
 from gen_gw_gamma_textures import atlas_dds, clean_edges, detail_models, thm_chunks, upright_quads
 
 SIZE = 1.0      # height of all the new plants at once
-PATCHES = .33   # share of the ground where the new plants grow in patches
-ALONE = .15     # share of the rest where a single one stands
-LIGHT = .82     # brightness against the old grass of the level
-COLOUR = .8     # saturation of the new plants, 1 as in the mod: too orange beside our dry olive grass
+PATCHES = .72   # share of the ground where the new plants grow in patches
+ALONE = .55     # share of the rest where a single one stands
+LIGHT = .9      # brightness against the old grass of the level
+COLOUR = .6     # saturation of the new plants, 1 as in the mod: too orange beside our dry olive grass
 SPREAD = 1.4, 1.4  # the game multiplies them by r__detail_rnd_scale_min and _max, .5 and .9 by default
+STRAW = 1.13, .6    # red and blue of the dry plants against their green
+WITHER = .5, (.97, .86, .74)  # saturation and tint of the old tufts, so that they stand as dry as the new ones
 BEND = 3        # segments of a card, so that the wind can bend it
 SHEET = (2048, 1024)
 
@@ -36,17 +38,18 @@ P = {
     'fern narrow':  ('l01_escape', (94, 192, 122, 256), .46, 'fan', .7, .7),
     'red twig':     ('l01_escape', (236, 0, 250, 64), .42, 'clump', .8, .5),
     'thistle':      ('l01_escape', (51, 65, 86, 128), .55, 'cross', .8, .6),
-    'dry bush':     ('l01_escape', (84, 86, 128, 192), .72, 'cross', .7, .7),
-    'long grass':   ('l01_escape', (128, 97, 192, 192), .60, 'clump', 1.0, 1.1),
-    'reed grass':   ('l01_escape', (192, 65, 256, 192), .85, 'clump', .9, 1.5),
+    'dry bush':     ('l01_escape', (84, 86, 128, 192), .85, 'cross', .7, .7),
+    'long grass':   ('l01_escape', (128, 97, 192, 192), .85, 'clump', 1.8, 1.8),
+    'reed grass':   ('l01_escape', (192, 65, 256, 192), 1.2, 'clump', 1.7, 3.4),
     'low grass':    ('l01_escape', (128, 64, 192, 96), .28, 'clump', .8, .8),
     'green shrub':  ('zaton', (192, 131, 256, 192), .55, 'cross', .8, .8),
     'broad blades': ('zaton', (103, 162, 160, 224), .50, 'clump', .8, 1.2),
-    'dry umbels':   ('zaton', (222, 192, 256, 256), .66, 'cross', .9, 1.0),
-    'plumes':       ('l10_red_forest', (0, 0, 64, 128), .78, 'clump', 1.0, 1.4),
+    'dry umbels':   ('zaton', (222, 192, 256, 256), .85, 'cross', 1.2, 1.2),
+    'plumes':       ('l10_red_forest', (0, 0, 64, 128), 1.1, 'clump', 1.8, 3.0),
     'horsetail':    ('l10_red_forest', (160, 0, 192, 128), .52, 'clump', .8, 1.0),
     'burdock':      ('l10_red_forest', (192, 0, 224, 128), .60, 'cross', .7, .7),
 }
+DRY = {'dry bush', 'long grass', 'reed grass', 'low grass', 'dry umbels', 'plumes', 'red twig', 'thistle'}
 WET = {'k00_marsh', 'l08_yantar', 'zaton', 'l10_red_forest'}
 
 
@@ -57,6 +60,16 @@ def cut(sheets, name):
     im = im.crop([round(c * s / 256) for c, s in zip(box, im.size * 2)])
     im = im.crop(im.getchannel('A').point(lambda a: 255 * (a > 60)).getbbox())
     return clean_edges(im, Image)
+
+
+def withered(im):
+    """the old tufts: less colour, and their white flowers are over"""
+    a = np.asarray(im).astype(np.float32)
+    rgb = a[..., :3]
+    luma = (rgb @ np.array((.3, .59, .11), np.float32))[..., None]
+    white = np.clip((rgb.min(-1, keepdims=True) - 70) / 60, 0, 1)
+    rgb = (luma + (rgb - luma) * WITHER[0]) * np.array(WITHER[1], np.float32) * (1 - .5 * white)
+    return Image.fromarray(np.concatenate([rgb, a[..., 3:]], -1).clip(0, 255).astype(np.uint8))
 
 
 def pack(plants):
@@ -176,20 +189,22 @@ def level(name, src, sheets, out):
     size = (old.width, old.height + SHEET[1]) if old.height == SHEET[1] else (old.width * 2, old.height)
     at = (0, old.height) if size[0] == old.width else (old.width, 0)
     new = Image.new('RGBA', size)
-    new.paste(old, (0, 0))
-
+    
     def light(im):
         return ImageStat.Stat(im.convert('L'), im.getchannel('A').point(lambda a: 255 * (a > 127))).mean[0]
 
-    def olive(im):
-        # the mod's ferns are blue-grey, our grass is olive
+    def tone(name, im):
+        # the mod's ferns are blue-grey, our grass is olive; what is dry becomes straw
         a = np.asarray(im).astype(np.float32)
-        a[..., 0] = np.maximum(a[..., 0], a[..., 1] * .9)
-        a[..., 2] = np.minimum(a[..., 2], a[..., 1] * .62)
-        return Image.fromarray(a.astype(np.uint8))
-    plants = {n: olive(im) for n, im in plants.items()}
+        red, blue = STRAW if name in DRY else (.98, .6)
+        a[..., 0] = np.maximum(a[..., 0], a[..., 1] * red)
+        a[..., 2] = np.minimum(a[..., 2], a[..., 1] * blue)
+        return Image.fromarray(np.minimum(a, 255).astype(np.uint8))
+    plants = {n: tone(n, im) for n, im in plants.items()}
+    old = withered(old)
     mean = sum(light(p) for p in plants.values()) / len(plants)
     k = light(old) / mean * LIGHT
+    new.paste(old, (0, 0))
     heads = []
     for i, n in enumerate(P):
         box = [c + at[j % 2] for j, c in enumerate(places[n])]
