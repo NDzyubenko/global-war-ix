@@ -253,15 +253,18 @@ def puddles():
     print('58_gw_light')
     out = os.path.join(new_layer('58_gw_light'), 'shaders', 'd3d11')
     os.makedirs(out)
-    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli'):
+    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli', 'gw_sky.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
     lit = [(old, new.replace(COMBINED, LIGHT_COMBINED)) for old, new in water]
     patch('combine_1.ps.hlsl', *lit, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    // Apply after exposure so dark', '    Color = GwGrade(Color);\n\n    // Apply after exposure so dark'))
-    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
-          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz);\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
+    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n#include "gw_sky.hlsli"\n'),
+          ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
+           '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
+           '	float3 sky = lerp(s0, s1, I.factor.w);\n', SKY_PICTURE),
+          ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
 
 
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
@@ -275,6 +278,22 @@ LIGHT_HAZE = '''	// [GW IX] haze
 	}
 
 '''
+SKY_PICTURE = """	// [GW IX] smooth clouds instead of texels; the stars are drawn, not painted
+	float3 Straight = normalize(I.p);
+	float Pixel = max(length(ddx(Straight)), length(ddy(Straight)));
+	float4 Picture = GwSkyPicture(s_sky0, smp_rtlinear, TexCoord);
+	[branch]
+	if (I.factor.w > 0.002f)
+		Picture = lerp(Picture, GwSkyPicture(s_sky1, smp_rtlinear, TexCoord), I.factor.w);
+	float3 sky = Picture.xyz * GwCloudDetail(Straight, Picture.w, Pixel);
+
+	float3 Stars = 0.0f;
+	float Seen = GwStarsSeen(Picture.xyz) * (1.0f - GwDay());
+	[branch]
+	if (Seen > 0.0f)
+		Stars = GwStars(Straight, Pixel, timers.x) * Seen;
+"""
+
 WATER_DROPS = '''Navg).xyz);
 
 	// [GW IX] rain; none under a roof, where the sky does not reach

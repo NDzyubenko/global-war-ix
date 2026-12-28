@@ -18,6 +18,12 @@ local WATER = {
 	{"gw_clear_1", 12, 0, 0}, {"gw_rain_1", 12, 0, 0}, {"gw_storm_1", 12, 0, 0},
 	{"gw_clear_1", 12, 4, 0.35}, {"gw_rain_1", 12, 4, 0.35}, {"gw_storm_1", 12, 4, 0.35}, {"af3_%s_rain", 0, 4, 0.35},
 }
+-- run("sky"): the same clock, looking up
+local SKY = {
+	{"af3_%s_clear_4", 0, 0, -0.55}, {"af3_%s_clear_4", 3, 0, -0.55}, {"af3_%s_partly_6", 1, 0, -0.55}, {"af3_%s_cloudy", 0, 0, -0.45},
+	{"gw_clear_1", 13, 0, -0.35}, {"gw_clear_2", 11, 0, -0.35}, {"gw_partly_1", 9, 0, -0.35}, {"gw_storm_1", 12, 0, -0.35},
+	{"af3_%s_clear_4", 21, 0, -0.35},
+}
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
 local dir, started, brightness = nil, 0, "slight"
 
@@ -73,7 +79,7 @@ end
 function run(moments)
 	if moments then
 		SCENES = {}
-		for i, m in ipairs(moments == "water" and WATER or MOMENTS) do SCENES[i] = {m[1], m[2], 10 * 6 / 3600, 6, m[3], m[4]} end
+		for i, m in ipairs(moments == "water" and WATER or moments == "sky" and SKY or MOMENTS) do SCENES[i] = {m[1], m[2], 10 * 6 / 3600, 6, m[3], m[4]} end
 		PRE = 9000
 	end
 	brightness = atmosfear_options.config:r_value("atmosfear_current_parameters", "opt_night_brightness") or brightness
@@ -90,7 +96,7 @@ function run(moments)
 		local now = time_global()
 		quiet_zone()
 		frames = frames + 1
-		if stage == "pre" and (SCENES[n][6] or 0) > 0 then look_down(SCENES[n][6]) end
+		if stage == "pre" and (SCENES[n][6] or 0) ~= 0 then look_down(SCENES[n][6]) end
 		if stage == "next" then
 			n = n + 1
 			if not SCENES[n] then
