@@ -21,9 +21,11 @@ from gen_gw_gamma_textures import atlas_dds, clean_edges, detail_models, thm_chu
 
 SIZE = 1.0      # height of all the new plants at once
 PATCHES = .72   # share of the ground where the new plants grow in patches
+THIRD = .6      # share of the patches with a third kind of plants
 ALONE = .55     # share of the rest where a single one stands
 LIGHT = 1.2     # brightness against the old grass of the level
-COLOUR = .6     # saturation of the new plants, 1 as in the mod: too orange beside our dry olive grass
+COLOUR = .6, .8  # saturation of the dry new plants and of the green ones, 1 as in the mod: too orange beside our dry olive grass
+BROWN = {'red twig': (1.12, .86, .8), 'dry umbels': (1.1, .9, .85), 'dry bush': (1.06, .92, .9)}  # they stand apart from the straw
 SPREAD = 1.4, 1.4  # the game multiplies them by r__detail_rnd_scale_min and _max, .5 and .9 by default
 STRAW = 1.13, .6    # red and blue of the dry plants against their green
 WITHER = .5, (.97, .86, .74)  # saturation and tint of the old tufts, so that they stand as dry as the new ones
@@ -150,12 +152,12 @@ def plant_slots(raw, w, h, upright, first, weights, seed):
     grassy = is_up.any(1)
     # what would grow here, and what beside it
     score = np.stack([(noise(rng, h, w, 7).ravel() + rng.random(n) * .12) * k ** .5 for k in weights], 1)
-    best = np.argsort(-score, 1)[:, :2]
+    best = np.argsort(-score, 1)[:, :3]
     where = noise(rng, h, w, 9).ravel() + noise(rng, h, w, 4).ravel() * .5
     patch = grassy & (where > np.quantile(where[grassy], 1 - PATCHES))
     alone = grassy & ~patch & (rng.random(n) < ALONE)
     best[alone, 0] = rng.choice(len(weights), alone.sum(), p=np.array(weights) / sum(weights))
-    for turn, mask in ((0, patch | alone), (1, patch)):
+    for turn, mask in ((0, patch | alone), (1, patch), (2, patch & (rng.random(n) < THIRD))):
         # an empty place next to a bush first; otherwise a bush gives way, but never the last one
         empty, up = ids == 63, is_up & (ids < first)
         order = rng.random((n, 4)) + np.where(empty, 2, np.where(up, 1, -9))
@@ -212,7 +214,9 @@ def level(name, src, sheets, out):
         own = k * (mean / light(plants[n])) ** .5
         im = plants[n].convert('RGBa').resize((box[2] - box[0], box[3] - box[1]), Image.LANCZOS).convert('RGBA')
         im = Image.merge('RGBA', [c.point(lambda v: min(255, round(v * own))) for c in im.split()[:3]] + [im.getchannel('A')])
-        im = Image.composite(im, Image.merge('RGBA', [im.convert('L')] * 3 + [im.getchannel('A')]), Image.new('L', im.size, round(255 * COLOUR)))
+        im = Image.composite(im, Image.merge('RGBA', [im.convert('L')] * 3 + [im.getchannel('A')]), Image.new('L', im.size, round(255 * COLOUR[n not in DRY])))
+        if n in BROWN:
+            im = Image.merge('RGBA', [c.point(lambda v, f=f: min(255, round(v * f))) for c, f in zip(im.split(), (*BROWN[n], 1))])
         new.paste(im, box[:2])
         uv = (box[0] / size[0], box[1] / size[1], box[2] / size[0], box[3] / size[1])
         heads.append(model(n, plants[n].width / plants[n].height, uv, random.Random('%s %s' % (name, n))))

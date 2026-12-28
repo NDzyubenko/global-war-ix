@@ -1,6 +1,6 @@
 # Films places of a level with a gun in the hands (gw_shots.script) in the installed game, on a copy of a save:
 # the latest quick one, or the one written at -Stamp (ms since 1970; the names have letters a script file garbles).
-# -Level goes to that level first. The game then writes an autosave: all saves are copied before and put back after.
+# -Level goes to that level first, through a save of its own. All saves are copied before and put back after.
 param([string]$Game = "D:\Games\Global War IX", [string]$Cap = "D:\Games\Global War IX\_gw_film_tools\gwcap.exe", [long]$Stamp = 0, [string]$Level = "")
 $ErrorActionPreference = "Stop"
 if (Get-Process xrEngine -ErrorAction SilentlyContinue) { "GAME RUNNING, nothing done"; exit 1 }
@@ -8,7 +8,7 @@ if (!(Test-Path -LiteralPath $Cap)) { "NO RECORDER $Cap, nothing done"; exit 1 }
 $data = "$Game\appdata_ix"; $saves = "$data\savedgames"; $out = "$data\logs\gw_film_shots"
 $layer = "$Game\ixr_addons\69_gw_shots"
 $test = "gwtest_shots"
-if ((Test-Path -LiteralPath $layer) -or (Get-ChildItem -LiteralPath $saves | Where-Object Name -like "$test.*")) { "LEFTOVERS of an earlier run, nothing done"; exit 1 }
+if ((Test-Path -LiteralPath $layer) -or (Get-ChildItem -LiteralPath $saves | Where-Object Name -like "$test*")) { "LEFTOVERS of an earlier run, nothing done"; exit 1 }
 
 $scop = Get-ChildItem -LiteralPath $saves | Where-Object { $_.Name -like "*``[1``].scop" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($Stamp) { $scop = Get-ChildItem -LiteralPath $saves | Where-Object Extension -eq ".scop" | Sort-Object { [math]::Abs(([DateTimeOffset]$_.LastWriteTimeUtc).ToUnixTimeMilliseconds() - $Stamp) } | Select-Object -First 1 }
@@ -40,7 +40,7 @@ try {
 }
 finally {
 	Copy-Item -LiteralPath $ltx "$data\user.ltx" -Force
-	Get-ChildItem -LiteralPath $saves | Where-Object Name -like "$test.*" | Remove-Item
+	Get-ChildItem -LiteralPath $saves | Where-Object Name -like "$test*" | Remove-Item
 	foreach ($f in Get-ChildItem -LiteralPath $saves -File) {
 		$was = "$keep\$($f.Name)"
 		if (!(Test-Path -LiteralPath $was)) { "new save file, taken away to ${out}: $($f.Name)"; Move-Item -LiteralPath $f.FullName $out -Force }

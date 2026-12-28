@@ -78,6 +78,34 @@ local function wanted_level()
 	return name and name:match("[%w_]+")
 end
 
+-- a save of our own with the actor on the other level, and that save is loaded: a test may not write the player's autosave
+function jump(to)
+	local a, place = alife():actor()
+	for _, smart in pairs(SIMBOARD.smarts_by_names) do
+		if alife():level_name(game_graph():vertex(smart.m_game_vertex_id):level_id()) == to then
+			if not place or smart:name() < place:name() then place = smart end
+		end
+	end
+	if not place then say("error no place on " .. to) return end
+	local was = {a.m_game_vertex_id, a.m_level_vertex_id, vector():set(a.position)}
+	local m = alife_storage_manager
+	local before, after = m.CALifeStorageManager_before_save, m.CALifeStorageManager_after_save
+	m.CALifeStorageManager_before_save = function(name)
+		before(name)
+		a.m_game_vertex_id, a.m_level_vertex_id = place.m_game_vertex_id, place.m_level_vertex_id
+		a.position = vector():set(place.position)
+	end
+	m.CALifeStorageManager_after_save = function(name)
+		a.m_game_vertex_id, a.m_level_vertex_id, a.position = was[1], was[2], was[3]
+		m.CALifeStorageManager_before_save, m.CALifeStorageManager_after_save = before, after
+		if after then after(name) end
+	end
+	con("save gwtest_shots_there")
+	say("saved at " .. place:name())
+	local at = time_global()
+	level.add_call(function() return time_global() - at > 2000 end, function() con("load gwtest_shots_there") end)
+end
+
 -- the other level is loaded anew, with nothing left of run() in the old one
 function on_game_start()
 	dir = getFS():update_path("$logs$", "gw_film_shots") .. "\\"
@@ -98,7 +126,7 @@ function run()
 		say("jump from " .. level.name() .. " to " .. to)
 		con("g_god on")
 		write("jumped.txt", "w", to)
-		con("jump_to_level " .. to)
+		jump(to)
 		return
 	end
 	pcall(function() game_object.give_game_news = function() end end)
