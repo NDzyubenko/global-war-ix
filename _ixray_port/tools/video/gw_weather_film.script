@@ -20,8 +20,9 @@ local WATER = {
 }
 -- run("sky"): the same clock, looking up
 local SKY = {
-	{"gw_storm_1", 12, 0, -0.35}, {"gw_storm_2", 15, 2, -0.35}, {"gw_rain_1", 10, 0, -0.35}, {"gw_cloudy_1", 13, 0, -0.35},
-	{"gw_cloudy_2", 17, 2, -0.35}, {"af3_%s_cloudy", 0, 0, -0.45}, {"af3_%s_partly_6", 1, 0, -0.55}, {"gw_clear_1", 13, 0, -0.35},
+	{"gw_clear_1", 13, 0, -0.35}, {"af3_%s_clear_4", 9, 0, -0.35}, {"gw_cloudy_1", 19.75, 0, -0.2}, {"af3_%s_cloudy", 19.25, 0, -0.2},
+	{"af3_%s_foggy", 7, 0, -0.2}, {"gw_clear_1", 7.5, 0, 0}, {"af3_%s_clear_4", 10.5, 0, 0}, {"af3_%s_clear_4", 18.25, 0, 0},
+	{"af3_%s_clear_4", 23, 0, 0}, {"af3_%s_clear_4", 5, 0, 0},
 }
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
 local dir, started, brightness = nil, 0, "slight"
@@ -86,6 +87,12 @@ function run(moments)
 	dir = getFS():update_path("$logs$", "gw_film") .. "\\"
 	started = time_global()
 	pcall(function() game_object.give_game_news = function() end end)
+	-- what the weather manager itself makes of the plan
+	local manager = level_weathers.get_weather_manager()
+	manager:select_weather(true)
+	local coming = {}
+	for h = 0, 71 do coming[h + 1] = string.sub(gw_weather.plan_here(h), 1, 2) end
+	say("weather at " .. level.get_time_hours() .. ": " .. level.get_weather() .. ", state " .. manager:get_state_as_string() .. ", then " .. table.concat(coming, " "))
 	-- the weather manager would change the cycle every game hour
 	level_weathers.level = setmetatable({set_weather = function() end}, {__index = level})
 	for _, c in ipairs({"g_god on", "r2_tonemap_adaptation 10", "r_developer_float_2 1", "hud_draw off", "hud_crosshair off", "hud_weapon off", "rs_fps_show off", "rs_stats off"}) do con(c) end

@@ -8,7 +8,12 @@
 #define GW_SKY_CLEAR 0.75f      // brightness of a fair sky: at 1 its clouds burn out to plain white
 #define GW_SKY_STORM 1.6f       // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
 #define GW_NIGHT 0.55f          // brightness of the night; 1 = as it was, lamps and torches keep theirs
+#define GW_REED_NIGHT 0.42f     // dry reeds at night; 1 = as they were
+#define GW_REED_MORNING 0.55f   // the same from sunrise until about ten
+#define GW_REED_DAY 0.8f        // the same later
 #define GW_GRADE 1.0f           // 0 = the colours as they were
+
+uniform float test_exp_to_shaders_3; // 2 + share of clouds, from gw_clouds.script
 
 // L_lumscale.w is the player's own r2_sun_lumscale_sky: the weather is judged without it
 float GwSkyLevel()
@@ -57,6 +62,32 @@ float GwShade()
 float3 GwSunlight()
 {
 	return lerp(1.0f, float3(1.25f, 1.1f, 0.92f), GwDay() * GwClear());
+}
+
+// 0 = open sky, 1 = closed; gw_clouds.script sends it, without the script the sky is never closed
+float GwClosed()
+{
+	return smoothstep(0.6f, 0.8f, test_exp_to_shaders_3 - 2.0f);
+}
+
+// The shade takes its colour from the painted sky, and that one has a red sunset even in bad weather
+float3 GwShadeTint(float3 Irradiance)
+{
+	return lerp(1.0f, dot(Irradiance, float3(0.3f, 0.59f, 0.11f)) / max(Irradiance, 0.0001f), 0.85f * GwClosed());
+}
+
+// Dry reeds are painted twice as bright as other plants and shine through: at night and under a low sun they glowed.
+// Plants only, Color = their own colour; green ones stay as they were
+float GwReeds(float3 Color)
+{
+	float Bright = dot(Color, float3(0.3f, 0.59f, 0.11f));
+	float Dry = smoothstep(0.12f, 0.25f, Bright) * smoothstep(0.98f, 1.12f, Color.x / max(Color.y, 0.0001f));
+	// L_sun_dir_w looks from the sun to the ground, and the sun rises at +x
+	float Morning = smoothstep(-0.1f, 0.25f, -L_sun_dir_w.x) * (1.0f - smoothstep(0.6f, 0.78f, -L_sun_dir_w.y));
+	// at dawn the sky is bright already, but there is no sun yet
+	float3 Sun = L_sun_color.xyz;
+	Morning = max(Morning, (1.0f - smoothstep(0.02f, 0.15f, max(Sun.x, max(Sun.y, Sun.z)))) * (1.0f - GwClosed()));
+	return lerp(1.0f, lerp(lerp(GW_REED_DAY, GW_REED_MORNING, Morning), GW_REED_NIGHT, 1.0f - GwDay()), Dry);
 }
 
 float GwHaze(float Distance, float Hemi)

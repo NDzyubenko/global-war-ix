@@ -186,6 +186,24 @@ def sections(name):
     return dict(sorted(out.items()))
 
 
+def without_sunset(s, most=.11):
+    """A closed sky has no red sun: the originals light the ground with it at 6:10 and 19:00, brighter than at noon"""
+    def grey(key, limit):
+        rgb = [float(x) for x in s[key].split(',')]
+        level = min(limit, .3 * rgb[0] + .59 * rgb[1] + .11 * rgb[2])
+        s[key] = ', '.join('%f' % x for x in [level] * 3 + rgb[3:])
+    grey('sun_color', most)
+    grey('hemisphere_color', 1)
+    if s['sun'].startswith('sun_rise'):
+        s['sun'] = 'gradient1'
+
+
+def write_cycle(path, secs):
+    with open(path, 'w', newline='\r\n') as f:
+        for time, s in secs.items():
+            f.write('[%s]\n' % time + ''.join('        %-32s = %s\n' % kv for kv in s.items()) + '\n')
+
+
 def main(mods, out):
     root = next((r for r, _, f in os.walk(mods) if os.path.basename(r) == 'vivid_stormy' and f), None) or die('no skies in ' + mods)
     root = os.path.dirname(root)
@@ -225,9 +243,15 @@ def main(mods, out):
             s['sky_rotation'] = '0.000000'
             if cycle.startswith('gw_storm'):
                 s['sky_color'] = '0.600000, 0.610000, 0.630000'  # gw_light.hlsli knows a storm by it and lights the sky up
-        with open(os.path.join(cfg, cycle + '.ltx'), 'w', newline='\r\n') as f:
-            for time, s in secs.items():
-                f.write('[%s]\n' % time + ''.join('        %-32s = %s\n' % kv for kv in s.items()) + '\n')
+            if not cycle.startswith(('gw_clear', 'gw_partly')):
+                without_sunset(s)
+        write_cycle(os.path.join(cfg, cycle + '.ltx'), secs)
+    # the days of the original cycles, one file for all kinds of nights
+    for cycle, most in (('cloudy', .11), ('foggy', .18), ('rain', .11), ('storm', .11)):
+        secs = sections('af3_day_' + cycle)
+        for s in secs.values():
+            without_sunset(s, most)
+        write_cycle(os.path.join(cfg, 'af3_day_%s.ltx' % cycle), secs)
     work = [(os.path.join(root, *sky.split('/')) + '.dds', math.radians(angle), os.path.join(tex, name)) for (sky, angle), name in jobs.items()]
     lost = [w[0] for w in work if not os.path.isfile(w[0])]
     if lost:

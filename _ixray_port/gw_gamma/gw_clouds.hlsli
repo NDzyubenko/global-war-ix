@@ -164,6 +164,11 @@ float GwBelly(float2 Place, float3 Bend, out float Slope)
 	return saturate(0.12f + Bend.z * 0.42f + RoundA * 1.05f + RoundB * 0.55f);
 }
 
+float3 GwUnderClouds(float3 Color, float Closed)
+{
+	return lerp(Color, dot(Color, float3(0.3f, 0.59f, 0.11f)) * float3(0.97f, 1.0f, 1.04f), 0.85f * Closed);
+}
+
 struct GwCloudLook
 {
 	float3 Color; // already weighted by Cover
@@ -183,6 +188,10 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 
 	// under a closed sky all light comes from everywhere
 	float Closed = smoothstep(0.66f, 0.80f, Cover);
+	// and the red of a sunset does not come through
+	Colors.Bright = GwUnderClouds(Colors.Bright, Closed);
+	Colors.Middle = GwUnderClouds(Colors.Middle, Closed);
+	Colors.Mean = GwUnderClouds(Colors.Mean, Closed);
 	float3 Lit = lerp(max(Colors.Bright, Colors.Mean * 1.3f) * lerp(1.0f, 1.18f, Shine), Colors.Mean * lerp(1.32f, 1.5f, Storm), Closed);
 	float3 Dull = lerp(lerp(Colors.Middle, Colors.Mean, 0.6f) * lerp(0.72f, 0.88f, Shine), Colors.Mean * lerp(0.74f, 0.46f, Storm), Closed);
 	Lit = GwWhiter(Lit, Shine * 0.9f);
@@ -198,6 +207,9 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 	// wide fields of many and of few clouds
 	float Field = GwNoise2((Look.xz * lerp(Near, Far, 0.5f) + Drift) * GW_CLOUD_SIZE * 0.31f + 40.0f) - 0.5f;
 	float Base = lerp(0.80f, 0.12f, Cover) - Field * 0.34f * (1.0f - Cover);
+	Base += 0.30f * (1.0f - smoothstep(0.0f, 0.28f, Cover)); // a clear day is clear
+	if (Base > 1.0f)
+		Steps = 0;
 	// curls smaller than a slice would come out as stripes
 	float Smooth = 1.0f - smoothstep(0.5f, 1.3f, Step * 12.0f);
 	float Coarse = (1.0f - smoothstep(0.15f, 0.5f, Pixel * Near * 8.0f)) * (1.0f - smoothstep(0.6f, 1.8f, Step * 28.7f));
@@ -286,7 +298,7 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 	Out.Color = Sum;
 
 	// thin ice clouds high above, combed by the wind
-	float Ice = GW_CIRRUS * lerp(0.3f, 1.0f, Shine) * (1.0f - Closed) * smoothstep(0.05f, 0.25f, Look.y);
+	float Ice = GW_CIRRUS * lerp(0.3f, 1.0f, Shine) * lerp(0.4f, 1.0f, smoothstep(0.0f, 0.3f, Cover)) * (1.0f - Closed) * smoothstep(0.05f, 0.25f, Look.y);
 	[branch]
 	if (Ice * Through > 0.01f)
 	{

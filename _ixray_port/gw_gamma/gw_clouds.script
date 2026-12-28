@@ -3,7 +3,7 @@
 -- Without this script both stay at 1 and the shader shows the painted sky.
 local LOOKS = { -- part of the weather's name, fewest and most clouds, darkness; the first match counts
 	{"thunder", 1.00, 1.00, 1.0}, {"storm", 1.00, 1.00, 1.0}, {"rain", 0.90, 0.98, 0.4}, {"foggy", 0.80, 0.95, 0.1},
-	{"cloudy", 0.74, 0.92, 0.1}, {"partly", 0.32, 0.50, 0.0}, {"clear", 0.06, 0.24, 0.0},
+	{"cloudy", 0.74, 0.92, 0.1}, {"partly", 0.26, 0.42, 0.0}, {"clear", 0.00, 0.12, 0.0},
 }
 local HOURS = 3 -- game hours that one share of clouds lasts
 local FADE, STEP = 60000, 100 -- ms: from no clouds to a closed sky, between changes

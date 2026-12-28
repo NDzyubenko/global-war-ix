@@ -260,23 +260,33 @@ def puddles():
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    // Apply after exposure so dark', '    Color = GwDither(GwGrade(Color), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
-    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\nuniform float test_exp_to_shaders_3; // 2 + share of clouds, from gw_clouds.script\nuniform float test_exp_to_shaders_4; // 2 + their darkness\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
+    patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\nuniform float test_exp_to_shaders_4; // 2 + their darkness\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 sky = lerp(s0, s1, I.factor.w);\n', SKY_PICTURE),
           ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
+    # the disc and the glow of the sun and the moon are drawn over the sky
+    patch('effects_sun.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
+          ('    return O;\n', '    O.Color *= 1.0f - GwClosed(); // [GW IX] not through a closed sky\n\n    return O;\n'))
     scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
     os.makedirs(scripts)
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_clouds.script'), scripts)
 
 
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
-LIGHT_COMBINED = '    float3 Color = Occ * Ambient * GwShade() + Light * GwSunlight();\n'
+LIGHT_COMBINED = '''	[branch]
+	if (GwClosed() > 0.0f)
+		Ambient *= GwShadeTint(CompureDiffuseIrradance(O.Normal, 1.0f) + 0.001f);
+    float3 Color = Occ * Ambient * GwShade() + Light * GwSunlight();
+	if (O.MaterialID == FOLIAGE_ID)
+		Color *= GwReeds(O.Color);
+'''
 HAZE_PLACE = '    float Fog = saturate(O.ViewDist * fog_params.w + fog_params.x);\n'
 LIGHT_HAZE = '''	// [GW IX] haze
 	if (O.Depth > 0.02f)
 	{
 		float3 SkyThere = CompureSpecularIrradance(O.View, 1.0f, 0.6f) * GwSkyGain();
+		SkyThere *= GwShadeTint(SkyThere);
 		Color = lerp(Color, GwHazeColor(SkyThere, Ldynamic_color.xyz, -dot(O.View, Ldynamic_dir.xyz)), GwHaze(O.ViewDist, O.Hemi));
 	}
 
