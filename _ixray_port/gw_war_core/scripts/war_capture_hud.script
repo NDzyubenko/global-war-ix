@@ -40,6 +40,13 @@ local function text(bar, name, str)
 	ctrl:TextControl():SetText(str)
 end
 
+-- the lamps of the card burn while the point is being taken
+local function lamps(bar, on)
+	if bar.lamps == on then return end
+	bar.lamps = on
+	bar.wnd:InitTexture(on and "gw_capture_card_hot" or "gw_capture_card")
+end
+
 local function draw(bar, smart, percent, owner)
 	local now = time_global()
 	if bar.next and now < bar.next and bar.next - now <= REFRESH_MS then return end
@@ -70,6 +77,7 @@ local function capture(smart)
 	if not option("enable_smart_capture_progress") or not smart.manual_capture then return end
 	local bar = bar_of(smart.id) or new_bar(smart.id)
 	if not bar then return end
+	lamps(bar, true)
 	local total = sim_smart_capture.capture_time
 	local gone = total - (smart.manual_capture - time_global())
 	draw(bar, smart, math.max(1, math.min(100, gone * 100 / total)))
@@ -86,7 +94,9 @@ local function info(smart)
 	end
 	if smart.owning_faction == "none" and not sim_smart.already_captured_smarts[smart.id] then return end
 	bar = bar or new_bar(smart.id)
-	if bar then draw(bar, smart, smart.owning_faction == sim_brain.actor_faction and 100 or 0, smart.owning_faction) end
+	if not bar then return end
+	lamps(bar, false)
+	draw(bar, smart, smart.owning_faction == sim_brain.actor_faction and 100 or 0, smart.owning_faction)
 end
 
 -- for tests

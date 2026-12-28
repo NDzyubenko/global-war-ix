@@ -472,10 +472,10 @@
 		<text>Лечь / встать</text>
 	</string>
 	<string id="gw_hud_health">
-		<text>ЗДОРОВЬЕ</text>
+		<text>Здоровье</text>
 	</string>
 	<string id="gw_hud_armor_name">
-		<text>БРОНЯ</text>
+		<text>Броня</text>
 	</string>
 	<string id="gw_menu_sub">
 		<text>Война группировок</text>

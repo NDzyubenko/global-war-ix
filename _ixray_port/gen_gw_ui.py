@@ -1,4 +1,5 @@
-# One look for every window: flat dark translucent panels, thin light lines, gold accent (ui_example.png).
+# One look for every window: dirty lined glass in dark metal with warm lamps, after the main menu of Call of Pripyat
+# (drawn by gen_gw_ui_glass.py; what is plain, thin lines and strips, is drawn here).
 # Every atlas of the interface is repainted in place: the same files, ids and rectangles, so the markup of the
 # windows stays valid. Goes into the top layer 40_gw_ui; the HUD and the fonts are done by gen_gw_ui_hud.py.
 # usage: python gen_gw_ui.py <ixr_addons folder> <base gamedata> <40_gw_ui layer>
@@ -8,7 +9,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ADDONS, BASE, OUT = sys.argv[1:4]
 K = 4                                            # supersampling
-BG, LIGHT, GOLD, RED = (14, 17, 18), (236, 240, 236), (214, 178, 92), (226, 96, 80)
+BG, LIGHT, GOLD, RED = (14, 17, 18), (236, 240, 236), (236, 176, 60), (226, 96, 80)
 LAYERS = [BASE] + [os.path.join(ADDONS, d) for d in sorted(os.listdir(ADDONS)) if os.path.join(ADDONS, d) != os.path.normpath(OUT)
                    and not d.startswith('40_')]
 
@@ -201,8 +202,10 @@ class Atlas:
         self.im.save(p)
 
 
-part = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gen_gw_ui_icons.py')
-exec(compile(open(part, encoding='utf-8').read(), part, 'exec'))
+old_rounded = rounded
+for part in ('gen_gw_ui_icons.py', 'gen_gw_ui_glass.py'):
+    part = os.path.join(os.path.dirname(os.path.abspath(__file__)), part)
+    exec(compile(open(part, encoding='utf-8').read(), part, 'exec'))
 done = []
 
 
@@ -265,7 +268,9 @@ a.draw((38, 739, 237, 16), lambda d, k: d.rounded_rectangle(k(0, 6.5, 237, 9.5),
 r = a.get('ui_ingame2_opt_slider_box_e')
 if r:
     a.im.paste(LIGHT + (0,), (r[0], r[1], r[0] + r[2], r[1] + r[3]))
-    a.draw(r, lambda d, k: d.ellipse(k(r[2] / 2 - 6.5, 1.5, r[2] / 2 + 6.5, 14.5), fill=GOLD + (255,)))
+    knob = Sheet(round(r[2] * SCREEN[0]), round(r[3] * SCREEN[1]))
+    lit(knob, knob.w / 2, knob.h / 2, 7, True, .6)
+    a.put(r, fit(knob.image(), r[2], r[3]))
 for i in ('ui_ingame2_hint_wnd_information', 'ui_ingame2_hint_wnd_properties', 'ui_ingame2_hint_wnd_upgrades'):
     r = a.get(i)
     if r:
@@ -322,12 +327,14 @@ if r:                                            # the talk above, the answers b
 
 a = atlas('ui_custom_elements')
 a.box('ui_custom_elements_progress_bar_bg', radius=6, fill=BG + (190,), line=LIGHT + (40,))
-a.box('ui_custom_elements_progress_bar', radius=5, fill=(255, 255, 255, 230), line=None)
+r = a.get('ui_custom_elements_progress_bar')
+a.put(r, segments(r[2], r[3], 10, gap=2))
 
 # ------------------------------------------------------------------ PDA
 a = atlas('ui_actor_pda')
 r = a.get('ui_ingame2_pda_texture')
-a.put(r, rounded(r[2], r[3], 18, (11, 14, 15, 250), LIGHT + (50,), 1.5))
+body = glass(1536, 1080, .80, 24, True, cracks=((.93, .90, 150, 0), (.05, .09, 90, 0)), seed=5, dirt=.6)
+a.put(r, fit(body.image(), r[2], r[3]))
 a.im.paste(BG + (0,), (0, 28, 96, 63))           # the strips behind the tabs, with all their old edges
 a.im.paste(LIGHT + (0,), (18, 231, 108, 238))
 for b in ('ui_ingame2_pda_buttons_leftside', 'ui_ingame2_pda_buttons_rightside', 'ui_ingame2_pda_ranking_center_caption'):
@@ -348,9 +355,8 @@ for part in ('b', 'back', 'e', 'line'):
     a.im.paste(LIGHT + (40,), (r[0], r[1] + 1, r[0] + r[2], r[1] + 2))
 a.button('ui_ingame2_pda_button', 6, (3, 0), active='t')
 a.button('ui_ingame2_pda_smallbutton', 5)
-r = a.get('ui_ingame2_pda_smallbutton_t')        # a filter that is on: calm, with a gold line
-a.state(r, 'e', 5)
-a.draw(r, lambda d, k: d.rounded_rectangle(k(50, r[3] - 3, r[2] - 50, r[3] - 1), K, fill=GOLD + (255,)))
+for s, on in (('e', False), ('t', True)):        # a filter: its lamp is on or off
+    a.state(a.get('ui_ingame2_pda_smallbutton_' + s), 'e', 5, bulb=on)
 a.frame('ui_ingame2_pda_ranking_icon_over', radius=4, fill=GOLD + (18,), line=GOLD + (150,))
 for i in ('ui_ingame2_pda_missionlist_button_leftside', 'ui_ingame2_pda_smallbuttons_rightside'):
     a.box(i, radius=4, fill=BG + (0,), line=None)
