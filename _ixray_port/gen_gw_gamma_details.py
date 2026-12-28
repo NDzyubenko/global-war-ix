@@ -2,13 +2,14 @@
 # The game lays a small "detail" picture over each surface: grain of wood, pores of concrete. The texture packs of
 # layers 53, 54 and 61 came with descriptions (.thm) that have no such picture, so near the camera their surfaces are
 # smeared. This layer holds only descriptions: those of the packs, with the detail of the game's own ones put back.
-# Not one picture of IXRTR or of the packs is replaced.
+# No picture of IXRTR or of the packs is replaced, except OWN: there the game's old one is sharper.
 # With --gamma it also takes what GAMMA itself has: ground textures (never over layers 53, 55 and 61) and gun textures
 # that some models ask for and nobody has. They are other people's work and are NOT in the repository.
 # usage: python gen_gw_gamma_details.py <game dir> [--gamma <GAMMA RC3>] [--packs <dir>]... [--report <file>]
 import argparse, os, re, struct, sys
 import gen_gw_gamma_textures as g
 
+OWN = ['wood\\wood_stolb'] # IXRTR's is 512 wide, the game's 1024
 NAME, PACKS = '70_gw_detail', ('53', '54', '61')
 PARAM, DETAIL, DIFFUSE_DETAIL, BUMP_DETAIL = 0x0812, 0x0815, 1 << 23, 1 << 26
 GUNS = '''wpn_handguard_ak_molot_vepr_km_vpo_209 wpn_mag_ak74_izhmash_6l23_545x39_30 wpn_mount_pp-19-01_izhmash_izh-9x19_sb9
@@ -118,6 +119,11 @@ def main():
         if flags:
             layer.put(k, with_detail(last[k], flags, chunk))
             done += 1
+    for n in OWN:
+        n = 'textures\\' + n
+        for tail in ('.dds', '.thm'):
+            with open(base[n + tail], 'rb') as f:
+                layer.put(n + tail, f.read())
     print('details put back: %d, had one already: %d' % (done, had))
     for n, m in sorted(means.items()):
         log.append('detail %s mean %s' % (n, m))
