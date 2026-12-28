@@ -1,11 +1,12 @@
-# Layers 50-52, 58, 62: graphics mods made for Anomaly/GAMMA, adapted to IX-Ray. The mods themselves are other people's
+# Layers 50-52, 58, 62, 63: graphics mods made for Anomaly/GAMMA, adapted to IX-Ray. The mods themselves are other people's
 # work and are NOT in the repository: this script takes what is needed from the unpacked mods.
 # usage: python gen_gw_gamma.py <dir with the unpacked mods> <ixr_addons dir of the game> [particles.xr of the game]
 #   50_gw_anomalies  "Arrival": particles, textures, sounds and lights of the anomalies; damage and timing stay ours
 #   51_gw_marsh_fog  "Man I Love Fog": fog patches over the Marsh
 #   52_gw_puddles    puddles that reflect the place, after "Glossy Puddles", written anew for IX-Ray; rings of rain drops on open water
 #   58_gw_light      haze that glows around the sun and calmer colours, as in GAMMA; written for IX-Ray, no files of mods
-#   62_gw_grass      grass that bends in the wind; the tufts themselves are in layer 56 (gen_gw_gamma_textures.py)
+#   62_gw_grass      grass that bends in the wind, tree crowns lit as round bodies; the pictures and tufts are in layer 56
+#   63_gw_torch      the head torch without its searchlight
 import glob, os, re, shutil, struct, sys
 
 MODS, ADDONS = sys.argv[1:3]
@@ -278,7 +279,8 @@ def puddles():
     print('62_gw_grass')
     out = os.path.join(new_layer('62_gw_grass'), 'shaders', 'd3d11')
     os.makedirs(out)
-    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_grass.hlsli'), out)
+    for f in ('gw_grass.hlsli', 'gw_trees.hlsli'):
+        shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
     patch('deffer_detail.vs.hlsl', ('StructuredBuffer<InstanceData>', '#include "gw_grass.hlsli"\n\nStructuredBuffer<InstanceData>'),
           ('''    float dp = calc_cyclic(dot(pos_world, wave.xyz) + wave.w);
     float H = I.pos.y * det.scale;
@@ -293,14 +295,38 @@ def puddles():
 		pos_old.xz += calc_xz_wave(dir2D_old.xz * inten_old, I.pos.w);
 ''', '''		pos_old.xyz += GwGrassWind(det.pos, pos_world, I.pos.w, H, wave_old, dir2D_old.xz);
 '''), ('    float3 Pe = mul(m_WV, pos);\n', '    float3 Pe = mul(m_WV, pos);\n    hemi *= lerp(GW_GRASS_ROOT, 1.0f, saturate(I.pos.w));\n'))
+    patch('deffer_lod.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_trees.hlsli"\n'),
+          ('''	N = mul(ViewTransform, N);
+''', '''	#if defined(USE_TREEWAVE) && defined(USE_AREF)
+		N = mul((float3x3)m_V, GwLeafNormal(mul((float3x3)Transform, N), pos.xyz, float3(Transform._14, Transform._24, Transform._34)));
+	#else
+		N = mul(ViewTransform, N);
+	#endif
+'''), ('''        T.z, B.z, N.z));
+''', '''        T.z, B.z, N.z));
+
+	#if defined(USE_TREEWAVE) && defined(USE_AREF)
+		N = mul((float3x3)m_V, GwLeafNormal(mul((float3x3)Transform, N), pos.xyz, float3(Transform._14, Transform._24, Transform._34)));
+		xform[0].z = N.x;
+		xform[1].z = N.y;
+		xform[2].z = N.z;
+	#endif
+'''))
     # only the grass is compiled with FIX_CULL_NORMAL
-    patch('deffer_base.ps.hlsl', ('#include "sload.hlsli"\n', '#include "sload.hlsli"\n#ifdef FIX_CULL_NORMAL\n#include "gw_grass.hlsli"\n#endif\n'),
+    patch('deffer_base.ps.hlsl', ('#include "sload.hlsli"\n', '#include "sload.hlsli"\n#ifdef FIX_CULL_NORMAL\n#include "gw_grass.hlsli"\n#elif defined(USE_TREEWAVE)\n#include "gw_trees.hlsli"\n#endif\n'),
+          ('    SloadNew(I, M);\n', '    SloadNew(I, M);\n#if defined(USE_TREEWAVE) && defined(USE_AREF) && defined(USE_LEGACY_LIGHT) && !defined(FIX_CULL_NORMAL)\n    M.Gloss *= GW_LEAF_GLOSS;\n#endif\n'),
           ('	float3(I.M1.z, I.M2.z, I.M3.z) *= is_front_face * 2.0f - 1.0f;\n',
            '	float3 GrassN = GwGrassNormal(float3(I.M1.z, I.M2.z, I.M3.z) * (is_front_face * 2.0f - 1.0f));\n'
            '	I.M1.z = GrassN.x;\n	I.M2.z = GrassN.y;\n	I.M3.z = GrassN.z;\n'))
     configs = os.path.join(os.path.dirname(os.path.dirname(out)), 'configs')
     os.makedirs(configs)
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'mod_system_gw_grass.ltx'), configs)
+
+    print('63_gw_torch')
+    configs = os.path.join(new_layer('63_gw_torch'), 'configs')
+    os.makedirs(os.path.join(configs, 'models', 'objects'))
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'mod_system_gw_torch.ltx'), configs)
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'light_night.ltx'), os.path.join(configs, 'models', 'objects'))
 
 
 WATER_SKY = '''	float3 env = lerp(env0, env1, L_ambient.w);

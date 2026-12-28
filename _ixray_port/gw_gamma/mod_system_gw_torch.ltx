@@ -1,0 +1,13 @@
+; Shape and strength of the beam of the head torch (light_beam.hlsli). The engine's own values: intensity 3, core gain
+; 1.5, near boost 2.5: up close the middle of the spot was ten times brighter than sunlit ground.
+![device_torch]
+beam_intensity               = 1.15		; the whole beam
+beam_core_gain               = 0.8		; how much brighter the middle is
+beam_core_size               = 0.26		; size of the middle, 1 = the whole cone
+beam_size                    = 0.72		; size of the bright spot
+beam_edge_softness           = 0.85		; 0 = cut with a knife, 1 = fades from the very middle
+beam_spill                   = 0.09		; faint light around the spot
+beam_ring                    = 0.02		; ring at the edge of the spot
+beam_edge_warmth             = 0.35
+beam_reference_distance      = 8.0		; metres: farther than this the light falls with the square of the distance
+beam_near_boost_max          = 1.2		; and this is the most it can grow when closer

@@ -395,7 +395,9 @@ def terrain():
 
 # --------------------------------------------------------------------------------------------------------------- flora
 # the mod names them lfo\lftrees_x and lfo\lfo_trees\bark\trees_x; kamysh, tina, osoka have another layout there
-BRANCHES = ['vetkagreen1', 'vetkagreen3', 'vetkabig', 'vetkasux1_v', 'vetkasux2', 'kamish_big_01', 'kamish_big_02']
+# not taken: vetkagreen3 (a spruce twig, but the game hangs it on leafy trees), vetkabig (bare instead of autumn leaves),
+# vetkasux2 (grows from another corner of the picture, so it hangs in the air beside its branch)
+BRANCHES = ['vetkasux1_v', 'kamish_big_01', 'kamish_big_02']
 BARKS = ['bark', 'bark_a_01', 'bark_a_02', 'bark_sux_mox', 'dub_bark']
 
 
@@ -416,8 +418,41 @@ def flora():
         layer.skipped.append('grass: needs Pillow, run "python -m pip install pillow" and start again')
     else:
         Image.MAX_IMAGE_PIXELS = None
+        src, dst = t + 'lfo\\lftrees_vetkagreen1.dds', t + 'trees\\trees_vetkagreen1.dds'
+        if src in files and dst in GAME:
+            layer.put(dst, leafy_branch(files[src], GAME[dst], Image))
         grass(layer, files, Image)
     layer.report()
+
+
+def leafy_branch(new, old, Image):
+    """The mod's willow branch is thin for trees made of a few dozen cards: the same branch is laid behind it twice,
+    smaller, darker and turned round its root in the lower left corner. The game's description without relief stays."""
+    from PIL import ImageChops, ImageStat
+    n = min(2048, ARGS.max)
+    a = picture(Image, open(new, 'rb').read(), n).resize((n, n), Image.LANCZOS)
+    # its catkins are nearly white and look like holes from afar
+    r, g, b, alpha = a.split()
+    white = b.point(lambda v: min(255, max(0, v - 45) * 6))
+    green = Image.merge('RGB', [a.convert('L').point(lambda v, k=k: round(v * k)) for k in (.62, .7, .36)])
+    a = Image.composite(green, a.convert('RGB'), ImageChops.multiply(white, alpha))
+    a.putalpha(alpha)
+    out = Image.new('RGBA', (n, n))
+    for turn, size, light in ((-7, .85, .62), (8, .88, .74), (0, 1, 1)):
+        c = Image.new('RGBA', (n, n))
+        m = round(n * size)
+        c.paste(a.resize((m, m), Image.LANCZOS), (0, n - m))
+        c = c.rotate(turn, Image.BICUBIC, center=(0, n - 1))
+        c = Image.merge('RGBA', [x.point(lambda v: round(v * light)) for x in c.split()[:3]] + [c.getchannel('A')])
+        out = Image.alpha_composite(out, c)
+
+    def mean(im):
+        return ImageStat.Stat(im.convert('RGB'), im.getchannel('A').point(lambda v: 255 * (v > 127))).mean
+    k = [x / y for x, y in zip(mean(picture(Image, open(old, 'rb').read(), 1024)), mean(out))]
+    alpha = out.getchannel('A')
+    out = Image.merge('RGB', [c.point(lambda v: min(255, round(v * x))) for c, x in zip(clean_edges(out, Image).split(), k)])
+    out.putalpha(alpha)
+    return encoded(out, Image, b'DXT5')
 
 
 # plants in the mod's atlases, in 1/256 of the side: left, top, right, bottom. The ground line is the bottom.

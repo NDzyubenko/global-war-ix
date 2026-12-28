@@ -1,0 +1,17 @@
+; The head torch, player's and stalkers' alike (included by the torch model). The old engine took range and colour as
+; they are; IX-Ray's new beam multiplies the light up to 20 times, see [device_torch] in mod_system_gw_torch.ltx
+[torch_definition]
+range           = 32
+range_r2        = 32
+color           = 0.62,0.59,0.54,0.2
+color_r2        = 0.62,0.59,0.54,0.35
+omni_range      = 1.5
+omni_range_r2   = 0.75
+omni_color      = 0.35,0.33,0.3,0.1
+omni_color_r2   = 0.35,0.33,0.3,0.1
+color_animator  = empty
+spot_texture    = internal\internal_light_torch_r2
+spot_angle      = 72
+glow_texture    = glow\glow_torch_r2
+glow_radius     = 0.2
+guide_bone      = lights_bone
