@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="gw_leader_stage_1">
+		<text>Stage 1 of 3</text>
+	</string>
+	<string id="gw_leader_stage_2">
+		<text>Stage 2 of 3: the armour holds more</text>
+	</string>
+	<string id="gw_leader_stage_3">
+		<text>Stage 3 of 3: give him no rest</text>
+	</string>
+	<string id="gw_leader_stage_3_heals">
+		<text>Stage 3 of 3: he is healing</text>
+	</string>
+	<string id="gw_leader_dead">
+		<text>The leader is dead</text>
+	</string>
+</string_table>

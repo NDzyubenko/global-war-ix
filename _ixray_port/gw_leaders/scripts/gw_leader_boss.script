@@ -1,0 +1,245 @@
+-- Faction leaders are fought in three stages, one for each third of their health:
+--   1 : a strong man, as the difficulty makes him
+--   2 : his armour holds more, he takes TOUGH_TAKES of every hit
+--   3 : the same, and he slowly heals, but never above his last third
+-- One hit never takes him over the end of a stage, so no stage is skipped. A stage passed does not come back.
+-- The engine tells of a hit before it takes the health away, and the factor set here counts for that very hit.
+
+------------------------------------------------------------------------------- to tune
+local LINE = { 2 / 3, 1 / 3, 0 }	-- health at which a stage ends
+local TOUGH_TAKES = 0.65		-- stages 2 and 3: the part of a hit that gets through (0.65 = 35% denser)
+local HEAL = 0.006			-- stage 3: health a second (0.006 = the whole third in 55 s)
+local HEAL_PAUSE = 4000			-- ms without healing after a hit
+local SOFT, MOST = 0.08, 0.16		-- a hit above SOFT is worth less and less, never more than MOST: no gun kills him in five shots
+local SHOW_MS = 15000			-- the bar stays this long after the last hit
+local SHOW_DIST = 80			-- metres: farther than this no bar
+
+------------------------------------------------------------------------------- what the engine does to a hit after us
+-- immunity to bullets by the model (models\capture\*.ltx, creatures\immunities.ltx): the outfits of the leaders differ ten
+-- times, all of them are brought to one: USUAL
+local USUAL = 0.2
+local IMMUNITY = {
+	alfa_leader = 0.1, leader_angel = 0.4, apocalypse_leader = 0.1, bandit_leader = 0.2, csky_leader = 0.2, darkstalker_leader = 0.2,
+	leader_dead = 0.4, deathsquadron_leader = 0.2, dolg_leader = 0.08, ecolog_leader = 0.06, fantom_leader = 0.08, freedom_leader = 0.08,
+	greh_leader = 0.2, hunter_leader = 0.4, isg_leader = 0.4, kontrol_leader = 0.08, killer_leader = 0.08, leader_mirotvorec = 0.2,
+	monolith_leader = 0.08, stalker_leader = 0.4, osoznanie_leader = 0.08, posleduden_leader = 0.4, renegate_leader = 0.4, sby_leader = 0.08,
+	slizni_leader = 0.4, army_leader = 0.2, varyag_leader = 0.06, velhan_leader = 0.1, veter_leader = 0.2, vgr_leader = 0.08,
+	voenstal_leader = 0.8, zombied_leader = 0.4, terrorust_leader = 0.4,
+}
+local HEAD = 15
+local bone_scale = {}			-- bone -> scale of [stalker_damage]
+
+local function scale_of(npc, bone)
+	if type(bone) ~= "number" or bone < 0 or bone > 1000 then return 0.5 end
+	local k = bone_scale[bone]
+	if not k then
+		local name = npc:get_bone_name_by_id(bone)
+		local line = name and system_ini():line_exist("stalker_damage", name) and system_ini():r_string("stalker_damage", name)
+		k = tonumber(line and string.match(line, "[%d%.]+")) or 0.5
+		bone_scale[bone] = k
+	end
+	return k
+end
+
+local function immunity_of(npc)
+	local visual = string.lower(npc:get_visual_name() or "")
+	return IMMUNITY[string.match(visual, "([%w_]+)%.ogf$") or string.match(visual, "([%w_]+)$") or ""] or USUAL
+end
+
+------------------------------------------------------------------------------- stages
+local leaders = {}			-- id -> { stage, imm, hit = time of the last one, shown_till }
+local EPS = 0.0005
+
+function is_leader(npc)
+	local section = npc:section()
+	return section ~= nil and string.find(section, "^sim_default_.+_leader") ~= nil
+end
+
+function stage_of(health)
+	return health > LINE[1] + EPS and 1 or health > LINE[2] + EPS and 2 or 3
+end
+
+-- the health one hit takes: power is what the armour let through
+function loss(power, scale, stage, difficulty)
+	local x = power * scale * USUAL * difficulty
+	if x > SOFT then x = SOFT + (MOST - SOFT) * (1 - math.exp((SOFT - x) / (MOST - SOFT))) end
+	return stage > 1 and x * TOUGH_TAKES or x
+end
+
+-- below a fifth of health people fall down wounded and any bullet finishes them: not the leader, he fights to the end
+local function no_wounds(npc)
+	local st = db.storage[npc:id()]
+	local w = st and st.wounded
+	if w and w.wound_manager and not (w.hp_state and next(w.hp_state) == nil) then
+		w.hp_state, w.hp_state_see, w.hp_victim, w.hp_cover, w.hp_fight = {}, {}, {}, {}, {}
+	end
+end
+
+local function entry(npc)
+	local id = npc:id()
+	local e = leaders[id]
+	if not e then
+		e = { stage = stage_of(npc.health), imm = immunity_of(npc), hit = 0 }
+		leaders[id] = e
+	end
+	return e
+end
+
+-- health above the stage he has come to (natural healing, medkits) is taken away; a new stage is noticed
+local function keep_stage(npc, e)
+	local h = npc.health
+	if e.stage > 1 and h > LINE[e.stage - 1] + EPS then
+		h = LINE[e.stage - 1]
+		npc:set_health_ex(h)
+	end
+	e.stage = math.max(e.stage, stage_of(h))
+	return h
+end
+
+local function npc_on_hit(npc, amount, dir, who, bone)
+	if bone == "from_death_callback" or not (npc and is_leader(npc) and npc:alive()) then return end
+	-- xr_motivator gives 15% of health back to a man whom a hit not in the head should have killed: a leader never died so
+	if bone ~= HEAD and amount * npc:get_hit_damage_factor() >= npc.health * 100 then npc.health = -0.15 end
+	no_wounds(npc)
+	local e, now = entry(npc), time_global()
+	local h = keep_stage(npc, e)
+	e.hit = now
+	local power, scale = amount / 100, scale_of(npc, bone)
+	if power <= 0 then return end
+	local take = loss(power, scale, e.stage, gw_difficulty.leader_factor())
+	local left = h - LINE[e.stage]
+	if e.stage < 3 and take > left then take = left end
+	npc:set_hit_damage_factor(take / (power * scale * e.imm))
+	if who and who:id() == 0 then e.shown_till = now + SHOW_MS end
+end
+
+local next_look, next_tick, last_tick = 0, 0, 0
+
+local function look_for_leaders()
+	for i = 1, #db.OnlineStalkers do
+		local id = db.OnlineStalkers[i]
+		local npc = not leaders[id] and level.object_by_id(id)
+		if npc and npc:alive() and is_leader(npc) then entry(npc) end
+	end
+end
+
+local function tick(now)
+	local dt = math.min(1, (now - last_tick) / 1000)
+	last_tick = now
+	for id, e in pairs(leaders) do
+		local npc = level.object_by_id(id)
+		if not npc then
+			leaders[id] = nil
+		elseif npc:alive() then
+			no_wounds(npc)
+			local h = keep_stage(npc, e)
+			if e.stage == 3 and h > 0 and now - e.hit > HEAL_PAUSE and h < LINE[2] then
+				npc.health = math.min(HEAL * dt, LINE[2] - h)
+				e.heals = true
+			else
+				e.heals = false
+			end
+		end
+	end
+end
+
+------------------------------------------------------------------------------- the bar
+local STAGES = 3
+local bar
+
+class "gw_leader_bar" (CUIScriptWnd)
+function gw_leader_bar:__init() super()
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_gw_leader.xml")
+	self.card = xml:InitStatic("card", self)
+	self.stage = {}
+	for i = 1, STAGES do self.stage[i] = xml:InitProgressBar("card:stage_" .. i, self.card) end
+	self.title = xml:InitStatic("card:name", self.card)
+	self.percent = xml:InitStatic("card:percent", self.card)
+	self.state = xml:InitStatic("card:state", self.card)
+	self.card:Show(false)
+	self.texts = {}
+end
+function gw_leader_bar:__finalize() end
+
+function gw_leader_bar:text(name, str)
+	if self.texts[name] == str then return end
+	self.texts[name] = str
+	self[name]:TextControl():SetText(str)
+end
+
+function gw_leader_bar:draw(npc, e)
+	local h = npc:alive() and math.max(0, npc.health) or 0
+	local faction = npc:character_community()
+	for i = 1, STAGES do
+		local top, low = LINE[i - 1] or 1, LINE[i]
+		self.stage[i]:SetProgressPos(math.max(0, math.min(100, (h - low) / (top - low) * 100)))
+	end
+	local hot = e.stage > 1 and npc:alive()
+	if self.hot ~= hot then
+		self.hot = hot
+		self.card:InitTexture(hot and "gw_leader_card_hot" or "gw_leader_card")
+	end
+	self:text("title", string.gsub(npc:character_name() or "", "_", " ") .. ", " .. ui_mm_faction_editor.GetName(faction))
+	self:text("percent", string.format("%d %%", h > 0 and math.max(1, math.floor(h * 100 + 0.5)) or 0))
+	self:text("state", game.translate_string(not npc:alive() and "gw_leader_dead" or e.heals and "gw_leader_stage_3_heals" or "gw_leader_stage_" .. e.stage))
+end
+
+-- of several leaders the one hit last
+local function chosen(now)
+	local best, best_e
+	for id, e in pairs(leaders) do
+		if e.shown_till and now < e.shown_till and (not best_e or e.shown_till > best_e.shown_till) then
+			local npc = level.object_by_id(id)
+			if npc and npc:position():distance_to(db.actor:position()) < SHOW_DIST then best, best_e = npc, e end
+		end
+	end
+	return best, best_e
+end
+
+local function show(now)
+	local npc, e = chosen(now)
+	if npc and not bar then
+		bar = gw_leader_bar()
+		get_hud():AddDialogToRender(bar)
+	end
+	if not bar then return end
+	local pda, bag = ActorMenu.get_pda_menu(), ActorMenu.get_actor_menu()
+	local on = npc ~= nil and level.indicators_shown() and not (pda and pda:IsShown() or bag and bag:IsShown())
+	if on then bar:draw(npc, e) end
+	if bar.on ~= on then
+		bar.on = on
+		bar.card:Show(on)
+	end
+end
+
+------------------------------------------------------------------------------- callbacks
+local function actor_on_update()
+	local now = time_global()
+	if now >= next_look then
+		next_look = now + 2000
+		look_for_leaders()
+	end
+	if now >= next_tick then
+		next_tick = now + 250
+		tick(now)
+		show(now)
+	end
+end
+
+local function npc_on_death(npc)
+	local e = npc and leaders[npc:id()]
+	if e and e.shown_till then e.shown_till = time_global() + 4000 end
+end
+
+local function forget()
+	leaders = {}
+	if bar then get_hud():RemoveDialogToRender(bar) bar = nil end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("npc_on_hit_callback", npc_on_hit)
+	RegisterScriptCallback("npc_on_death_callback", npc_on_death)
+	RegisterScriptCallback("actor_on_net_destroy", forget)
+end

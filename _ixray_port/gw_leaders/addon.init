@@ -1,0 +1,4 @@
+name: gw_leaders
+depends:
+  - ixray_core
+  - war_core
