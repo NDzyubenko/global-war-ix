@@ -26,6 +26,27 @@ local SKY = {
 	{"af3_%s_clear_4", 4.75, 0, -0.2, hours = 3.5, seconds = 20, yaw = 2.7, changes = {[6] = "gw_clear_1"}},
 	{"gw_cloudy_1", 19.5, 0, -0.1}, {"af3_%s_foggy", 7, 0, -0.1}, {"af3_%s_clear_4", 9, 0, -0.35},
 }
+-- run("places"): a look around at points of the level, for textures
+local function places()
+	local id, all, r = game_graph():vertex(alife():actor().m_game_vertex_id):level_id(), {}, {}
+	for name, smart in pairs(SIMBOARD.smarts_by_names) do
+		if game_graph():vertex(smart.m_game_vertex_id):level_id() == id then
+			table.insert(all, {name = name, at = vector():set(level.vertex_position(smart.m_level_vertex_id))})
+		end
+	end
+	table.sort(all, function(a, b) return a.name < b.name end)
+	while #r < 10 and #all > 0 do -- each next one as far as possible from those before
+		local best, far = 1, -1
+		for i, p in ipairs(all) do
+			local near = 1e9
+			for _, q in ipairs(r) do near = math.min(near, p.at:distance_to_sqr(q.at)) end
+			if near > far then best, far = i, near end
+		end
+		table.insert(r, table.remove(all, best))
+	end
+	for i, p in ipairs(r) do r[i] = {"gw_clear_1", 14, 10 * 10 / 3600, 10, 0, 0, at = p.at, place = p.name} end
+	return r
+end
 local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
 local dir, started, brightness = nil, 0, "slight"
 
@@ -66,6 +87,7 @@ local function look_down(down, yaw)
 end
 
 local function prepare(s)
+	if s.at then place, heading = s.at, 0 end
 	if s[5] then stand(s[5], s[6]) end
 	con("al_time_factor 10")
 	set_hour(s[2])
@@ -80,7 +102,9 @@ local function prepare(s)
 end
 
 function run(moments)
-	if moments then
+	if moments == "places" then
+		SCENES, PRE = places(), 6000
+	elseif moments then
 		SCENES = {}
 		for i, m in ipairs(moments == "water" and WATER or moments == "sky" and SKY or MOMENTS) do SCENES[i] = {m[1], m[2], m.hours or 10 * 6 / 3600, m.seconds or 6, m[3], m[4], yaw = m.yaw, changes = m.changes} end
 		PRE = 9000
@@ -111,6 +135,7 @@ function run(moments)
 			other = string.gsub(other, "%%s", brightness)
 			if level.get_weather() ~= other then level.set_weather(other, false) end
 		end
+		if stage == "roll" and SCENES[n].at then db.actor:set_actor_direction(-(now - t0) / 10000 * 2 * math.pi) end
 		if stage == "next" then
 			n = n + 1
 			if not SCENES[n] then
@@ -126,7 +151,7 @@ function run(moments)
 			local at, dir = db.actor:position(), device().cam_dir
 			say(string.format("at %.2f %.2f %.2f heading %.2f pitch %.2f", at.x, at.y, at.z, dir:getH(), dir:getP()))
 			con("al_time_factor " .. string.format("%.2f", s[3] * 3600 / s[4]))
-			say(string.format("scene %d %s from %02d:%02d hours %.2f seconds %d weather %s", n, s.name, level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
+			say(string.format("scene %d %s from %02d:%02d hours %.2f seconds %d weather %s", n, s.place or s.name, level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
 			stage, t0, frames = "roll", now, 0
 		elseif moments == true and stage == "roll" and now - t0 > 3000 and now - t0 <= 6000 then
 			if not SCENES[n].plain then SCENES[n].plain = true con("r_developer_float_2 0") end

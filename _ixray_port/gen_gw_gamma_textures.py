@@ -6,6 +6,9 @@
 #   55_gw_terrain   "Terrain Textures Redone": ground details with relief (parallax)
 #   56_gw_flora     "Grass and Trees" by PanceRide: bark, branches, reeds, ivy, grass (grass needs Pillow)
 #   57_gw_skies     "Weather Expansion": sharper versions of the skies the game already has
+#   61_gw_packs     "ATO 5", "Rotten Life 2.0", "Classic Textures" (only with --packs <dir with them>; needs Pillow):
+#                   whose texture goes where is written in gw_gamma/texture_packs.txt
+# --only 61 makes the last one alone.
 # A mod that is not found is skipped. Only textures the game knows by name are taken: nothing else would be used.
 # --max caps the texture size: the mods go up to 8192, which no video memory survives over a whole level.
 import argparse, array, os, re, shutil, struct, sys
@@ -55,7 +58,9 @@ class Dds:
 
     def __init__(self, path):
         with open(path, 'rb') as f:
-            b = f.read()
+            self.load(f.read())
+
+    def load(self, b):
         if b[:4] != b'DDS ':
             raise ValueError('not a dds')
         self.h, self.w = struct.unpack_from('<2I', b, 12)
@@ -248,9 +253,10 @@ class Layer:
             print('    ! ' + s)
 
 
-def take(layer, files, src, dst=None, match=None):
+def take(layer, files, src, dst=None, match=None, colour=None, relief=None):
     """one texture of a mod with its bump and description, under the game's name `dst`.
-    match: None = as it is, 'light' = as bright as the game's own, 'colour' = also the same mean colour"""
+    match: None = as it is, 'light' = as bright as the game's own, 'colour' = also the same mean colour
+    colour: the finished picture, if somebody else has made it; relief: the size limit of the bump"""
     dst = dst or src
     dds, bump_name = files[src + '.dds'], None
     ours, theirs = GAME.get(dst + '.thm'), files.get(src + '.thm')
@@ -271,22 +277,23 @@ def take(layer, files, src, dst=None, match=None):
             return
         if src + '_bump.dds' in files and dst + '_bump.dds' in GAME:
             bump_name, bump_src = dst + '_bump', src + '_bump'
+    relief = min(relief or ARGS.max, ARGS.max)
     try:
-        t = Dds(dds)
+        t = None if colour else Dds(dds)
         old = Dds(GAME[dst + '.dds']).mean() if match else None
         new = t.mean() if old else None
         if new and min(new) > 0:
             light = sum(x * y for x, y in zip(old, (.3, .59, .11))) / sum(x * y for x, y in zip(new, (.3, .59, .11)))
             k = [x / y for x, y in zip(old, new)] if match == 'colour' else [light] * 3
             t.gain([min(4, max(.5, x)) for x in k])
-        data = t.shrink(ARGS.max).data()
+        data = colour or t.shrink(ARGS.max).data()
         bumps = []
         if bump_name and bump_name + '.dds' not in layer.done:
-            bumps.append((bump_name + '.dds', Dds(files[bump_src + '.dds']).shrink(ARGS.max).data()))
+            bumps.append((bump_name + '.dds', Dds(files[bump_src + '.dds']).shrink(relief).data()))
             if src + '_height.dds' in files and 'detail\\' in dst:
                 x = bump_x_with_height(Dds(files[src + '_height.dds']).shrink(min(1024, ARGS.max)))
             elif bump_src + '#.dds' in files and os.path.getsize(files[bump_src + '#.dds']) > 1024:
-                x = Dds(files[bump_src + '#.dds']).shrink(min(1024, ARGS.max)).data()
+                x = Dds(files[bump_src + '#.dds']).shrink(min(1024, relief)).data()
             else:
                 x = flat_bump_x()
             bumps.append((bump_name + '#.dds', x))
@@ -597,20 +604,152 @@ def skies():
     layer.report()
 
 
-a = argparse.ArgumentParser()
-a.add_argument('mods')
-a.add_argument('game')
-a.add_argument('--out')
-a.add_argument('--max', type=int, default=2048)
-ARGS = a.parse_args()
-OUT = ARGS.out or os.path.join(ARGS.game, 'ixr_addons')
-GAME = {k: v for k, v in index(os.path.join(ARGS.game, 'gamedata')).items() if k.startswith(('textures\\', 'levels\\'))}
-if not GAME:
-    die('no gamedata\\textures in ' + ARGS.game)
-addons = os.path.join(ARGS.game, 'ixr_addons')
-for d in sorted(os.listdir(addons)) if os.path.isdir(addons) else []:
-    if os.path.isdir(os.path.join(addons, d)) and not re.match(r'5[0-7]_gw_', d):
-        GAME.update((k, v) for k, v in index(os.path.join(addons, d)).items() if k.startswith(('textures\\', 'levels\\')))
-os.makedirs(OUT, exist_ok=True)
-for part in (vehicles, terrain, flora, skies, ixrtr):
-    part()
+# --------------------------------------------------------------------------------------------------------------- packs
+def picture(Image, data, limit):
+    """the first level that fits into `limit`, decoded; Pillow knows BC7, Dds only the layout"""
+    import io
+    t = Dds.__new__(Dds)
+    t.load(data)
+    for o, w, h in t.levels():
+        if max(w, h) <= limit:
+            break
+    head = bytearray(t.head)
+    struct.pack_into('<2I', head, 12, h, w)
+    struct.pack_into('<I', head, 28, 1)
+    im = Image.open(io.BytesIO(bytes(head) + bytes(t.body[o:o + t.size(w, h)])))
+    # an opaque DXT1 has no alpha at all
+    return im.convert('RGBA')
+
+
+def encoded(im, Image, cc):
+    """DXT1 or DXT5 with all the mip levels"""
+    import io
+    body, n, w, h = b'', 0, im.width, im.height
+    im = im if cc == b'DXT5' else im.convert('RGB')
+    small = im
+    while True:
+        f = io.BytesIO()
+        lvl = Image.new(im.mode, ((small.width + 3) // 4 * 4, (small.height + 3) // 4 * 4))
+        lvl.paste(small.resize(lvl.size, Image.BILINEAR) if lvl.size != small.size else small)
+        lvl.convert('RGBA').save(f, 'DDS', pixel_format=cc.decode())
+        body += f.getvalue()[128:]
+        n += 1
+        if small.size == (1, 1):
+            return dds_header(w, h, n, cc) + body
+        small = small.resize((max(1, small.width // 2), max(1, small.height // 2)), Image.BOX)
+
+
+def pack_picture(job):
+    """(name, dds in the game's own light and hue or None, note). Runs in a process of its own"""
+    from PIL import Image, ImageStat
+    name, new, old, limit, hue = job
+    try:
+        im, was = [picture(Image, d if isinstance(d, bytes) else open(d, 'rb').read(), n) for d, n in ((new, limit), (old, 256))]
+        holes = []
+        for i in (im.resize(was.size, Image.BOX), was):
+            solid = i.getchannel('A').point(lambda a: 255 * (a > 127))
+            holes.append(1 - ImageStat.Stat(solid).mean[0] / 255)
+        cut = holes[1] > .01
+        if cut and abs(holes[0] - holes[1]) > .1:
+            return name, None, 'holes %.0f %% instead of %.0f %%' % (holes[0] * 100, holes[1] * 100)
+        mask = was.getchannel('A').point(lambda a: 255 * (a > 127)) if cut else None
+        a, b = [ImageStat.Stat(i.convert('RGB').resize(was.size, Image.BOX), mask).mean for i in (im, was)]
+        lum = lambda c: max(1, sum(x * y for x, y in zip(c, (.3, .59, .11))))
+        light = lum(b) / lum(a)
+        k = [min(4, max(.5, light * (max(1, y) / max(1, x) / light) ** hue)) for x, y in zip(a, b)]
+        # the brightest parts bend towards white instead of being cut off
+        r, g, bl = [c.point([min(255, round(v if v < 200 else 200 + 55 * (1 - 2.718 ** ((200 - v) / 55)))) for v in (i * q for i in range(256))])
+                    for c, q in zip(im.convert('RGB').split(), k)]
+        rgb = Image.merge('RGB', (r, g, bl))
+        if cut:
+            return name, encoded(Image.merge('RGBA', (*rgb.split(), im.getchannel('A'))), Image, b'DXT5'), ''
+        return name, encoded(rgb, Image, b'DXT1'), ''
+    except Exception as e:
+        return name, None, repr(e)
+
+
+def packs():
+    """Three packs for Anomaly. Each of them has its own idea of light: ATO and Rotten Life are a third darker than the
+    game, so the brightness is brought to the game's own and the hue most of the way."""
+    import concurrent.futures, tempfile
+    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    from xdb import Xdb
+    choice, who = {}, None
+    with open(os.path.join(HERE, 'gw_gamma', 'texture_packs.txt')) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('['):
+                who = choice.setdefault(line[1:-1], [])
+            elif line and line[0] != ';':
+                who.append(line)
+    found = {w: {} for w in choice}
+    marks = {'ato': 'ato 5', 'rotten': 'rotten_life'}
+    for root, dirs, names in os.walk(ARGS.packs):
+        dirs.sort()
+        low = root.lower()
+        if os.path.basename(low) == 'gamedata':
+            dirs[:] = []
+            for w, m in marks.items():
+                if m in low and not re.search(r'\\\d+_[12]k grounds|/\d+_[12]k grounds', low):
+                    found[w].update(index(root))
+        for n in names:
+            if n.lower() == 'classic textures.db0':
+                db, found['classic'] = Xdb(os.path.join(root, n)), None
+    layer = Layer('61_gw_packs')
+    with tempfile.TemporaryDirectory() as tmp:
+        if found['classic'] is None:
+            found['classic'] = {}
+            for n in choice['classic']:
+                for tail in ('.dds', '.thm', '_bump.dds', '_bump#.dds'):
+                    k = 'textures\\' + n.rstrip(' ~') + tail
+                    if k in db.names:
+                        p = os.path.join(tmp, '%d%s' % (len(found['classic']), tail[-4:]))
+                        with open(p, 'wb') as f:
+                            f.write(db.read(k))
+                        found['classic'][k] = p
+        jobs, whose, flat = [], {}, set()
+        for w, ns in choice.items():
+            for n in ns:
+                k = 'textures\\' + n.rstrip(' ~')
+                if k + '.dds' not in found[w] or k + '.dds' not in GAME:
+                    layer.skipped.append('%s: %s' % (k, 'not in the game' if k + '.dds' in found[w] else 'not found in ' + w))
+                    continue
+                whose[k] = found[w]
+                if n.endswith('~'):
+                    flat.add(k)
+                jobs.append((k, found[w][k + '.dds'], GAME[k + '.dds'], ARGS.max, 0 if '\\veh\\' in k or '\\sign\\' in k else .7))
+        with concurrent.futures.ProcessPoolExecutor(min(6, os.cpu_count() or 1)) as ex:
+            for k, data, note in ex.map(pack_picture, jobs):
+                if not data:
+                    layer.skipped.append('%s: %s' % (k, note))
+                    continue
+                take(layer, whose[k], k, colour=data, relief=1024)
+                if k in flat and k + '.dds' in layer.done and k + '_bump.dds' not in layer.done and k + '_bump.dds' in GAME:
+                    # normal straight up and no gloss: x in alpha, y in blue, z in green, gloss in red
+                    layer.put(k + '_bump.dds', dds_header(4, 4, 1, b'DXT5') + struct.pack('<2B6x2HI', 128, 128, 4 << 11 | 63 << 5 | 16, 4 << 11 | 63 << 5 | 16, 0))
+                    layer.put(k + '_bump#.dds', flat_bump_x())
+    layer.report()
+
+
+if __name__ == '__main__':
+    a = argparse.ArgumentParser()
+    a.add_argument('mods')
+    a.add_argument('game')
+    a.add_argument('--out')
+    a.add_argument('--max', type=int, default=2048)
+    a.add_argument('--packs')
+    a.add_argument('--only', type=int)
+    ARGS = a.parse_args()
+    OUT = ARGS.out or os.path.join(ARGS.game, 'ixr_addons')
+    GAME = {k: v for k, v in index(os.path.join(ARGS.game, 'gamedata')).items() if k.startswith(('textures\\', 'levels\\'))}
+    if not GAME:
+        die('no gamedata\\textures in ' + ARGS.game)
+    addons = os.path.join(ARGS.game, 'ixr_addons')
+    for d in sorted(os.listdir(addons)) if os.path.isdir(addons) else []:
+        if os.path.isdir(os.path.join(addons, d)) and not re.match(r'(5[0-7]|61)_gw_', d):
+            GAME.update((k, v) for k, v in index(os.path.join(addons, d)).items() if k.startswith(('textures\\', 'levels\\')))
+    os.makedirs(OUT, exist_ok=True)
+    for part in (vehicles, terrain, flora, skies, ixrtr) if ARGS.only != 61 else ():
+        part()
+    if ARGS.packs:
+        packs()
