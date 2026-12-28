@@ -62,9 +62,11 @@ float4 main(v2p I, float4 pos2d : SV_POSITION) : SV_Target
 	t_base.xyz = detonemap(t_base.xyz);
 	
     float4 t_vp2 = SampleScopeScene(I.tc0, pos2d.xy);
+	const bool gw = gw_reticle.x > 9.5f; // [GW] our own mark instead of the one in the texture
+	if (gw)
+		t_vp2.xyz = GwLensScene(I.tc0, pos2d.xy);
 	
 	t_vp2.xyz = ApplyScopeUI(t_vp2.xyz, pos2d.xy);
-	const bool gw = gw_reticle.x > 9.5f; // [GW] our own mark instead of the one in the texture
 	if (gw)
 		t_vp2.xyz = GwScope(t_vp2.xyz, pos2d.xy) * smoothstep(0.500f, 0.455f, length(I.tc0 - 0.5f));
 

@@ -4,7 +4,7 @@
 #   50_gw_anomalies  "Arrival": particles, textures, sounds and lights of the anomalies; damage and timing stay ours
 #   51_gw_marsh_fog  "Man I Love Fog": fog patches over the Marsh
 #   52_gw_puddles    puddles that reflect the place, after "Glossy Puddles", written anew for IX-Ray; rings of rain drops on open water
-#   58_gw_light      haze that glows around the sun and calmer colours, as in GAMMA; written for IX-Ray, no files of mods
+#   58_gw_light      cool readable shade, white sun, sharper picture, thin haze; written for IX-Ray, no files of mods
 #   62_gw_grass      grass that bends in the wind, tree crowns lit as round bodies; the pictures and tufts are in layer 56
 #   63_gw_torch      the head torch without its searchlight
 import glob, os, re, shutil, struct, sys
@@ -263,12 +263,15 @@ def puddles():
     patch('combine_1.ps.hlsl', *lit, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
+          ('float3 Color = max(0.0f, dof(I.texcoord));\n', 'float3 Color = max(0.0f, dof(I.texcoord));\n    Color = GwDetail(s_image, smp_rtlinear, I.texcoord, screen_res.zw, Color);\n'),
           ('    // Apply after exposure so dark', '    Color = GwDither(GwGrade(Color), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
     patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 sky = lerp(s0, s1, I.factor.w);\n', SKY_PICTURE),
           ('#ifdef USE_LEGACY_SKY_TONEMAP\n', '    sky.xyz = GwSky(sky.xyz) + Stars;\n\n#ifdef USE_LEGACY_SKY_TONEMAP\n'))
+    patch('accum_volumetric_sun.ps.hlsl', ('#include "shadow.hlsli"\n\nfloat4 sun', '#include "shadow.hlsli"\n#include "gw_light.hlsli"\n\nfloat4 sun'),
+          ('GammaToLinear(res * Ldynamic_color);', 'GammaToLinear(res * Ldynamic_color * float4(GwSunlight() * lerp(1.0f, GW_SHAFTS, GwDay()), 1.0f)); // [GW IX] a thin veil, not yellow milk'))
     # the disc and the glow of the sun and the moon are drawn over the sky
     patch('effects_sun.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    return O;\n', '    O.Color *= 1.0f - smoothstep(0.6f, 0.8f, GwCoverAt(-normalize(L_sun_dir_w.xyz))); // [GW IX] not through a closed sky\n\n    return O;\n'))
@@ -339,7 +342,7 @@ COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
 LIGHT_COMBINED = '''	[branch]
 	if (GwClosed() > 0.0f)
 		Ambient *= GwShadeTint(CompureDiffuseIrradance(O.Normal, 1.0f) + 0.001f);
-    float3 Color = Occ * Ambient * GwShade() + Light * GwSunlight();
+    float3 Color = Occ * Ambient * GwShade() * GwShadeCool() + Light * GwSunlight();
 	if (O.MaterialID == FOLIAGE_ID)
 		Color *= GwReeds(O.Color);
 '''

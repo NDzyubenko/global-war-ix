@@ -1,9 +1,9 @@
 #ifndef gw_light_h_included
 #define gw_light_h_included
-// [GW IX] The look of the light: deep shade, warm sun, bright sky, clear air, dark nights.
+// [GW IX] The look of the light: readable cool shade, white sun, bright sky, clear air, dark nights.
 #define GW_HAZE_DENSITY 0.002f // per metre; 0 = no haze
 #define GW_HAZE_LIMIT 0.35f     // the most that the haze can cover
-#define GW_SHADE_CLEAR 0.62f    // light of the shade under the sun; 1 = as it was
+#define GW_SHADE_CLEAR 0.74f    // light of the shade under the sun; 1 = as it was
 #define GW_SHADE_OVERCAST 0.9f  // the same under clouds
 #define GW_SKY_CLEAR 0.75f      // brightness of a fair sky: at 1 its clouds burn out to plain white
 #define GW_SKY_STORM 1.6f       // brightness of a storm sky, so that trees stand dark against it; 1 = as it was
@@ -12,6 +12,11 @@
 #define GW_REED_MORNING 0.55f   // the same from sunrise until about ten
 #define GW_REED_DAY 0.8f        // the same later
 #define GW_GRADE 1.0f           // 0 = the colours as they were
+#define GW_SUN_WHITE 0.45f      // how much of the sun's yellow is taken away; 0 = as the weather paints it
+#define GW_YELLOW 0.62f         // colour left in strong yellow and orange; 1 = as it was
+#define GW_SHARP 0.6f           // small detail; 0 = off
+#define GW_CLARITY 0.22f        // larger detail: relief of ground, bark, walls; 0 = off
+#define GW_SHAFTS 0.55f         // veil of light in the air; 1 = as it was
 
 // from gw_clouds.script; without it both are 1 and there are no clouds of ours
 uniform float test_exp_to_shaders_3; // 2 + share of the sky under clouds + 10 * percent of it before the change
@@ -102,7 +107,10 @@ float GwShade()
 
 float3 GwSunlight()
 {
-	return lerp(1.0f, float3(1.25f, 1.1f, 0.92f), GwDay() * GwClear());
+	// the weather paints the sun yellow, and the ground is yellow already: half of it is enough
+	float3 Sun = max(L_sun_color.xyz, 0.0001f);
+	float3 White = lerp(1.0f, clamp(dot(Sun, float3(0.3f, 0.59f, 0.11f)) / Sun, 0.6f, 1.8f), GW_SUN_WHITE);
+	return lerp(1.0f, White * float3(1.14f, 1.1f, 1.04f), GwDay() * GwClear());
 }
 
 // The shade takes its colour from the painted sky, and that one has a red sunset even in bad weather
@@ -137,17 +145,41 @@ float3 GwHazeColor(float3 SkyThere, float3 Sun, float ToSun)
 	return SkyThere * (0.75f + Sun * 0.25f * pow(saturate(ToSun), 8.0f));
 }
 
+// Colours of the shade under the sun: the open sky lights it, not the sun
+float3 GwShadeCool()
+{
+	return lerp(1.0f, float3(0.94f, 1.0f, 1.07f), GwDay() * GwClear());
+}
+
+// Sharper picture before the exposure. The limits keep white rims off trees against the sky
+float3 GwDetail(Texture2D Image, SamplerState Smp, float2 UV, float2 Texel, float3 Color)
+{
+	static const float3 Weight = float3(0.3f, 0.59f, 0.11f);
+	static const float2 Cross[4] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
+	float Here = dot(Color, Weight) + 0.01f, Near = Here, Wide = 0.0f;
+	[unroll]
+	for (int i = 0; i < 4; ++i)
+	{
+		Near += dot(Image.SampleLevel(Smp, UV + Cross[i] * Texel, 0).xyz, Weight) + 0.01f;
+		Wide += dot(Image.SampleLevel(Smp, UV + (Cross[i] * 5.0f + Cross[i].yx * 2.5f) * Texel, 0).xyz, Weight) + 0.01f;
+		Wide += dot(Image.SampleLevel(Smp, UV + (Cross[i] + Cross[i].yx * float2(1, -1)) * 7.0f * Texel, 0).xyz, Weight) + 0.01f;
+	}
+	Near *= 0.2f;
+	Wide = (Wide + Near) / 9.0f;
+	float Detail = clamp(log2(Here / Near) * GW_SHARP, -0.3f, 0.3f) + clamp(log2(Near / Wide) * GW_CLARITY, -0.16f, 0.16f);
+	return Color * exp2(Detail * lerp(1.0f, 0.4f, GwNight())); // less at night, or the grain of the dark stands out
+}
+
 float3 GwGrade(float3 Color)
 {
 	Color = saturate(Color);
 	float Clear = GwClear();
 	float Luma = max(dot(Color, float3(0.3f, 0.59f, 0.11f)), 0.0001f);
-	float Deep = pow(Luma, lerp(1.14f, 1.22f, Clear));
-	float Curve = saturate(1.12f * lerp(Deep, smoothstep(0.0f, 1.0f, Deep), lerp(0.35f, 0.4f, Clear)));
-	float3 Graded = Color * (Curve / Luma);
-	Graded = max(0.0f, lerp(Curve.xxx, Graded, lerp(1.26f, 1.28f, Clear)));
-	float3 Warm = lerp(float3(1.03f, 1.0f, 0.92f), float3(1.03f, 1.0f, 0.94f), smoothstep(0.05f, 0.75f, Curve));
-	Graded *= lerp(1.0f, Warm, lerp(0.25f, 1.0f, Clear));
+	float Curve = lerp(pow(Luma, 1.08f), saturate(1.06f * lerp(Luma, smoothstep(0.0f, 1.0f, Luma), 0.45f)), 0.8f);
+	float Most = max(Color.x, max(Color.y, Color.z));
+	float Yellow = saturate((min(Color.x, Color.y) - Color.z) / max(Most, 0.001f));
+	float3 Graded = max(0.0f, lerp(Curve.xxx, Color * (Curve / Luma), lerp(1.12f, GW_YELLOW, smoothstep(0.2f, 0.7f, Yellow))));
+	Graded *= lerp(1.0f, lerp(float3(0.95f, 1.0f, 1.09f), 1.0f, smoothstep(0.03f, 0.35f, Curve)), lerp(0.4f, 1.0f, Clear));
 	Color = lerp(Color, saturate(Graded), GW_GRADE * GwDay());
 
 	// after the exposure, or the eye would adapt and make the night bright again

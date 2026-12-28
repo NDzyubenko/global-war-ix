@@ -67,6 +67,28 @@ float2 gw_scope_mark(float2 p, int shape)
 	return float2(ink, lit);
 }
 
+// The picture in the glass: sharp in the middle, soft and with a coloured fringe at the rim, as real optics have
+static const float GW_LENS_FRINGE = 0.010; // 0 = none
+
+float3 GwLensScene(float2 tc, float2 pos)
+{
+	float edge = smoothstep(0.55, 1.0, length(tc - 0.5) * 2);
+	uint w, h;
+	s_image.GetDimensions(w, h);
+	float2 uv = pos / float2(w, h), away = (uv - 0.5) * edge * edge * GW_LENS_FRINGE;
+	// no branch: with one the compiler fails on model_scope_lense_lerp
+	float3 rim = 0;
+	[unroll]
+	for (int i = -1; i <= 1; ++i)
+	{
+		float2 at = uv + away * i * 0.5;
+		rim.r += s_image.SampleLevel(smp_rtlinear, saturate(at - away), 0).r;
+		rim.g += s_image.SampleLevel(smp_rtlinear, saturate(at), 0).g;
+		rim.b += s_image.SampleLevel(smp_rtlinear, saturate(at + away), 0).b;
+	}
+	return lerp(s_image[pos].xyz, rim / 3, edge);
+}
+
 float3 GwScope(float3 scene, float2 pos)
 {
 	float2 uv = pos * scaled_screen_res.zw;
