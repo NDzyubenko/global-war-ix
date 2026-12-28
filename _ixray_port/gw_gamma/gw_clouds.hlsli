@@ -9,6 +9,7 @@
 #define GW_CLOUD_SIZE 0.62f   // more = smaller clouds
 #define GW_CLOUD_STEPS 16     // slices through the layer overhead, twice as many at the horizon; fewer = faster and coarser
 #define GW_STORM_SIZE 0.72f   // the same for the rolls of a closed sky
+#define GW_STORM_STEPS 14     // slices through them overhead, half as many again at the horizon
 #define GW_STORM_DEEP 0.45f   // how far they hang down
 #define GW_CIRRUS 0.28f       // thin high clouds of fair weather
 
@@ -122,31 +123,45 @@ float3 GwWhiter(float3 Color, float Share)
 	return lerp(Color, dot(Color, float3(0.3f, 0.59f, 0.11f)) * float3(1.03f, 1.0f, 0.98f), Blue * Share);
 }
 
-// Rounder than GwNoise2: slopes instead of heights in the corners, about -0.7..0.7
-float GwSwell(float2 P)
+// Rounder than GwNoise2: slopes instead of heights in the corners, about -0.7..0.7. Out: value, slope along x and y
+float3 GwSwell(float2 P)
 {
 	float2 Cell = floor(P), F = P - Cell;
-	float2 S = F * F * F * (F * (F * 6.0f - 15.0f) + 10.0f);
-	float4 Turn = 6.2832f * float4(GwHash2(Cell), GwHash2(Cell + float2(1.0f, 0.0f)), GwHash2(Cell + float2(0.0f, 1.0f)), GwHash2(Cell + 1.0f));
-	float4 Slope = cos(Turn) * float4(F.x, F.x - 1.0f, F.x, F.x - 1.0f) + sin(Turn) * float4(F.y, F.y, F.y - 1.0f, F.y - 1.0f);
-	return lerp(lerp(Slope.x, Slope.y, S.x), lerp(Slope.z, Slope.w, S.x), S.y);
+	float2 S = F * F * F * (F * (F * 6.0f - 15.0f) + 10.0f), D = 30.0f * F * F * (F * (F - 2.0f) + 1.0f);
+	// a slope for each corner, all four at once
+	float4 X = frac(float4(Cell.x, Cell.x + 1.0f, Cell.x, Cell.x + 1.0f) * 0.1031f);
+	float4 Y = frac(float4(Cell.yy, Cell.yy + 1.0f) * 0.1030f), Z = frac(X + Y * 7.13f);
+	float4 Mix = X * (Y + 33.33f) + Y * (Z + 33.33f) + Z * (X + 33.33f);
+	float4 GX = frac((X + Y + 2.0f * Mix) * (Z + Mix)) * 2.0f - 1.0f;
+	float4 GY = frac((X + Z + 2.0f * Mix) * (Y + Mix)) * 2.0f - 1.0f;
+	float4 V = GX * float4(F.x, F.x - 1.0f, F.x, F.x - 1.0f) + GY * float4(F.yy, F.yy - 1.0f);
+	float4 Share = float4((1.0f - S.x) * (1.0f - S.y), S.x * (1.0f - S.y), (1.0f - S.x) * S.y, S.x * S.y);
+	return float3(dot(V, Share), dot(GX, Share) + D.x * lerp(V.y - V.x, V.w - V.z, S.y), dot(GY, Share) + D.y * lerp(V.z - V.x, V.w - V.y, S.x)) * 1.12f;
+}
+
+// What changes slowly from place to place: how the rolls are bent, and where the whole layer hangs lower
+float3 GwBend(float2 Place)
+{
+	float2 P = Place * GW_STORM_SIZE;
+	float2 Bend = float2(GwSwell(P * 0.6f + 3.0f).x, GwSwell(P * 0.6f + 31.0f).x) * 0.9f;
+	return float3(Bend, GwSwell((P + Bend) * 0.45f + 9.0f).x);
 }
 
 // How far the closed layer hangs down over the place, 0..1: round heavy rolls with narrow gaps between them
-float GwBelly(float2 Place, bool Fine)
+// Slope = how much lower it hangs here than a bit further to the light
+float GwBelly(float2 Place, float3 Bend, out float Slope)
 {
-	float2 P = Place * GW_STORM_SIZE;
-	P += float2(GwSwell(P * 0.6f + 3.0f), GwSwell(P * 0.6f + 31.0f)) * 0.9f;
-	float Wide = GwSwell(P * 0.45f + 9.0f);
-	float A = GwSwell(P);
+	float2 P = Place * GW_STORM_SIZE + Bend.xy;
+	float2 Side = float2(0.8f, 0.6f) * (0.13f * GW_STORM_SIZE);
+	float3 A = GwSwell(P);
+	float RoundA = sqrt(A.x * A.x + 0.01f);
+	Slope = -dot(A.yz, Side) * A.x / RoundA * 1.05f;
 	P = mul(GwTurn2, P) * 2.13f + 5.7f;
-	float B = GwSwell(P), C = 0.0f;
-	if (Fine)
-	{
-		P = mul(GwTurn2, P) * 2.21f + 1.9f;
-		C = GwSwell(P);
-	}
-	return saturate(0.12f + Wide * 0.55f + sqrt(A * A + 0.01f) * 1.05f + sqrt(B * B + 0.006f) * 0.55f + C * 0.16f);
+	Side = mul(GwTurn2, Side) * 2.13f;
+	float3 B = GwSwell(P);
+	float RoundB = sqrt(B.x * B.x + 0.006f);
+	Slope -= dot(B.yz, Side) * B.x / RoundB * 0.55f;
+	return saturate(0.12f + Bend.z * 0.42f + RoundA * 1.05f + RoundB * 0.55f);
 }
 
 struct GwCloudLook
@@ -189,17 +204,18 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 	[branch]
 	if (Closed > 0.0f)
 	{
-		int Slices = (int)lerp(26.0f, 18.0f, smoothstep(0.1f, 0.6f, Look.y));
+		int Slices = (int)lerp(GW_STORM_STEPS * 1.5f, GW_STORM_STEPS, smoothstep(0.1f, 0.6f, Look.y));
 		float Low = GwReach(Look.y, 1.0f - GW_STORM_DEEP), Slice = (Near - Low) / Slices;
 		float Clear = 1.0f;
-		float2 Side = float2(0.8f, 0.6f) * 0.16f;
+		float3 BendLow = GwBend(Look.xz * Low + Drift), BendTop = GwBend(Look.xz * Near + Drift);
 		float2 Curly = 1.0f - smoothstep(0.5f, 1.6f, Slice * float2(10.0f, 24.0f));
 		[loop]
 		for (int k = 0; k < Slices + 2 && Clear > 0.03f; ++k)
 		{
 			float2 Place = Look.xz * (Low + Slice * (k + Grain)) + Drift;
 			float High = (k + Grain) / Slices;
-			float Belly = GwBelly(Place, true);
+			float Slope;
+			float Belly = GwBelly(Place, lerp(BendLow, BendTop, saturate(High)), Slope);
 			float Deep = High - 1.0f + Belly;
 			[branch]
 			if (Deep > -0.2f)
@@ -209,15 +225,19 @@ GwCloudLook GwClouds(GwPalette Colors, float3 Look, float3 Sun, float Cover, flo
 				P = mul(GwTurn, P) * 2.3f;
 				Curl += lerp(0.5f, GwNoise(P), Curly.x) * 0.34f;
 				P = mul(GwTurn, P) * 2.4f;
-				Curl += lerp(0.5f, GwNoise(P), Curly.y) * 0.24f - 0.59f;
+				float Third = 0.5f;
+				[branch]
+				if (Curly.y > 0.01f)
+					Third = lerp(0.5f, GwNoise(P), Curly.y);
+				Curl += Third * 0.24f - 0.59f;
 				float Thick = saturate((Deep + Curl * 0.55f) * 2.6f);
 				[branch]
 				if (Thick > 0.0f)
 				{
-					float Slope = Belly - GwBelly(Place + Side, false);
-					float Light = lerp(-0.12f, -0.3f, Storm) + 1.35f * saturate(High) + Slope * 1.3f + Curl * 0.75f;
+					float Light = lerp(-0.12f, -0.3f, Storm) + 1.35f * saturate(High) + clamp(Slope * 1.3f, -0.35f, 0.3f) + Curl * 0.75f;
+					Light = (Light - 0.45f) * lerp(2.3f, 3.0f, Storm); // bent below, so that no part is flat black or white
 					float Stop = 1.0f - exp(-Thick * 30.0f / Slices);
-					Sum += lerp(Dull, Lit, saturate(Light)) * Stop * Clear;
+					Sum += lerp(Dull, Lit, 0.5f + 0.5f * Light * rsqrt(1.0f + Light * Light)) * Stop * Clear;
 					Clear *= 1.0f - Stop;
 				}
 			}
