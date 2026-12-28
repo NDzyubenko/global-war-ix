@@ -89,4 +89,13 @@ float3 GwGrade(float3 Color)
 	float3 Dark = lerp(Luma.xxx, Color, 0.8f) * float3(0.94f, 1.0f, 1.08f) * lerp(1.0f, GW_NIGHT, smoothstep(0.015f, 0.1f, Luma));
 	return lerp(Color, lerp(Dark, Color, smoothstep(0.2f, 0.6f, Luma)), GwNight());
 }
+
+// The screen has 256 steps of each colour: grain finer than a step hides them in the sky
+float3 GwDither(float3 Color, float2 Pixel)
+{
+	Pixel = floor(Pixel);
+	float3 A = frac(52.9829189f * frac(dot(Pixel, float2(0.06711056f, 0.00583715f)) + float3(0.0f, 0.37f, 0.71f)));
+	float3 B = frac(52.9829189f * frac(dot(Pixel + 47.0f, float2(0.00583715f, 0.06711056f)) + float3(0.0f, 0.37f, 0.71f)));
+	return Color + (A - B) / 255.0f;
+}
 #endif

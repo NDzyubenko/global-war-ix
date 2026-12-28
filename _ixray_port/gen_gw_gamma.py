@@ -259,7 +259,7 @@ def puddles():
     patch('combine_1.ps.hlsl', *lit, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
-          ('    // Apply after exposure so dark', '    Color = GwGrade(Color);\n\n    // Apply after exposure so dark'))
+          ('    // Apply after exposure so dark', '    Color = GwDither(GwGrade(Color), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
     patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n#include "gw_sky.hlsli"\n'),
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
@@ -281,6 +281,10 @@ LIGHT_HAZE = '''	// [GW IX] haze
 SKY_PICTURE = """	// [GW IX] smooth clouds instead of texels; the stars are drawn, not painted
 	float3 Straight = normalize(I.p);
 	float Pixel = max(length(ddx(Straight)), length(ddy(Straight)));
+	TexCoord = Straight + GwFray(Straight, Pixel, timers.x);
+#ifndef USE_FULL_SKY_SPHERE
+	RemapVector(TexCoord);
+#endif
 	float4 Picture = GwSkyPicture(s_sky0, smp_rtlinear, TexCoord);
 	[branch]
 	if (I.factor.w > 0.002f)
