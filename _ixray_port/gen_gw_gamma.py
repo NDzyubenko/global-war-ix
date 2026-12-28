@@ -1,10 +1,11 @@
-# Layers 50-52, 58: graphics mods made for Anomaly/GAMMA, adapted to IX-Ray. The mods themselves are other people's
+# Layers 50-52, 58, 62: graphics mods made for Anomaly/GAMMA, adapted to IX-Ray. The mods themselves are other people's
 # work and are NOT in the repository: this script takes what is needed from the unpacked mods.
 # usage: python gen_gw_gamma.py <dir with the unpacked mods> <ixr_addons dir of the game> [particles.xr of the game]
 #   50_gw_anomalies  "Arrival": particles, textures, sounds and lights of the anomalies; damage and timing stay ours
 #   51_gw_marsh_fog  "Man I Love Fog": fog patches over the Marsh
 #   52_gw_puddles    puddles that reflect the place, after "Glossy Puddles", written anew for IX-Ray; rings of rain drops on open water
 #   58_gw_light      haze that glows around the sun and calmer colours, as in GAMMA; written for IX-Ray, no files of mods
+#   62_gw_grass      grass that bends in the wind; the tufts themselves are in layer 56 (gen_gw_gamma_textures.py)
 import glob, os, re, shutil, struct, sys
 
 MODS, ADDONS = sys.argv[1:3]
@@ -273,6 +274,33 @@ def puddles():
     scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
     os.makedirs(scripts)
     shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_clouds.script'), scripts)
+
+    print('62_gw_grass')
+    out = os.path.join(new_layer('62_gw_grass'), 'shaders', 'd3d11')
+    os.makedirs(out)
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_grass.hlsli'), out)
+    patch('deffer_detail.vs.hlsl', ('StructuredBuffer<InstanceData>', '#include "gw_grass.hlsli"\n\nStructuredBuffer<InstanceData>'),
+          ('''    float dp = calc_cyclic(dot(pos_world, wave.xyz) + wave.w);
+    float H = I.pos.y * det.scale;
+    float inten = H * dp;
+    
+    pos.xz += calc_xz_wave(dir2D.xz * inten, I.pos.w);
+''', '''    float H = I.pos.y * det.scale;
+    pos.xyz += GwGrassWind(det.pos, pos_world, I.pos.w, H, wave, dir2D.xz);
+'''), ('''		float dp_old = calc_cyclic(dot(pos_world, wave_old.xyz) + wave_old.w);
+		float inten_old = H * dp_old;
+		
+		pos_old.xz += calc_xz_wave(dir2D_old.xz * inten_old, I.pos.w);
+''', '''		pos_old.xyz += GwGrassWind(det.pos, pos_world, I.pos.w, H, wave_old, dir2D_old.xz);
+'''), ('    float3 Pe = mul(m_WV, pos);\n', '    float3 Pe = mul(m_WV, pos);\n    hemi *= lerp(GW_GRASS_ROOT, 1.0f, saturate(I.pos.w));\n'))
+    # only the grass is compiled with FIX_CULL_NORMAL
+    patch('deffer_base.ps.hlsl', ('#include "sload.hlsli"\n', '#include "sload.hlsli"\n#ifdef FIX_CULL_NORMAL\n#include "gw_grass.hlsli"\n#endif\n'),
+          ('	float3(I.M1.z, I.M2.z, I.M3.z) *= is_front_face * 2.0f - 1.0f;\n',
+           '	float3 GrassN = GwGrassNormal(float3(I.M1.z, I.M2.z, I.M3.z) * (is_front_face * 2.0f - 1.0f));\n'
+           '	I.M1.z = GrassN.x;\n	I.M2.z = GrassN.y;\n	I.M3.z = GrassN.z;\n'))
+    configs = os.path.join(os.path.dirname(os.path.dirname(out)), 'configs')
+    os.makedirs(configs)
+    shutil.copy(os.path.join(HERE, 'gw_gamma', 'mod_system_gw_grass.ltx'), configs)
 
 
 WATER_SKY = '''	float3 env = lerp(env0, env1, L_ambient.w);

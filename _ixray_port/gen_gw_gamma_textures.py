@@ -4,14 +4,15 @@
 #   53_gw_ixrtr     "IXRTR" by diolator (the Anomaly version): walls, metal, wood, props
 #   54_gw_vehicles  "Vehicle Textures Redux"
 #   55_gw_terrain   "Terrain Textures Redone": ground details with relief (parallax)
-#   56_gw_flora     "Grass and Trees" by PanceRide: bark, branches, reeds, ivy, grass (grass needs Pillow)
+#   56_gw_flora     "Grass and Trees" by PanceRide: bark, branches, reeds, ivy, grass (needs Pillow; the tufts
+#                   are rebuilt too, their wind is layer 62 of gen_gw_gamma.py)
 #   57_gw_skies     "Weather Expansion": sharper versions of the skies the game already has
 #   61_gw_packs     "ATO 5", "Rotten Life 2.0", "Classic Textures" (only with --packs <dir with them>; needs Pillow):
 #                   whose texture goes where is written in gw_gamma/texture_packs.txt
 # --only 61 makes the last one alone.
 # A mod that is not found is skipped. Only textures the game knows by name are taken: nothing else would be used.
 # --max caps the texture size: the mods go up to 8192, which no video memory survives over a whole level.
-import argparse, array, os, re, shutil, struct, sys
+import argparse, array, math, os, random, re, shutil, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IX = os.path.dirname(HERE)
@@ -420,12 +421,12 @@ def flora():
 
 
 # plants in the mod's atlases, in 1/256 of the side: left, top, right, bottom. The ground line is the bottom.
+# A fifth number is how far the plant leans outwards, in its heights (ferns; grass leans about .25).
 PLANTS = {
-    'l01_escape': [(132, 99, 194, 192), (198, 69, 256, 192), (38, 150, 82, 192), (0, 191, 33, 256), (133, 65, 190, 96),
-                   (199, 193, 256, 256), (162, 211, 198, 256), (135, 2, 168, 64), (55, 67, 82, 128), (169, 11, 197, 64),
+    'l01_escape': [(132, 99, 194, 192), (198, 69, 256, 192), (38, 150, 82, 192), (0, 191, 33, 256), (199, 193, 256, 256), (162, 211, 198, 256), (135, 2, 168, 64), (55, 67, 82, 128), (169, 11, 197, 64),
                    (35, 200, 64, 256), (86, 91, 119, 192)],
     'k00_marsh': [(129, 98, 192, 192), (200, 72, 256, 192), (1, 198, 33, 256), (198, 193, 256, 256),
-                  (135, 0, 163, 64), (160, 194, 198, 256), (85, 88, 128, 192), (166, 0, 197, 64), (124, 192, 161, 256)],
+                  (135, 0, 163, 64), (160, 194, 198, 256), (85, 88, 128, 192), (166, 0, 197, 64), (124, 192, 161, 256, .55)],
     'zaton': [(116, 65, 185, 159), (71, 0, 129, 64), (195, 3, 255, 128), (129, 0, 189, 64), (191, 130, 256, 192),
               (103, 169, 158, 224), (0, 130, 29, 192), (34, 67, 73, 128), (72, 68, 106, 170), (0, 195, 32, 256),
               (34, 2, 67, 64), (194, 193, 222, 256)],
@@ -435,38 +436,98 @@ ATLAS = {'k00_marsh': 'k00_marsh', 'l08_yantar': 'k00_marsh', 'zaton': 'zaton', 
          'l13_generators': 'zaton'}
 
 
-def detail_models(path):
-    """[(rect in the atlas, width and height in metres or None if it is not a bush of upright quads)]"""
+def detail_models(data):
+    """[(names and flags as they lie in the file, vertices, indices)] of a level.details"""
+    body = next(d for i, d in thm_chunks(data) if i & 0x7fffffff == 1)
     r = []
-    with open(path, 'rb') as f:
-        while True:
-            head = f.read(8)
-            if len(head) < 8:
-                return r
-            i, s = struct.unpack('<II', head)
-            if i & 0x7fffffff == 1:
-                break
-            f.seek(s, 1)
-        body = f.read(s)
     for _, m in thm_chunks(body):
-        o = m.index(b'\0', m.index(b'\0') + 1) + 1
-        n = struct.unpack_from('<I', m, o + 12)[0]
-        v = [struct.unpack_from('<5f', m, o + 20 + 20 * k) for k in range(n)]
-        rect = tuple(f(p[c] for p in v) for f, c in ((min, 3), (min, 4), (max, 3), (max, 4)))
-        size = None
-        if n % 4 == 0 and n < 60:
-            quads = [v[k:k + 4] for k in range(0, n, 4)]
-            high = sorted(max(p[1] for p in q) - min(p[1] for p in q) for q in quads)[n // 8]
-            wide = sorted(max(((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** .5 for a in q for b in q) for q in quads)[n // 8]
-            if high > .15 and wide > .1:
-                size = wide, high
-        r.append((rect, size))
+        o = m.index(b'\0', m.index(b'\0') + 1) + 13
+        nv, ni = struct.unpack_from('<2I', m, o)
+        r.append((m[:o], [struct.unpack_from('<5f', m, o + 8 + 20 * k) for k in range(nv)],
+                  struct.unpack_from('<%dH' % ni, m, o + 8 + 20 * nv)))
     return r
+
+
+def upright_quads(v):
+    """the bushes are made of separate upright quads; None for anything else (leaves on the ground and so on)"""
+    if len(v) % 4 or not 4 <= len(v) < 60:
+        return None
+    quads = [v[k:k + 4] for k in range(0, len(v), 4)]
+    high = sorted(max(p[1] for p in q) - min(p[1] for p in q) for q in quads)[len(quads) // 2]
+    wide = sorted(max(math.dist(a[::2], b[::2]) for a in q for b in q) for q in ([p[:3] for p in q] for q in quads))[len(quads) // 2]
+    return quads if high > .15 and wide > .1 else None
+
+
+def uv_rect(v):
+    return tuple(f(p[c] for p in v) for f, c in ((min, 3), (min, 4), (max, 3), (max, 4)))
+
+
+CARDS = 10      # at most so many cards in a tuft
+RISE = 1.15     # the tufts are that much higher than the game's own
+BEND = 3        # segments of a card, so that the wind can bend it
+
+
+def tuft(quads, shape, lean_by, rnd):
+    """The game's bush is a few flat quads, and the picture is stretched over them whatever its shape. Here the cards
+    stand where the quads stood, but have the shape of the plant, a narrow foot, different heights, lean outwards and
+    consist of several segments. A quad that stands alone gets a second card across it."""
+    v, idx, places = [], [], []
+    for q in quads:
+        low = min(p[1] for p in q)
+        a, b = max(((a, b) for a in q for b in q), key=lambda t: math.dist(t[0][:3:2], t[1][:3:2]))
+        places.append((sum(p[0] for p in q) / 4, sum(p[2] for p in q) / 4, math.atan2(b[2] - a[2], b[0] - a[0]),
+                       low, max(p[1] for p in q) - low))
+    cards = [(x, z, yaw, low, high, 1) for x, z, yaw, low, high in places]
+    for x, z, yaw, low, high in places:
+        crossed = any(math.dist((x, z), (o[0], o[1])) < .2 and abs(math.sin(o[2] - yaw)) > .5 for o in places)
+        if not crossed and len(cards) < CARDS:
+            cards.append((x, z, yaw + math.pi / 2 + rnd.uniform(-.35, .35), low, high, .85))
+    cx, cz = sum(p[0] for p in places) / len(places), sum(p[1] for p in places) / len(places)
+    top = max(low + high for _, _, _, low, high in places) * RISE
+    for x, z, yaw, low, high, k in cards:
+        yaw += rnd.uniform(-.25, .25)
+        high = min(high * RISE * k * rnd.uniform(.78, 1.12), top - low)
+        half = min(high * shape, .6) / 2
+        along, away = (math.cos(yaw), math.sin(yaw)), (x - cx, z - cz)
+        n = math.hypot(*away)
+        turn = rnd.uniform(0, 2 * math.pi)
+        away = (away[0] / n, away[1] / n) if n > .08 else (math.cos(turn), math.sin(turn))
+        lean, mirror, first = high * lean_by * rnd.uniform(.5, 1.5), rnd.random() < .5, len(v)
+        for s in range(BEND + 1):
+            t = s / BEND
+            w, o = half * (.72 + .28 * min(1, t * 1.5)), lean * t * t
+            for side in (-1, 1):
+                v.append((x + along[0] * w * side + away[0] * o, low + high * t, z + along[1] * w * side + away[1] * o,
+                          float((side > 0) != mirror), 1 - t))
+            if s:
+                i = first + 2 * s
+                idx += [i - 2, i, i - 1, i - 1, i, i + 1]
+    return v, idx
+
+
+def clean_edges(im, Image):
+    """The mod's plants were cut out over black, thin blades are nearly black: half-transparent pixels get the colour of
+    the solid ones around them."""
+    solid = im.copy()
+    solid.putalpha(im.getchannel('A').point(lambda a: 255 * (a > 215)))
+    steps = [solid.convert('RGBa')]
+    while max(steps[-1].size) > 1:
+        steps.append(steps[-1].resize([max(1, n // 2) for n in steps[-1].size], Image.BOX))
+    colour = None
+    for lvl in reversed(steps):
+        lvl = lvl.convert('RGBA')
+        rgb = lvl.convert('RGB')
+        if colour:
+            rgb = Image.composite(rgb, colour.resize(lvl.size, Image.BILINEAR), lvl.getchannel('A').point(lambda a: 255 * (a > 8)))
+        colour = rgb
+    colour.putalpha(im.getchannel('A'))
+    return colour
 
 
 def grass(layer, files, Image):
     """The plants of a level lie in one atlas, and where each of them lies is baked into the level. The mod's atlases
-    are for Anomaly's levels and laid out otherwise, so its plants are put into the places of ours."""
+    are for Anomaly's levels and laid out otherwise, so its plants are put into the places of ours, and the bushes are
+    built anew in the shape of the plants."""
     from PIL import ImageStat
     sheets = {}
     for name in PLANTS:
@@ -484,38 +545,49 @@ def grass(layer, files, Image):
         d = 'levels\\%s\\' % level
         if d + 'level.details' not in GAME:
             continue
-        models = detail_models(GAME[d + 'level.details'])
+        with open(GAME[d + 'level.details'], 'rb') as f:
+            data = f.read()
+        models = [(head, v, i, uv_rect(v), upright_quads(v)) for head, v, i in detail_models(data)]
         old = Image.open(GAME[d + 'build_details.dds']).convert('RGBA')
         up = max(1, min(4, 2048 // max(old.size)))
         W, H = old.width * up, old.height * up
-        new = old.convert('RGBa').resize((W, H), Image.LANCZOS).convert('RGBA')
-        keep = [r for r, size in models if not size]
-        plants, places, i = PLANTS[ATLAS.get(level, 'l01_escape')], {}, 0
-        for r, size in models:
-            box = (round(r[0] * W), round(r[1] * H), round(r[2] * W), round(r[3] * H))
-            if size and 0 <= box[0] < box[2] <= W and 0 <= box[1] < box[3] <= H and \
-                    not any(r[0] < k[2] - .01 and k[0] < r[2] - .01 and r[1] < k[3] - .01 and k[1] < r[3] - .01 for k in keep):
-                places.setdefault(box, size)
+        old = old.convert('RGBa').resize((W, H), Image.LANCZOS).convert('RGBA')
+        new = old.copy()
+        keep = [r for _, _, _, r, quads in models if not quads]
+        plants, places = PLANTS[ATLAS.get(level, 'l01_escape')], {}
         sheet = sheets[ATLAS.get(level, 'l01_escape')]
-        for box, (wide, high) in sorted(places.items()):
+        for _, _, _, r, quads in models:
+            box = (round(r[0] * W), round(r[1] * H), round(r[2] * W), round(r[3] * H))
+            if quads and 0 <= box[0] < box[2] <= W and 0 <= box[1] < box[3] <= H and \
+                    not any(r[0] < k[2] - .01 and k[0] < r[2] - .01 and r[1] < k[3] - .01 and k[1] < r[3] - .01 for k in keep):
+                places.setdefault(box)
+        for i, box in enumerate(sorted(places)):
+            # the plant fills its place whole; its shape comes back with the shape of the cards
+            plant = sheet.crop([round(x * sheet.width / 256) for x in plants[i % len(plants)][:4]])
+            plant = plant.crop(plant.getchannel('A').point(lambda a: 255 * (a > 40)).getbbox())
+            places[box] = plant.width / plant.height, (*plants[i % len(plants)], .25)[4]
             w, h = box[2] - box[0], box[3] - box[1]
-            for _ in plants:
-                p = plants[i % len(plants)]
-                i += 1
-                shape = (p[2] - p[0]) / (p[3] - p[1]) * high / wide     # share of the place's width at full height
-                if .4 < shape < 1.8:
-                    break
-            pw, ph = (max(1, round(w * shape)), h) if shape <= 1 else (w, max(1, round(h / shape)))
-            before = light(old.resize((W, H)).crop(box))
-            plant = sheet.crop([round(x * sheet.width / 256) for x in p]).convert('RGBa').resize((pw, ph), Image.LANCZOS).convert('RGBA')
-            after = light(plant)
+            edge = max(2, w // 40)
+            plant = clean_edges(plant, Image).convert('RGBa').resize((w - 2 * edge, h - 2 * edge), Image.LANCZOS).convert('RGBA')
+            before, after = light(old.crop(box)), light(plant)
             if before and after:
-                k = min(3, max(.5, before / after))
+                k = min(1.6, max(.5, before / after))
                 plant = Image.merge('RGBA', [c.point(lambda v: min(255, round(v * k))) for c in plant.split()[:3]] + [plant.getchannel('A')])
             new.paste((0, 0, 0, 0), box)
-            new.paste(plant, (box[0] + (w - pw) // 2, box[3] - ph))
-        if places:
-            layer.put(d + 'build_details.dds', atlas_dds(new, Image, ImageStat))
+            new.paste(plant, (box[0] + edge, box[1] + 2 * edge))
+        if not places:
+            continue
+        body = b''
+        for i, (head, v, idx, r, quads) in enumerate(models):
+            box = (round(r[0] * W), round(r[1] * H), round(r[2] * W), round(r[3] * H))
+            if quads and box in places:
+                v, idx = tuft(quads, *places[box], random.Random('%s %d' % (level, i)))
+                v = [(x, y, z, r[0] + (r[2] - r[0]) * s, r[1] + (r[3] - r[1]) * t) for x, y, z, s, t in v]
+            m = head + struct.pack('<2I', len(v), len(idx)) + b''.join(struct.pack('<5f', *p) for p in v) + struct.pack('<%dH' % len(idx), *idx)
+            body += struct.pack('<2I', i, len(m)) + m
+        layer.put(d + 'level.details', b''.join(struct.pack('<2I', i, len(c)) + c for i, c in
+                                                ((i, body if i & 0x7fffffff == 1 else c) for i, c in thm_chunks(data))))
+        layer.put(d + 'build_details.dds', atlas_dds(new, Image, ImageStat))
 
 
 def atlas_dds(im, Image, ImageStat):
