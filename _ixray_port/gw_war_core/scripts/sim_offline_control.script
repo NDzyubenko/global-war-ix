@@ -31,6 +31,7 @@ end
 
 local function base_power(faction, section, npc_count)
 	local p = 15 + npc_count * 2 + bonus_of_rank(faction, section) + (ui_mm_faction_editor.GetFactionBoost(faction) or 0)
+		+ gw_clan.power(faction)
 	if war_util.section_kind(section).leader then p = p + (ui_mm_faction_editor.GetFactionLeaderBoost(faction) or 0) end
 	return p
 end
@@ -43,7 +44,7 @@ function calculate_squad_power(squad)
 	return p
 end
 
-function estimate_npc_count(section)
+local function usual_npc_count(section)
 	local n = estimates[section]
 	if n then return n end
 	n = 3
@@ -62,8 +63,14 @@ function estimate_npc_count(section)
 	return n
 end
 
+-- with the men a strong clan adds to its squads
+function estimate_npc_count(section, faction)
+	local n = usual_npc_count(section)
+	return n > 1 and faction and not war_util.section_kind(section).uniq and n + gw_clan.squad_extra(faction) or n
+end
+
 function estimate_squad_power(section, faction)
-	return utils.round(base_power(faction or "none", section, estimate_npc_count(section)))
+	return utils.round(base_power(faction or "none", section, estimate_npc_count(section, faction)))
 end
 
 local function entry_power(entry)

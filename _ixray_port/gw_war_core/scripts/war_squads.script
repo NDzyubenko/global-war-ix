@@ -284,6 +284,19 @@ local function own_count(squad)
 	return own_counts[f] and own_counts[f]:section_exist(sec) and own_counts[f]:r_string_ex(sec, "npc_in_squad") or nil
 end
 
+-- a clan with many key points sends bigger squads; squads of one man (leaders, staff, scouts) stay as they are
+local function clan_count(squad, own)
+	local kind = war_util.squad_kind(squad)
+	local extra = not (kind.uniq or kind.leader) and gw_clan.squad_extra(squad:get_squad_community()) or 0
+	if extra == 0 then return own end
+	local text = own or system_ini():r_string_ex(squad:section_name(), "npc_in_squad") or ""
+	local lo, hi = string.match(text, "(%d+)%D*(%d*)")
+	lo = tonumber(lo)
+	hi = tonumber(hi) or lo
+	if not lo or hi < 2 then return own end
+	return (lo + extra) .. ", " .. (hi + extra)
+end
+
 function install()
 	local m = sim_squad_scripted
 	local cls = m.sim_squad_scripted
@@ -370,7 +383,7 @@ function install()
 	end }, { __index = alun_utils })
 	local create = cls.create_npc
 	cls.create_npc = function(self, ...)
-		count = own_count(self)
+		count = clan_count(self, own_count(self))
 		create(self, ...)
 		count = nil
 	end

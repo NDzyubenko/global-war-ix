@@ -492,4 +492,43 @@
 	<string id="ui_fire_mode_burst_3">
 		<text>ОЧЕРЕДЬ 3</text>
 	</string>
+	<string id="st_gw_econ_parts">
+		<text>Охотники принесли из логов трофеи: %d шт. (части мутантов, можно продать)</text>
+	</string>
+	<string id="st_gw_clan_title">
+		<text>Сила клана</text>
+	</string>
+	<string id="st_gw_clan_level">
+		<text>Уровень клана: %d из 5 (%d/%d)</text>
+	</string>
+	<string id="st_gw_clan_level_max">
+		<text>Уровень клана: %d, высший</text>
+	</string>
+	<string id="st_gw_clan_health">
+		<text>Здоровье: %+d%%</text>
+	</string>
+	<string id="st_gw_clan_armour">
+		<text>Броня: +%d%%, от мутантов: +%d%%</text>
+	</string>
+	<string id="st_gw_clan_squads">
+		<text>Бойцов в отряде: %d, в гарнизоне: %d</text>
+	</string>
+	<string id="st_gw_clan_guns">
+		<text>Шанс лучшего оружия: %d%%</text>
+	</string>
+	<string id="st_gw_clan_hunger">
+		<text>Голод: нужно ещё ресурсов: %d</text>
+	</string>
+	<string id="st_gw_clan_up">
+		<text>Клан вырос до уровня %d. Здоровье бойцов: %+d%%, в отряде по %d чел.</text>
+	</string>
+	<string id="st_gw_clan_down">
+		<text>Клан ослаб до уровня %d. Здоровье бойцов: %+d%%, в отряде по %d чел.</text>
+	</string>
+	<string id="st_gw_clan_hungry">
+		<text>Людей больше, чем мы можем прокормить: бойцы слабеют, подкрепления идут медленнее. Не хватает ресурсных точек: %d</text>
+	</string>
+	<string id="st_gw_clan_fed">
+		<text>Снабжение налажено, клан больше не голодает</text>
+	</string>
 </string_table>

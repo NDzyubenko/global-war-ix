@@ -115,7 +115,7 @@ local function addon_kind(ini, section)
 end
 
 -- "weapon" or "weapon|addon|addon"; addons that others are mounted on go first
-local function give_weapon(line, npc, kit)
+local function give_weapon(line, npc, kit, ap)
 	local ini, parts = system_ini(), alun_utils.split(line, "|")
 	local weapon = parts[1]
 	if not weapon or not ini:section_exist(weapon) then
@@ -125,7 +125,7 @@ local function give_weapon(line, npc, kit)
 	utils.spawn_item(weapon, npc)
 
 	local ammo = alun_utils.parse_list(ini, weapon, "ammo_class")
-	local class = kit.use_ap_ammo and utils.find_ap_ammo(ammo) or ammo[1]
+	local class = (kit.use_ap_ammo or ap) and utils.find_ap_ammo(ammo) or ammo[1]
 	if class then give(class, npc) end
 	if kit.silencer and ini:line_exist(weapon, "silencer_status") and ini:line_exist(weapon, "silencer_name")
 		and tonumber(ini:r_string_ex(weapon, "silencer_status")) == 2 then
@@ -157,14 +157,16 @@ end
 
 local function arm(faction, npc)
 	local rank = string.find(npc:section(), "_leader", 1, true) and "leader" or npc:rank_as_text()
-	local list = kits_of(faction)[rank]
+	local all, ap = kits_of(faction), false
+	if npc:id() ~= 0 then rank, ap = gw_clan.supply(faction, rank, all) end -- a clan with resources
+	local list = all[rank]
 	if not list then
 		warn("armament: nothing for rank [%s] of [%s]", rank, faction)
 		return
 	end
 	local kit = list[math.random(#list)]
-	for _, l in ipairs(kit.one) do give_weapon(l[math.random(#l)], npc, kit) end
-	for _, l in ipairs(kit.random) do give_weapon(pick(l), npc, kit) end
+	for _, l in ipairs(kit.one) do give_weapon(l[math.random(#l)], npc, kit, ap) end
+	for _, l in ipairs(kit.random) do give_weapon(pick(l), npc, kit, ap) end
 	for _, it in ipairs(kit.items) do
 		if math.random(100) <= it.chance then
 			for _ = 1, it.count do give(it.section, npc) end

@@ -223,6 +223,7 @@ function pda_factions_tab:ShowZones(faction)
 		end
 	end
 	self.zones:RemoveAll()
+	for _, text in ipairs(gw_clan.lines(faction)) do self.zones:AddTextItem(text) end
 	for _, k in ipairs(ZONES) do
 		table.sort(zones[k])
 		self.zones:AddTextItem(gs("st_gw_zones_" .. k) .. ":  " .. #zones[k])

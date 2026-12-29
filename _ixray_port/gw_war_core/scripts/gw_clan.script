@@ -1,0 +1,206 @@
+-- War: captured points make a clan stronger (numbers: configs\misc\gw_clan.ltx).
+-- Resources give armour and guns, lairs health and protection from mutants, key points people and bigger squads,
+-- all of them together a level from 1 to 5. A clan with more people than it can feed gets weaker.
+-- Everything is computed from sim_factions.faction_information, so old saves work too.
+
+local WEIGHTS = { base = "base_count", camp = "camp_count", territory = "territory_count", resource = "resource_count",
+	lair = "lair_count", point = "point_count" }
+local RANKS = { "novice", "trainee", "experienced", "professional", "veteran", "expert", "master", "legend" }
+local NEXT_RANK = {}
+for i = 1, #RANKS - 1 do NEXT_RANK[RANKS[i]] = RANKS[i + 1] end
+local SETTLED = 3                -- updates in a row a new level must hold before the player hears of it
+
+local cfg
+local clans = {}                 -- faction -> what it has now
+local told = {}                  -- { faction, level, hungry }: what the player knows
+local pending = 0
+
+local function config()
+	if cfg then return cfg end
+	local ini = ini_file("misc\\gw_clan.ltx")
+	local function text(s, k) return ini:section_exist(s) and ini:line_exist(s, k) and ini:r_string_ex(s, k) or "" end
+	local function num(s, k, def) return tonumber(string.match(text(s, k), "-?[%d%.]+")) or def end
+	local function list(k, def)
+		local t = {}
+		for v in string.gmatch(text("levels", k), "[%d%.]+") do t[#t + 1] = tonumber(v) end
+		return #t == 5 and t or def
+	end
+	cfg = {
+		need = list("need", { 0, 40, 100, 200, 350 }), health = list("health", { 0, 5, 10, 15, 20 }),
+		garrison = list("garrison", { 5, 5, 6, 7, 8 }), power = list("power", { 0, 1, 2, 3, 4 }),
+		people = num("key_points", "people_per_point", 3),
+		plus_one = num("key_points", "squad_plus_one", 4), plus_two = num("key_points", "squad_plus_two", 10),
+		armour = num("resources", "armour_per_point", 1), armour_max = num("resources", "armour_max", 15),
+		guns = num("resources", "guns_per_point", 4), guns_max = num("resources", "guns_max", 80),
+		ap = num("resources", "ap_ammo_from", 15),
+		lair_health = num("lairs", "health_per_point", 1), lair_health_max = num("lairs", "health_max", 10),
+		mutant = num("lairs", "mutant_per_point", 4), mutant_max = num("lairs", "mutant_max", 40),
+		parts_max = num("lairs", "parts_max", 5),
+		free = num("hunger", "free", 40), per_base = num("hunger", "per_base", 3), per_resource = num("hunger", "per_resource", 10),
+		slow = num("hunger", "slow_max", 150), hungry_health = num("hunger", "health_max", 15),
+		weights = {}, parts = { sum = 0 },
+	}
+	for k, field in pairs(WEIGHTS) do cfg.weights[field] = num("weights", k, 1) end
+	if ini:section_exist("parts") then
+		for i = 0, ini:line_count("parts") - 1 do
+			local _, sec, w = ini:r_line("parts", i, "", "")
+			w = tonumber(string.match(w or "", "[%d%.]+")) or 0
+			if w > 0 and system_ini():section_exist(sec) then
+				cfg.parts[#cfg.parts + 1] = { sec, w }
+				cfg.parts.sum = cfg.parts.sum + w
+			end
+		end
+	end
+	return cfg
+end
+
+-- i: a line of sim_factions.faction_information
+function compute(i)
+	local c, points = config(), 0
+	for field, w in pairs(c.weights) do points = points + (i[field] or 0) * w end
+	local lvl = 1
+	for n = 2, 5 do if points >= c.need[n] then lvl = n end end
+	local res, lairs, keys = i.resource_count or 0, i.lair_count or 0, i.point_count or 0
+	local people = (i.passive_npc or 0) + (i.active_npc or 0)
+	local food = c.free + (i.base_count or 0) * c.per_base + res * c.per_resource
+	local lack = math.max(0, people - food)
+	local hunger = lack > 0 and lack / people or 0       -- the part of people nobody feeds
+	local fed = 1 - hunger
+	return {
+		points = points, level = lvl, next = c.need[lvl + 1], people = people, food = food, hunger = hunger,
+		need_resources = math.ceil(lack / math.max(1, c.per_resource)),
+		health = c.health[lvl] + math.min(c.lair_health_max, lairs * c.lair_health) - c.hungry_health * hunger,
+		armour = math.min(c.armour_max, res * c.armour) * fed,
+		guns = math.min(c.guns_max, res * c.guns) * fed,
+		ap = res >= c.ap and hunger == 0,
+		mutant = math.min(c.mutant_max, lairs * c.mutant),
+		extra = keys >= c.plus_two and 2 or keys >= c.plus_one and 1 or 0,
+		limit = keys * c.people, garrison = c.garrison[lvl], power = c.power[lvl],
+		slow = 1 + c.slow / 100 * hunger,
+	}
+end
+
+-- nil for mutants, the horde, traders and everybody who takes no part in the war
+function get(faction)
+	if not faction then return nil end
+	local s = clans[faction]
+	if s then return s end
+	local i = faction ~= "monster" and faction ~= sim_tables.HORDE and sim_factions.faction_information[faction]
+	if not i then return nil end
+	s = compute(i)
+	clans[faction] = s
+	return s
+end
+
+-- sim_factions.update has counted a faction: the limit and the timers
+function apply(faction, i)
+	clans[faction] = nil
+	local s = get(faction)
+	if not s then return end
+	i.faction_passive_npc_limit = i.faction_passive_npc_limit + s.limit
+	for _, k in ipairs({ "respawn_patrol", "respawn_defend", "respawn_attack" }) do i[k] = math.floor(i[k] * s.slow + 0.5) end
+end
+
+function squad_extra(faction)
+	local s = get(faction)
+	return s and s.extra or 0
+end
+
+function garrison(faction)
+	local s = get(faction)
+	return s and s.garrison or 5
+end
+
+function power(faction)
+	local s = get(faction)
+	return s and s.power or 0
+end
+
+-- the part of a hit a fighter takes, on top of his rank
+function damage(faction, from_mutant)
+	local s = get(faction)
+	if not s then return 1 end
+	local k = (1 - s.armour / 100) / math.max(0.5, 1 + s.health / 100)
+	return from_mutant and k * (1 - s.mutant / 100) or k
+end
+
+-- which kit a new fighter gets and whether its ammo is armour-piercing; has: ranks the faction has kits for
+function supply(faction, rank, has)
+	local s, up = get(faction), NEXT_RANK[rank]
+	if not s then return rank, false end
+	if up and has[up] and math.random(100) <= s.guns then rank = up end
+	return rank, s.ap
+end
+
+-- parts of mutants for the player, one from a lair a day
+function daily_parts(lairs)
+	local c, res = config(), {}
+	if #c.parts == 0 then return res end
+	for _ = 1, math.min(lairs, c.parts_max) do
+		local dice, sec = math.random() * c.parts.sum, c.parts[#c.parts][1]
+		for _, p in ipairs(c.parts) do
+			dice = dice - p[2]
+			if dice <= 0 then sec = p[1] break end
+		end
+		res[#res + 1] = sec
+	end
+	return res
+end
+
+------------------------------------------- what the player sees
+local function whole(x) return math.floor(x + 0.5) end
+
+-- lines for the page of factions in the PDA
+function lines(faction)
+	local s = get(faction)
+	if not s then return {} end
+	local gs = GetString
+	local t = {
+		s.next and string.format(gs("st_gw_clan_level"), s.level, s.points, s.next) or string.format(gs("st_gw_clan_level_max"), s.level),
+		"  " .. string.format(gs("st_gw_clan_health"), whole(s.health)),
+		"  " .. string.format(gs("st_gw_clan_armour"), whole(s.armour), whole(s.mutant)),
+		"  " .. string.format(gs("st_gw_clan_squads"), 3 + s.extra, s.garrison),
+		"  " .. string.format(gs("st_gw_clan_guns"), whole(s.guns)),
+	}
+	if s.hunger > 0 then t[#t + 1] = "  " .. string.format(gs("st_gw_clan_hunger"), s.need_resources) end
+	return t
+end
+
+local function news(text)
+	local faction = sim_brain.actor_faction
+	local ok, icon = pcall(getSenderSmsIcon, faction)
+	utils.news_faction(GetString("st_gw_clan_title"), text, ok and icon or nil, faction, 0, 12000)
+end
+
+local function watch()
+	local faction = sim_brain.actor_faction
+	local s = db.actor and sim_brain.initialized and get(faction)
+	if not s then return end
+	local hungry = s.hunger >= (told.hungry and 0.02 or 0.1)  -- not back and forth because of one man
+	if told.faction ~= faction then
+		told, pending = { faction = faction, level = s.level, hungry = hungry }, 0
+		return
+	end
+	if told.level == s.level and told.hungry == hungry then pending = 0 return end
+	pending = pending + 1
+	if pending < SETTLED then return end
+	pending = 0
+	if told.level ~= s.level then
+		news(string.format(GetString(s.level > told.level and "st_gw_clan_up" or "st_gw_clan_down"), s.level, whole(s.health),
+			3 + s.extra))
+	end
+	if told.hungry ~= hungry then
+		news(hungry and string.format(GetString("st_gw_clan_hungry"), s.need_resources) or GetString("st_gw_clan_fed"))
+	end
+	told = { faction = faction, level = s.level, hungry = hungry }
+end
+
+function on_game_start()
+	RegisterScriptCallback("on_after_factions_update", watch)
+	RegisterScriptCallback("save_state", function(m_data)
+		m_data.gw_clan = told.faction and { faction = told.faction, level = told.level, hungry = told.hungry } or nil
+	end)
+	RegisterScriptCallback("load_state", function(m_data)
+		clans, told, pending = {}, type(m_data.gw_clan) == "table" and m_data.gw_clan or {}, 0
+	end)
+end

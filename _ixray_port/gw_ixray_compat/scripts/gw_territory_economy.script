@@ -114,6 +114,11 @@ local function deliver_supplies(h)
 		news("st_gw_econ_supplies", packs)
 	end
 
+	-- hunters bring parts of mutants from the held lairs
+	local parts = 0
+	for _, sec in ipairs(gw_clan.daily_parts(h.by_type.lair or 0)) do parts = parts + give(sec, 1) end
+	if parts > 0 then news("st_gw_econ_parts", parts) end
+
 	-- every held base sends one free squad to the held point with the fewest squads
 	local recruits = math.min(h.by_type.base or 0, c.max_recruits)
 	local sent = 0

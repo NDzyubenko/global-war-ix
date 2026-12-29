@@ -1,0 +1,54 @@
+; Captured points make a clan stronger. The rules are the same for every faction.
+; Percents are whole numbers. The game reads this file at the start.
+
+[weights]           ; what a held point adds to the level of the clan
+base      = 2
+camp      = 2
+territory = 1
+resource  = 4
+lair      = 4
+point     = 5
+
+[levels]            ; five levels
+need     = 0, 40, 100, 200, 350
+health   = 0, 5, 10, 15, 20     ; % of health
+garrison = 5, 5, 6, 7, 8        ; fighters a garrison is filled up to (more = more work for the CPU)
+power    = 0, 1, 2, 3, 4        ; strength of a squad in fights away from the player
+
+[key_points]
+people_per_point = 3            ; to the limit of defenders
+squad_plus_one   = 4            ; key points for squads of 4
+squad_plus_two   = 10           ; key points for squads of 5
+
+[resources]
+armour_per_point = 1            ; % less damage
+armour_max       = 15
+guns_per_point   = 4            ; % chance of a kit of the next rank
+guns_max         = 80
+ap_ammo_from     = 15           ; resources for armour-piercing ammo
+
+[lairs]
+health_per_point = 1            ; % of health
+health_max       = 10
+mutant_per_point = 4            ; % less damage from mutants
+mutant_max       = 40
+parts_max        = 5            ; mutant parts a day for the player, one from a lair
+
+[hunger]            ; people a clan can feed: free + bases + resources
+free         = 40
+per_base     = 3
+per_resource = 10
+slow_max     = 150              ; % longer waiting for new squads when nobody is fed
+health_max   = 15               ; % of health lost when nobody is fed
+
+[parts]             ; section = weight
+mutant_part_dog_tail        = 20
+mutant_part_flesh_eye       = 20
+mutant_part_boar_leg        = 20
+mutant_part_cat_tail        = 12
+mutant_part_krovosos_jaw    = 10
+mutant_part_fracture_hand   = 8
+mutant_part_burer_hand      = 4
+mutant_part_controller_hand = 3
+mutant_part_chimera_claw    = 2
+mutant_part_pseudogigant_eye = 1

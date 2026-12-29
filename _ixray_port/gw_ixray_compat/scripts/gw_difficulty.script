@@ -6,6 +6,7 @@
 -- The actor's damage is in configs/creatures/actor.ltx (actor_immunities_gd_*, patched by assemble_clean.ps1).
 -- Health of people: everybody has 2 to 4 times the usual health, by rank; leaders twice, on top of the bonus above
 -- (their outfits stop most of the hit already). A man takes 1/health of every hit (engine: set_hit_damage_factor).
+-- The clan adds to it: armour from resources, health from lairs and its level (gw_clan.script), not for leaders.
 -- Applied to everybody online, follows a change of rank or difficulty.
 
 local LEADER_HEALTH = { [0] = 0, [1] = 0.75, [2] = 1.5, [3] = 2.0 }
@@ -22,9 +23,9 @@ local function is_leader(obj)
 	return sec and string.match(sec, "^sim_default_.+_leader") ~= nil
 end
 
-local function toughen(obj, for_leaders)
+local function toughen(obj, for_leaders, from_mutant)
 	local lead = is_leader(obj)
-	local k = lead and for_leaders or 1 / (HEALTH[ranks.get_obj_rank_name(obj)] or 2)
+	local k = lead and for_leaders or gw_clan.damage(obj:character_community(), from_mutant) / (HEALTH[ranks.get_obj_rank_name(obj)] or 2)
 	if math.abs(obj:get_hit_damage_factor() - k) > 0.0001 then obj:set_hit_damage_factor(k) end
 	return lead
 end
@@ -51,4 +52,9 @@ end
 function on_game_start()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("npc_on_net_spawn", function(npc) toughen(npc, leader_factor()) end)
+	-- comes before the hit takes the health away, so the factor counts for this very hit
+	RegisterScriptCallback("npc_on_hit_callback", function(npc, amount, dir, who, bone)
+		if bone == "from_death_callback" or not npc or not npc:alive() or is_leader(npc) then return end
+		toughen(npc, nil, who ~= nil and IsMonster(who))
+	end)
 end

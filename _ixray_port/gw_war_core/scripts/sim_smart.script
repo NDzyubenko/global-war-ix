@@ -19,7 +19,6 @@ unique_check_timers, unique_check_next_update = {}, {}
 
 local SQUAD_LIMIT = { base = 5, camp = 4, resource = 3, territory = 2, point = 2, lair = 1 }
 local SERVICE = { "trader", "mechanic", "barmen", "medik", "unik" }
-local CROWD = 5               -- fighters after which a garrison is thinned out / not refilled
 local FAR_SQR = 20000
 local MAX_TARGETS = 10
 
@@ -215,7 +214,7 @@ local function thin_out(smart)
 			if owner ~= "none" and f ~= owner and f ~= sim_brain.actor_faction and squad.scripted_target ~= "actor"
 				and not game_relations.is_factions_enemies(f, owner) then
 				sim_squad.remove_squad(squad)
-			elseif war_util.squad_kind(squad).rank and npc_count(smart, f) > math.min(smart.max_population, CROWD) then
+			elseif war_util.squad_kind(squad).rank and npc_count(smart, f) > math.min(smart.max_population, gw_clan.garrison(f)) then
 				local members = {}
 				for k in squad:squad_members() do members[#members + 1] = k.id end
 				if #members > 0 then squad:remove_npc(members[math.random(#members)]) end
@@ -295,14 +294,14 @@ function spawn_defense_squad(smart, info)
 	wind(defense_timers, defense_next_update, id, fi.respawn_defend)
 	if squad_count(smart, faction) >= (SQUAD_LIMIT[info.type] or 5) then return end
 	if not info.camp and fi.faction_passive_npc_limit <= fi.passive_npc then return end
-	if npc_count(smart, faction) >= math.min(smart.max_population, CROWD) then return end
+	if npc_count(smart, faction) >= math.min(smart.max_population, gw_clan.garrison(faction)) then return end
 
 	local legend = leader_event("defense_legend_only", faction)
 	local section = legend and faction .. "_sim_squad_legend" or sim_squad.get_spawn_section_name(faction)
 	if info.level ~= alife():level_id() then
 		sim_garrison_pack.insert_meta_entry(smart, { section = section, faction = faction,
 			power = sim_offline_control.estimate_squad_power(section, faction),
-			npc_count = sim_offline_control.estimate_npc_count(section) })
+			npc_count = sim_offline_control.estimate_npc_count(section, faction) })
 	elseif alife():has_enough_ids(5000) then
 		if legend then alun_utils.create_squad(section, smart:name()) else sim_squad.create_squad(smart, faction, nil, section) end
 	end

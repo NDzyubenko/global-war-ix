@@ -399,4 +399,43 @@
 	<string id="ui_fire_mode_burst_3">
 		<text>BURST 3</text>
 	</string>
+	<string id="st_gw_econ_parts">
+		<text>Hunters brought trophies from the lairs: %d (mutant parts, can be sold)</text>
+	</string>
+	<string id="st_gw_clan_title">
+		<text>Clan strength</text>
+	</string>
+	<string id="st_gw_clan_level">
+		<text>Clan level: %d of 5 (%d/%d)</text>
+	</string>
+	<string id="st_gw_clan_level_max">
+		<text>Clan level: %d, the highest</text>
+	</string>
+	<string id="st_gw_clan_health">
+		<text>Health: %+d%%</text>
+	</string>
+	<string id="st_gw_clan_armour">
+		<text>Armour: +%d%%, against mutants: +%d%%</text>
+	</string>
+	<string id="st_gw_clan_squads">
+		<text>Men in a squad: %d, garrison: %d</text>
+	</string>
+	<string id="st_gw_clan_guns">
+		<text>Chance of better guns: %d%%</text>
+	</string>
+	<string id="st_gw_clan_hunger">
+		<text>Hunger: more resources needed: %d</text>
+	</string>
+	<string id="st_gw_clan_up">
+		<text>The clan has reached level %d. Health of fighters: %+d%%, %d men in a squad</text>
+	</string>
+	<string id="st_gw_clan_down">
+		<text>The clan has fallen to level %d. Health of fighters: %+d%%, %d men in a squad</text>
+	</string>
+	<string id="st_gw_clan_hungry">
+		<text>We have more people than we can feed: fighters get weaker, reinforcements come slower. Resource points missing: %d</text>
+	</string>
+	<string id="st_gw_clan_fed">
+		<text>Supplies are back, the clan is not hungry any more</text>
+	</string>
 </string_table>

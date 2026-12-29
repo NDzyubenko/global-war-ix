@@ -71,6 +71,7 @@ function update()
 		end
 		local gain = i.passive_npc + i.active_npc * 1.25 + i.base_count * 4.5 + i.resource_count * 2.25 + i.respawn_attack * 1.25
 		i.total_power = math.floor((i.total_power or 0) + math.max(0, gain))
+		gw_clan.apply(faction, i)
 	end
 	SendScriptCallback("on_after_factions_update")
 end
