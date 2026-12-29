@@ -33,9 +33,7 @@
 #define GW_SHAFTS 0.8f         // veil of light in the air; 1 = as it was
 #define GW_SHAFTS_LOW 0.4f     // the same under a low sun, where it covers everything
 
-// from gw_clouds.script; without it both are 1 and there are no clouds of ours
-uniform float test_exp_to_shaders_3; // 2 + share of the sky under clouds + 10 * percent of it before the change
-uniform float test_exp_to_shaders_4; // 2 + darkness of the clouds + 10 * thousandths of the change that are over
+#include "gw_look.hlsli"
 #define GW_FRONT float2(0.86f, 0.51f) // new weather comes from here, against GW_WIND in gw_clouds.hlsli
 
 // L_lumscale.w is the player's own r2_sun_lumscale_sky: the weather is judged without it
@@ -67,8 +65,7 @@ float GwNight()
 // How much of the sky is under clouds: before the change, after it, and how much of the change is over
 float3 GwCovers()
 {
-	float Tens = floor((test_exp_to_shaders_3 - 2.0f) * 0.1f);
-	return float3(Tens * 0.01f, test_exp_to_shaders_3 - 2.0f - Tens * 10.0f, floor((test_exp_to_shaders_4 - 2.0f) * 0.1f) * 0.001f);
+	return gw_look.x > 0.5f ? gw_clouds.xyw : 0.0f;
 }
 
 // The same where one looks: new weather moves over the sky from one side to the other
@@ -85,11 +82,10 @@ float GwCoverAt(float3 Look)
 
 float GwDarkClouds()
 {
-	float Dark = test_exp_to_shaders_4 - 2.0f;
-	return saturate(Dark - floor(Dark * 0.1f) * 10.0f);
+	return saturate(gw_clouds.z);
 }
 
-// 0 = open sky, 1 = closed; without the script the sky is never closed
+// 0 = open sky, 1 = closed; the painted sky is never closed
 float GwClosed()
 {
 	float3 Covers = GwCovers();
@@ -99,7 +95,7 @@ float GwClosed()
 // 1 under a fair sky, 0 in a storm. The sky is as dim at dusk: that is no storm, or it flares up white after sunset
 float GwFair()
 {
-	return max(smoothstep(0.7f, 0.95f, GwSkyLevel()), test_exp_to_shaders_3 > 1.9f ? 1.0f - GwClosed() : 0.0f);
+	return max(smoothstep(0.7f, 0.95f, GwSkyLevel()), gw_look.x > 0.5f ? 1.0f - GwClosed() : 0.0f);
 }
 
 float GwSkyGain()
@@ -198,7 +194,7 @@ float3 GwDetail(Texture2D Image, SamplerState Smp, float2 UV, float2 Texel, floa
 	}
 	Near *= 0.2f;
 	Wide = (Wide + Near) / 9.0f;
-	float Detail = clamp(log2(Here / Near) * GW_SHARP, -0.3f, 0.3f) + clamp(log2(Near / Wide) * GW_CLARITY, -0.16f, 0.16f);
+	float Detail = clamp(log2(Here / Near) * GW_SHARP * gw_color.w, -0.3f, 0.3f) + clamp(log2(Near / Wide) * GW_CLARITY * gw_color.w, -0.16f, 0.16f);
 	return Color * exp2(Detail * lerp(1.0f, 0.4f, GwNight())); // less at night, or the grain of the dark stands out
 }
 
@@ -216,12 +212,20 @@ float3 GwGrade(float3 Color)
 	Graded *= lerp(GW_TINT_DARK, GW_TINT_LIGHT, smoothstep(0.03f, 0.45f, Curve));
 	float Low = exp(-Curve * 9.0f);
 	Graded = Graded * (1.0f + GW_TOE * Low) + GW_VEIL * Low * float3(1.05f, 1.0f, 0.9f);
-	Color = lerp(Color, saturate(Graded), GW_GRADE * GwDay());
+	Color = lerp(Color, saturate(Graded), GW_GRADE * gw_color.z * GwDay());
 
 	// after the exposure, or the eye would adapt and make the night bright again
 	// what is nearly black stays as it was, or an overcast night turns into a black screen
 	float3 Dark = lerp(Luma.xxx, Color, 0.8f) * float3(0.94f, 1.0f, 1.08f) * lerp(1.0f, GW_NIGHT, smoothstep(0.015f, 0.1f, Luma));
 	return lerp(Color, lerp(Dark, Color, smoothstep(0.2f, 0.6f, Luma)), GwNight());
+}
+
+// The player's own correction, after ours: exposure, balance of the colours, saturation
+float3 GwPlayerColor(float3 Color)
+{
+	Color = max(Color, 0.0f) * gw_color_rgb.xyz * gw_color.x;
+	float Luma = dot(Color, float3(0.3f, 0.59f, 0.11f));
+	return max(lerp(Luma.xxx, Color, gw_color.y), 0.0f);
 }
 
 // The screen has 256 steps of each colour: grain finer than a step hides them in the sky

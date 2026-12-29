@@ -1,7 +1,7 @@
 #ifndef gw_clouds_h_included
 #define gw_clouds_h_included
 // [GW IX] Clouds that are made, not painted: a layer of vapour above the player, lit by the sun or the moon, drifting
-// with the wind. The painted cube of the hour only gives its colours. gw_clouds.script says how many clouds there are.
+// with the wind. The painted cube of the hour only gives its colours. the engine says how many clouds there are.
 #include "gw_sky.hlsli"
 
 #define GW_WIND float2(0.0105f, 0.0062f) // drift, in heights of the clouds for each second

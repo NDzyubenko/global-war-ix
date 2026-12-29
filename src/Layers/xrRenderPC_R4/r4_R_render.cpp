@@ -679,7 +679,7 @@ void CRender::Render()
 	RImplementation.o.distortion = false;
 	BeginSunShadowFrame();
 	const bool DrawSun = PrepareSunShadows();
-	auto* RainShadowGraph = ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) ? PrepareRainShadow() : nullptr;
+	auto* RainShadowGraph = ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) || GwPuddles() > 0.f ? PrepareRainShadow() : nullptr;
 
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB | FRUSTUM_P_FAR);
 	const bool DrawReflections = o.offscreen_reflecitons && !o.dx11_use_legacy_light;

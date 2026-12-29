@@ -1,5 +1,6 @@
 #ifndef gw_puddles_h_included
 #define gw_puddles_h_included
+#include "gw_look.hlsli"
 // [GW IX] Rain puddles for levels without a rain_mask, for the old and the PBR light.
 // rain_render.cs lays the water into the G-buffer, combine_1.ps adds what it reflects.
 // The includer gives: float GwDepth(float2 uv), float3 GwPoint(float2 uv, float depth), float2 GwProject(float3 view_point)
@@ -32,7 +33,9 @@ float GwPuddleLevel(float2 P, float Wetness)
 		P = float2(P.x * 1.6f - P.y * 1.2f, P.x * 1.2f + P.y * 1.6f) + 19.7f;
 		Amplitude *= 0.54f;
 	}
-	return N - lerp(0.86f, 0.53f, sqrt(saturate(Wetness)));
+	// the player sets how large they get: 0 none, 1 as we made them, 2 half of the ground
+	float Amount = gw_look.z;
+	return Amount > 0.01f ? N - lerp(0.86f, 0.53f, sqrt(saturate(Wetness)) * min(Amount, 1.0f)) + 0.08f * saturate(Amount - 1.0f) * saturate(Wetness * 4.0f) : -1.0f;
 }
 
 float GwWater(float Level) { return smoothstep(0.0f, 0.035f, Level); }

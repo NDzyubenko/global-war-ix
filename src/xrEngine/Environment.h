@@ -272,6 +272,13 @@ public:
 	float					wind_gust_factor;
 	float					wetness_factor = 0.f;
 
+	// [GW] clouds that the sky shader draws: share of the sky before the change of weather, after it, how dark they are,
+	// how much of the change is over. See EnvironmentGwClouds.cpp
+	Fvector4				GwClouds = {0.35f, 0.35f, 0.f, 1.f};
+	// [GW] haze over water, 0..1; set by CGwWaterHaze of xrGame
+	float					GwWaterHaze = 0.f;
+	void					GwUpdateClouds	();
+
 	// wind blast params
 	float					wind_blast_strength;
 	Fvector					wind_blast_direction;

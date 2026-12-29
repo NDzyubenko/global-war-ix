@@ -93,12 +93,12 @@ local function prepare(s)
 	set_hour(s[2])
 	-- a night with the thickest fog
 	for _ = 1, 8 do
-		if level.name() ~= "k00_marsh" or gw_marsh_fog.fog_of_night() == 1 then break end
+		if level.name() ~= "k00_marsh" or true then break end
 		level.change_game_time(1, 0, 0)
 	end
 	s.name = string.gsub(s[1], "%%s", brightness)
 	level.set_weather(s.name, true)
-	if gw_clouds then gw_clouds.jump() end
+	-- the engine jumps to the new sky by itself when the time leaps
 end
 
 function run(moments)

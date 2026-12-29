@@ -10,6 +10,8 @@
 #define GW_GRASS_TIP 1.45f      // the same at the tips: light tips keep the tufts apart in the shade
 #define GW_GRASS_UNLIKE 0.4f    // how much lighter or darker one tuft is than another; 0 = all the same
 
+#include "gw_look.hlsli"
+
 // Root: where the tuft stands, World: the vertex, Frac: its height as a share of the tuft's, Height: in metres
 float3 GwGrassWind(float3 Root, float3 World, float Frac, float Height, float4 Wave, float2 Wind)
 {

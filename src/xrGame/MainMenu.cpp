@@ -175,6 +175,7 @@ static xr_string StrMainMenu = g_pStringTable->translate("st_discord_menu").c_st
 void CMainMenu::Activate	(bool bActivate)
 {
 	if (	!!m_Flags.test(flActive) == bActivate)		return;
+	m_GwShowWorld = false;
 	if (	m_Flags.test(flGameSaveScreenshot)	)		return;
 	if (	(m_screenshotFrame == Device.dwFrame)	||
 		(m_screenshotFrame == Device.dwFrame-1) ||
@@ -311,7 +312,7 @@ bool CMainMenu::IsActive()
 
 bool CMainMenu::CanSkipSceneRendering()
 {
-	return IsActive() && !m_Flags.test(flGameSaveScreenshot);
+	return IsActive() && !m_Flags.test(flGameSaveScreenshot) && !m_GwShowWorld;
 }
 
 //IInputReceiver
@@ -436,7 +437,12 @@ void	CMainMenu::IR_OnTouchpadMove(Fvector2 value)
 
 bool CMainMenu::OnRenderPPUI_query()
 {
-	return IsActive() && !m_Flags.test(flGameSaveScreenshot) && b_shniaganeed_pp;
+	return IsActive() && !m_Flags.test(flGameSaveScreenshot) && b_shniaganeed_pp && !m_GwShowWorld;
+}
+
+void CMainMenu::GwShowWorld(bool Show)
+{
+	m_GwShowWorld = Show && IsActive() && g_pGameLevel && g_pGameLevel->CurrentViewEntity();
 }
 
 

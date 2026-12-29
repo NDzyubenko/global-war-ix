@@ -167,6 +167,13 @@ Flags32		ps_r2_ls_flags = {
 	| R2FLAG_VOLUMETRIC_LIGHTS
 };	// r2-only
 
+SGwLook ps_gw_look;
+
+float GwPuddles()
+{
+	return ps_r2_ls_flags_ext.test(R4FLAG_PUDDLES) ? ps_gw_look.Puddles : 0.f;
+}
+
 Flags32 ps_r2_ls_flags_ext =
 {
 	RFLAG_CLOUD_SHADOWS |
@@ -319,6 +326,29 @@ private:
 	int Limit = 0;
 };
 #endif
+
+// [GW] the switch of the options menu: one frame in the queue of the video card instead of three
+class CCC_GwLowLatency final : public CCC_Boolean
+{
+	bool Enabled = false;
+
+public:
+	explicit CCC_GwLowLatency(const char* Name) : CCC_Boolean(Name, &Enabled)
+	{
+	}
+
+	void Execute(const char* Args) override
+	{
+		[[maybe_unused]] const bool Before = Enabled;
+		CCC_Boolean::Execute(Args);
+#if RENDER == R_R4 && defined(IXR_WINDOWS)
+		if (Enabled != Before)
+		{
+			SetD3D11FrameLatency(Enabled ? 1 : 0);
+		}
+#endif
+	}
+};
 
 //-----------------------------------------------------------------------
 class CCC_tf_Aniso		: public CCC_Integer
@@ -940,6 +970,20 @@ void		xrRender_initconsole	()
 	CMD4(CCC_Float, "r4_cas_sharpening", &ps_r4_cas_sharpening, 0.0f, 1.0f);
 
 	CMD3(CCC_Mask32, "r4_puddles", &ps_r2_ls_flags_ext, R4FLAG_PUDDLES);
+
+	// [GW]
+	CMD1(CCC_GwLowLatency, "r4_low_latency");
+	CMD2(CCC_Boolean, "r4_sky_clouds", &ps_gw_look.Sky);
+	CMD4(CCC_Float, "r4_water_haze", &ps_gw_look.WaterHaze, 0.f, 2.f);
+	CMD4(CCC_Float, "r4_puddles_amount", &ps_gw_look.Puddles, 0.f, 2.f);
+	CMD4(CCC_Float, "r4_grass_height", &ps_gw_look.GrassHeight, 0.3f, SGwLook::GrassHeightMax);
+	CMD4(CCC_Float, "r4_color_exposure", &ps_gw_look.Exposure, 0.5f, 1.5f);
+	CMD4(CCC_Float, "r4_color_saturation", &ps_gw_look.Saturation, 0.f, 2.f);
+	CMD4(CCC_Float, "r4_color_grade", &ps_gw_look.Grade, 0.f, 1.f);
+	CMD4(CCC_Float, "r4_color_sharpness", &ps_gw_look.Sharpness, 0.f, 2.f);
+	CMD4(CCC_Float, "r4_color_red", &ps_gw_look.Red, 0.5f, 1.5f);
+	CMD4(CCC_Float, "r4_color_green", &ps_gw_look.Green, 0.5f, 1.5f);
+	CMD4(CCC_Float, "r4_color_blue", &ps_gw_look.Blue, 0.5f, 1.5f);
 
 	CMD2(CCC_Boolean, "r4_use_gasmask", &UseGasmak);
 	CMD2(CCC_Boolean, "r2_use_rain_drops", &UseRainDrops);

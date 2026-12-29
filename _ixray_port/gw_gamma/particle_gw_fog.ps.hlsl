@@ -7,7 +7,7 @@
 
 #define GW_FOG_THICK 1.5f // 1 = as thick as the particle is painted; the tall grass hides thin fog
 
-uniform float test_exp_to_shaders_1; // how thick the fog is, from gw_marsh_fog.script
+#include "gw_look.hlsli"
 
 struct v2p
 {
@@ -43,7 +43,7 @@ void main(v2p I, out IXRayForward O)
     result *= Contrast(saturate(spaceDepth * 1.3f), 2.0f);
 #endif
 
-    result.w = saturate(result.w * GW_FOG_THICK) * saturate(test_exp_to_shaders_1) * (1.0f - smoothstep(GW_FOG_NEAR, GW_FOG_FAR, length(I.tctexgen)));
+    result.w = saturate(saturate(result.w * GW_FOG_THICK) * gw_look.y) * (1.0f - smoothstep(GW_FOG_NEAR, GW_FOG_FAR, length(I.tctexgen)));
     result.xyz *= FogLight();
     result.xyz = lerp(fog_color.xyz, result.xyz, I.fog);
     O.Color.xyz = GammaToLinear(result.xyz);

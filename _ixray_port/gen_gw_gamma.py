@@ -188,12 +188,11 @@ def marsh_fog(known):
     points = re.findall(r'\{\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\s*\}', text)
     if not points:
         die('no fog points')
-    os.makedirs(os.path.join(out, 'scripts'))
-    with open(os.path.join(out, 'scripts', 'gw_marsh_fog_points.script'), 'w', newline='\n') as f:
-        f.write('-- made by gen_gw_gamma.py from "Man I Love Fog" by Sickhowl: x, z, y\npoints = {\n')
-        f.writelines('\t{%s, %s, %s},\n' % p for p in points)
-        f.write('}\n')
-    shutil.copyfile(os.path.join(HERE, 'gw_gamma', 'gw_marsh_fog.script'), os.path.join(out, 'scripts', 'gw_marsh_fog.script'))
+    # the engine (GwWaterHaze.cpp) finds the water of the other levels by itself
+    places = os.path.join(out, 'configs', 'environment', 'gw_water_haze')
+    os.makedirs(places)
+    with open(os.path.join(places, 'k00_marsh.txt'), 'w', newline='\n') as f:
+        f.writelines('%s %.2f %s\n' % (x, float(y) + 0.4 + i * 0.618034 % 1 * 0.4, z) for i, (x, z, y) in enumerate(points))
     print('  %d points' % len(points))
     missing = take_particles([FOG], gd, out, known, 'fog')
     # the mod's shader gives the texture as it is, white even at night: ours is lit by the sky
@@ -205,7 +204,7 @@ def marsh_fog(known):
     open(effect, 'w', encoding='cp1251', newline='').write(text)
     shaders = os.path.join(out, 'shaders', 'd3d11')
     os.makedirs(shaders)
-    for f in ('particles_gw_fog.lua', 'particle_gw_fog.ps.hlsl'):
+    for f in ('particles_gw_fog.lua', 'particle_gw_fog.ps.hlsl', 'gw_look.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), shaders)
     return missing
 
@@ -221,7 +220,7 @@ def puddles():
     print('52_gw_puddles')
     out = os.path.join(new_layer('52_gw_puddles'), 'shaders', 'd3d11')
     os.makedirs(out)
-    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli'):
+    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_look.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
 
     def patch(name, *subs):
@@ -246,25 +245,22 @@ def puddles():
     patch('water.ps.hlsl', ('\tfloat4 base = s_base', '\tO = (IXRayForward)0;\n\tfloat4 base = s_base'),
           ('uniform float3 water_intensity;\n', 'uniform float3 water_intensity;\nuniform float4 rain_params;\n\n#include "gw_water_rain.hlsli"\n'),
           ('Navg).xyz);\n', WATER_DROPS),
-          ('uniform float3 water_intensity;', 'uniform float test_exp_to_shaders_3, test_exp_to_shaders_4; // share of clouds, from gw_clouds.script\nuniform float3 water_intensity;'),
+          ('uniform float3 water_intensity;', '#include "gw_look.hlsli"\nuniform float3 water_intensity;'),
           ('	float3 env = lerp(env0, env1, L_ambient.w);\n', WATER_SKY),
           ('\tfloat fog_fade = GammaToLinear(', WATER_CRESTS + '\tfloat fog_fade = GammaToLinear('))
-    scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
-    os.makedirs(scripts)
-    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_puddles.script'), scripts)
 
     # its own copy of the puddles: any of the two layers can be deleted
     print('58_gw_light')
     out = os.path.join(new_layer('58_gw_light'), 'shaders', 'd3d11')
     os.makedirs(out)
-    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli', 'gw_sky.hlsli', 'gw_clouds.hlsli'):
+    for f in ('gw_puddles.hlsli', 'gw_puddles_screen.hlsli', 'gw_light.hlsli', 'gw_sky.hlsli', 'gw_clouds.hlsli', 'gw_look.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
     lit = [(old, new.replace(COMBINED, LIGHT_COMBINED)) for old, new in water]
     patch('combine_1.ps.hlsl', *lit, (HAZE_PLACE, LIGHT_HAZE + HAZE_PLACE),
           ('#include "reflections.hlsli"\n', '#include "reflections.hlsli"\n#include "gw_light.hlsli"\n'))
     patch('combine_2.ps.hlsl', ('#include "dof.hlsli"\n', '#include "dof.hlsli"\n#include "gw_light.hlsli"\n'),
           ('float3 Color = max(0.0f, dof(I.texcoord));\n', 'float3 Color = max(0.0f, dof(I.texcoord));\n    Color = GwDetail(s_image, smp_rtlinear, I.texcoord, screen_res.zw, Color);\n'),
-          ('    // Apply after exposure so dark', '    Color = GwDither(GwGrade(Color), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
+          ('    // Apply after exposure so dark', '    Color = GwDither(GwPlayerColor(GwGrade(Color)), I.texcoord * screen_res.xy);\n\n    // Apply after exposure so dark'))
     patch('sky.ps.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n#include "gw_clouds.hlsli"\n'),
           ('	float3 s0 = s_sky0.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
            '	float3 s1 = s_sky1.SampleLevel(smp_rtlinear, TexCoord, 0.0f).xyz;\n'
@@ -275,22 +271,19 @@ def puddles():
     # the disc and the glow of the sun and the moon are drawn over the sky
     patch('effects_sun.vs.hlsl', ('#include "common.hlsli"\n', '#include "common.hlsli"\n#include "gw_light.hlsli"\n'),
           ('    return O;\n', '    O.Color *= 1.0f - smoothstep(0.6f, 0.8f, GwCoverAt(-normalize(L_sun_dir_w.xyz))); // [GW IX] not through a closed sky\n\n    return O;\n'))
-    scripts = os.path.join(os.path.dirname(os.path.dirname(out)), 'scripts')
-    os.makedirs(scripts)
-    shutil.copy(os.path.join(HERE, 'gw_gamma', 'gw_clouds.script'), scripts)
 
     print('62_gw_grass')
     out = os.path.join(new_layer('62_gw_grass'), 'shaders', 'd3d11')
     os.makedirs(out)
-    for f in ('gw_grass.hlsli', 'gw_trees.hlsli'):
+    for f in ('gw_grass.hlsli', 'gw_trees.hlsli', 'gw_look.hlsli'):
         shutil.copy(os.path.join(HERE, 'gw_gamma', f), out)
-    patch('deffer_detail.vs.hlsl', ('StructuredBuffer<InstanceData>', '#include "gw_grass.hlsli"\n\nStructuredBuffer<InstanceData>'),
+    patch('deffer_detail.vs.hlsl', ('mul(m_rotate, I.pos.xyz * det.scale)', 'mul(m_rotate, I.pos.xyz * float3(1.0f, gw_look.w, 1.0f) * det.scale)'), ('StructuredBuffer<InstanceData>', '#include "gw_grass.hlsli"\n\nStructuredBuffer<InstanceData>'),
           ('''    float dp = calc_cyclic(dot(pos_world, wave.xyz) + wave.w);
     float H = I.pos.y * det.scale;
     float inten = H * dp;
     
     pos.xz += calc_xz_wave(dir2D.xz * inten, I.pos.w);
-''', '''    float H = I.pos.y * det.scale;
+''', '''    float H = I.pos.y * det.scale * gw_look.w;
     pos.xyz += GwGrassWind(det.pos, pos_world, I.pos.w, H, wave, dir2D.xz);
 '''), ('''		float dp_old = calc_cyclic(dot(pos_world, wave_old.xyz) + wave_old.w);
 		float inten_old = H * dp_old;
@@ -334,8 +327,7 @@ def puddles():
 
 WATER_SKY = '''	float3 env = lerp(env0, env1, L_ambient.w);
 	// [GW IX] no painted sunset in the water under a closed sky
-	float2 Packed = float2(test_exp_to_shaders_3, test_exp_to_shaders_4) - 2.0f, Tens = floor(Packed * 0.1f); // GwCovers in gw_light.hlsli
-	float Closed = smoothstep(0.6f, 0.8f, lerp(Tens.x * 0.01f, Packed.x - Tens.x * 10.0f, Tens.y * 0.001f));
+	float Closed = gw_look.x > 0.5f ? smoothstep(0.6f, 0.8f, lerp(gw_clouds.x, gw_clouds.y, gw_clouds.w)) : 0.0f; // GwClosed in gw_light.hlsli
 	env = lerp(env, dot(env, float3(0.3f, 0.59f, 0.11f)), 0.85f * Closed);
 '''
 COMBINED = '    float3 Color = Occ * Ambient + Light;\n'
@@ -356,13 +348,13 @@ LIGHT_HAZE = '''	// [GW IX] haze
 	}
 
 '''
-SKY_PICTURE = """	// [GW IX] clouds that are made and drift; without gw_clouds.script the painted sky, made smooth
+SKY_PICTURE = """	// [GW IX] clouds that are made and drift; or the painted sky, made smooth (the player chooses)
 	float3 Straight = normalize(I.p);
 	float Pixel = max(length(ddx(Straight)), length(ddy(Straight)));
 	float3 sky, Sight;
 	GwCloudLook Clouds = (GwCloudLook)0;
 	[branch]
-	if (test_exp_to_shaders_3 > 1.9f)
+	if (gw_look.x > 0.5f)
 	{
 		GwPalette Colors = GwPaletteOf(s_sky0, smp_rtlinear, GwDay());
 		[branch]
