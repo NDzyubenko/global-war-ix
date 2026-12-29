@@ -48,6 +48,7 @@ TEXTS = {
     'gw_opt_blue': ('Синий', 'Blue'),
     'gw_opt_grade': ('Палитра Зоны', 'Palette of the Zone'),
     'gw_opt_sharpness': ('Резкость', 'Sharpness'),
+    'gw_opt_active': ('Работа в фоне', 'Run in background'),
     'gw_opt_low_latency': ('Low Latency', 'Low Latency'),
     'gw_opt_look': ('Зона', 'The Zone'),
     'gw_opt_grass_height': ('Высота травы', 'Height of grass'),
@@ -111,6 +112,7 @@ if n != 3:
     raise SystemExit('gen_gw_options: %d colour tracks in ui_mm_opt_video, not 3' % n)
 line = '\thandler:addComboBox(self, true, "ui_mm_resolution", "vid_mode", 7, false, system_depends.sdVidRestart)\n'
 s = put(s, line, line + '\thandler:addCheck(self, true, "gw_opt_low_latency", "r4_low_latency", system_depends.sdNothing)\n')
+s = put(s, '"ui_rs_device_active"', '"gw_opt_active"') # it had no Russian text
 line = '\thandler:Register(self.btn_advanced, "btn_advanced_graphic")\n'
 s = put(s, line, line + '''
 	self.btn_gw_color = xml:Init3tButton("gw_btn_color", self)
