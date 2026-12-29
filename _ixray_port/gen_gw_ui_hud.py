@@ -381,10 +381,15 @@ s = once(s, r'<static_version .*?</static_version>', '''<static_version x="24" y
 	</static_version>''' % text('letterica16', GREY))
 write('ui/ui_mm_main_16.xml', s)
 
-# ---- no picture of a save: a calm plate instead of noise
+# ---- no picture of a save: a calm plate instead of noise (textures/ui/gw_save_empty.dds: 128x128, made in the same layer)
 s = source('ui/ui_mm_load_dlg_16.xml')
-s = once(s, r'<texture width="128" height="128">ui\\ui_noise</texture>', '<texture>gw_news_back</texture>')
+s = once(s, r'<texture width="128" height="128">ui\\ui_noise</texture>', r'<texture width="128" height="128">ui\gw_save_empty</texture>')     # 128 wide as the pictures of saves are: the script changes the file and keeps this frame
 write('ui/ui_mm_load_dlg_16.xml', s)
+_y, _x = np.mgrid[:128, :128] / 127.
+_v = 1 - .45 * np.hypot(_x - .5, _y - .5)
+_n = np.random.default_rng(3).normal(0, 1.2, (128, 128))
+_a = np.dstack([np.clip(c * _v + _n, 0, 255) for c in (25, 28, 25)] + [np.full((128, 128), 255.)]).astype(np.uint8)
+Image.fromarray(_a).save(os.path.join(OUT, 'textures', 'ui', 'gw_save_empty.dds'), pixel_format='DXT5')
 
 # ---- fonts: the grunge one of the original for the names, Roboto for what has to be read
 write('fonts.ltx', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gw_ui_fonts.ltx'), encoding='utf-8').read())

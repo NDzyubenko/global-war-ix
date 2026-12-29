@@ -285,6 +285,21 @@ MUST = {'g', 'wgl', 'start', 'end', 'sprint', 'reload'}
 WEIGHT = {'aim': 8, 'empty': 4, 'jammed': 3, 'moving': 6, 'crouch': 2, 'slow': 1, 'last': 1, 'scope': 0, 'sprint': 20}
 
 
+def once(key):
+    """played once and waited for: the engine must see its end (esmStopAtEnd)"""
+    a, w = words(key)
+    return a != 'idle' or bool({'start', 'end'} & w)
+
+
+def stop(d):
+    h = d['head']
+    return dict(d, head=struct.pack('<I', struct.unpack_from('<I', h)[0] | 2) + h[4:])
+
+
+def stops(d):
+    return bool(struct.unpack_from('<I', d['head'])[0] & 2)
+
+
 def pick(key, theirs):
     """GAMMA's line that says the same, or the nearest one that says less"""
     a, w = words(key)
@@ -292,8 +307,8 @@ def pick(key, theirs):
     for (b, v), line in theirs.items():
         if a != b or '?' in v or not v <= w or (w - v) & MUST:
             continue
-        if any(x.isdigit() for x in w ^ v):
-            continue
+        if any(x.isdigit() for x in v - w) or a == 'reload' and any(x.isdigit() for x in w - v):
+            continue                     # reload_1 is another reload; idle_aim_0 may be just idle_aim
         if a == 'reload' and 'jammed' in w and 'jammed' not in v:
             s = -5
         else:
@@ -337,10 +352,16 @@ def load_omf(path):
     return f
 
 
-def copy_omf(f, path, extra):
+def frozen(f, d):
+    """a motion that keeps its first pose"""
+    M = motion(f, d['mot'])
+    return enc(d['name'], np.repeat(M[:1], len(M), 0))
+
+
+def copy_omf(f, path, extra, fix=(), hold=()):
     """a motion file as it is, with still tracks for added bones"""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    if not extra and not hasattr(f, 'fixed'):
+    if not extra and not fix and not hold and not hasattr(f, 'fixed'):
         open(path, 'wb').write(f.d)
         return
     parts, n = [(a, list(l)) for a, l in f.parts], len(f.order)
@@ -348,7 +369,7 @@ def copy_omf(f, path, extra):
     for i, b in enumerate(extra):
         parts[0][1].append((b, n + i))
         still += bytes([2]) + struct.pack('<4h3f', 0, 0, 0, 32767, 0, 0, 0)
-    write(path, f.ver, parts, [(d, raw(f, d) + still) for d in f.defs])
+    write(path, f.ver, parts, [(stop(d) if d['name'].lower() in fix else d, (frozen(f, d) if d['name'].lower() in hold else raw(f, d)) + still) for d in f.defs])
 
 
 def seconds(f, d):
@@ -372,10 +393,13 @@ class Hands:
         name = name.lower()
         return [n for n in [name] + [name + str(i) for i in range(8)] if n in self.at]
 
-    def use(self, name):
-        for n in self.group(name):
-            self.used[n] = self.at[n]
-        return 'gwg_' + name.lower()
+    def use(self, name, once=False):
+        """gwo_ - the same motion that stops at its end, for the lines the engine waits for"""
+        g = self.group(name)
+        pre = 'gwo_' if once and not all(stops(self.at[n][1]) for n in g) else 'gwg_'
+        for n in g:
+            self.used[pre + n] = self.at[n]
+        return pre + name.lower()
 
     def write(self, out):
         by = {}
@@ -384,7 +408,7 @@ class Hands:
         d0 = os.path.join(out, 'meshes', 'dynamics', 'weapons', 'hud_hands_animation')
         os.makedirs(d0, exist_ok=True)
         for i, l in enumerate(by.values()):
-            write(os.path.join(d0, 'gw_gamma_guns_%d.omf' % i), l[0][0].ver, l[0][0].parts, [(dict(d, name='gwg_' + n), b'gwg_' + raw(f, d)) for f, n, d in l])
+            write(os.path.join(d0, 'gw_gamma_guns_%d.omf' % i), l[0][0].ver, l[0][0].parts, [(dict(stop(d) if n[:4] == 'gwo_' else d, name=n), n[:4].encode() + raw(f, d)) for f, n, d in l])
         return len(self.used)
 
 
@@ -432,7 +456,7 @@ class Gun:
     def lines(self):
         """GAMMA's hud lines: words -> (hands, gun, speed)"""
         self.L, self.theirs = {}, {}
-        for k, v in self.H.items():
+        for k, v in {**self.H, **self.opt.get('add', {})}.items():
             if not k.startswith('anm_'):
                 continue
             p = [x.strip() for x in v.split(',')]
@@ -452,6 +476,8 @@ class Gun:
                 sp = 1.
             self.theirs[words(k)] = h, g, sp
             self.L[k[4:]] = h, g, sp
+        loop, one = {v[1] for k, v in self.L.items() if not once('anm_' + k)}, {v[1] for k, v in self.L.items() if once('anm_' + k)}
+        self.fix = {n for n in one - loop if not stops(self.motions[n][1])}
         assert 'idle' in self.L and 'show' in self.L and 'hide' in self.L, sorted(self.L)
 
     def lead(self, line):
@@ -464,6 +490,12 @@ class Gun:
         g = lambda k: vec(H.get(k, '0,0,0'))
         hp = lambda k: vec(H.get(k + '_16x9', H.get(k, '0,0,0')))
         return attach(g('item_position'), g('item_orientation')) @ self.lead(aimed) @ attach(hp('hands_position'), hp('hands_orientation'))
+
+
+def off(a, b):
+    """how far two poses of the gun are, metres (a turn counts at 20 cm)"""
+    turn = np.arccos(np.clip((np.trace(a[:3, :3].T @ b[:3, :3]) - 1) / 2, -1, 1))
+    return np.linalg.norm(a[3, :3] - b[3, :3]) + turn * .2
 
 
 def lead_gun(hs, f, d):
@@ -510,7 +542,7 @@ class Env:
         gun.fit = k, t, err
         ks = 1. if abs(k - 1) < .1 else k          # GAMMA made some guns much bigger: then the scope grows too, and the eye steps back
         gl = any(k_.endswith('_g') for s in self.by[base_vis] for k_ in self.full(s))
-        drop = {'wpn_scope'} | (set() if gl else {'wpn_launcher', 'grenade', 'grenade1', 'grenade2'}) | set(gun.opt.get('hide', ()))
+        drop = {'wpn_scope'} | (set() if gl or gun.opt.get('rocket') else {'wpn_launcher', 'grenade', 'grenade1', 'grenade2'}) | set(gun.opt.get('hide', ()))
         sil = ('wpn_silencer' in g.bones and any((m.bone(i) == g.bones.index('wpn_silencer')).any() for i in range(len(g.m)))) or gun.opt.get('nosil')
         kept = []
         skip = re.compile(gun.opt.get('skip', '$^'))
@@ -592,10 +624,12 @@ class Env:
         names = g.bones + self.bones
         refs = b''
         for r, f in gun.refs:
-            key = r.lower() + '|' + ','.join(self.bones)
+            hold = set(gun.opt.get('hold', ())) & {x['name'].lower() for x in f.defs}
+            fix = gun.fix & {x['name'].lower() for x in f.defs}
+            key = r.lower() + '|' + ','.join(self.bones) + '|' + ','.join(sorted(fix | hold)) + ('hold' if hold else '')
             if key not in self.omfs:
-                own = 'dynamics\\weapons\\gw_gamma\\' + re.sub(r'\W+', '_', r.lower().split('weapons\\')[-1]) + ('_' + gun.n if self.bones else '')
-                copy_omf(f, os.path.join(self.out, 'meshes', own.replace('\\', '/') + '.omf'), self.bones)
+                own = 'dynamics\\weapons\\gw_gamma\\' + re.sub(r'\W+', '_', r.lower().split('weapons\\')[-1]) + ('_' + gun.n if self.bones or fix or hold else '')
+                copy_omf(f, os.path.join(self.out, 'meshes', own.replace('\\', '/') + '.omf'), self.bones, fix, hold)
                 self.omfs[key] = own
             refs += self.omfs[key].encode() + b'\0'
         n = len(gun.refs)
@@ -686,15 +720,18 @@ class Env:
                 if not k.startswith('anm_'):
                     continue
                 l = pick(k, gun.theirs) or self.nearly(k, gun)
+                a, w = words(k)
+                if l and a == 'idle' and {'aim', 'moving'} <= w and l[0] != gun.L['idle_aim'][0] and off(gun.lead(l), gun.lead(gun.L['idle_aim'])) > (.03 if any('aim' in v and x == l for (_, v), x in gun.theirs.items()) else .008):
+                    l = gun.L['idle_aim_g' if 'g' in w and 'idle_aim_g' in gun.L else 'idle_aim']     # GAMMA has no steps with this gun at the eye
                 if l:
-                    lines.append('%s = %s, %s%s' % (k, hands.use(l[0]), l[1], '' if l[2] == 1 else ', %g' % l[2]))
+                    lines.append('%s = %s, %s%s' % (k, hands.use(l[0], once(k)), l[1], '' if l[2] == 1 else ', %g' % l[2]))
                     if k in ('anm_reload', 'anm_reload_empty'):
                         gun.reload = getattr(gun, 'reload', {})
                         gun.reload[k[4:]] = l
                 else:
                     lines.append('!' + k)
                     gone.append(k)
-            assert not {'anm_idle', 'anm_show', 'anm_hide', 'anm_idle_moving', 'anm_idle_sprint', 'anm_idle_aim'} & set(gone), (s, gone)
+            assert not {'anm_shoot', 'anm_shots', 'anm_idle', 'anm_show', 'anm_hide', 'anm_idle_moving', 'anm_idle_sprint', 'anm_idle_aim'} & set(gone), (s, gone)
             gun.gone = getattr(gun, 'gone', set()) | set(gone)
             lines += ['%s = %s' % kv for kv in num.items()]
             lines.append('disable_bore = ' + ('false' if any('bore' in x and x[0] != '!' for x in lines) else 'true'))
@@ -861,9 +898,9 @@ class Env:
         a = os.path.join(self.out, 'anims', 'camera_effects', 'weapon')
         os.makedirs(a, exist_ok=True)
         for x in self.hands.used:
-            p = self.T.find('anims\\camera_effects\\weapon\\' + x + '.anm')
+            p = self.T.find('anims\\camera_effects\\weapon\\' + x[4:] + '.anm')
             if p and not SHOTS.search(x):
-                shutil.copyfile(p, os.path.join(a, 'gwg_' + x + '.anm'))
+                shutil.copyfile(p, os.path.join(a, x + '.anm'))
                 cams += 1
         for own, p in self.snd.items():
             q = os.path.join(self.out, 'sounds', own.replace('\\', '/') + '.ogg')

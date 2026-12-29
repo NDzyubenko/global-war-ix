@@ -35,7 +35,7 @@ local function fill()
 		for sec in list:gmatch("%S+") do add(ini, sec, count) end
 	end
 	ini:section_for_each(function(sec)
-		if sec:find("^gw_mod_") and ini:line_exist(sec, "gw_mod_slot") then add(ini, sec, MODULES) end
+		if sec ~= "gw_mod_grip_own" and sec:find("^gw_mod_") and ini:line_exist(sec, "gw_mod_slot") then add(ini, sec, MODULES) end
 	end)
 end
 
