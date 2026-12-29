@@ -80,6 +80,7 @@ for f in files(eng_dir):
         t = better(f, m[2], x[2])
         return m[0] if t == x[2] else m[1] + m[2] + m[3] + m[4][:x.start(2)] + t + m[4][x.end(2):] + m[5]
     r = STR.sub(one, s)
+    r = re.sub(r"<(/?)td>", r"<\1text>", r)                         # texts in a wrong tag are not seen by the engine
     # a bare & and bytes outside of the code page are not XML
     r = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;", r)
     if f.startswith("stcop_") and enc == "cp1251": r = "".join(c if not 0xDC80 <= ord(c) <= 0xDCFF else " " for c in r)
