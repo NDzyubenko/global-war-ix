@@ -88,7 +88,7 @@ namespace GlobalWarLauncher
         string Place(string root, string path)
         {
             if (string.IsNullOrEmpty(path) || path.IndexOfAny(new[] { ':', '\\', '*', '?', '"', '<', '>', '|' }) >= 0 || path.StartsWith("/")
-                || path.Split('/').Any(x => x.Trim(' ', '.').Length == 0 || x.EndsWith(" ") || x.EndsWith("."))) throw new Problem("bad_list", path);
+                || path.Split(new[] { '/' }).Any(x => x.Trim(' ', '.').Length == 0 || x.EndsWith(" ") || x.EndsWith("."))) throw new Problem("bad_list", path);
             string dir;
             if (root == "layer") dir = LayerDir();
             else if (root == "game" && (path.StartsWith("bin/") || path.StartsWith("docs/"))) dir = Root;
