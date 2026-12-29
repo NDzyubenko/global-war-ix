@@ -1,4 +1,5 @@
 -- War core: the player takes a free point by standing on it.
+-- Nobody takes a point while a hostile fighter is within 50 m of the zone of capture (gw_clan.ltx, [capture]).
 -- manual: pays (or gets) money and a squad appears; slow: a squad comes from the nearest base.
 
 local gs = GetString
@@ -8,12 +9,52 @@ local PRICE = { base = 3000, camp = 1500, territory = -3000, point = -3000, reso
 capture_time = CAPTURE_MS
 capture_dist = 1500 -- metres squared
 
-local told_no_money, told_no_base = {}, {}
+local told_no_money, told_no_base, told_enemies = {}, {}, {}
+local seen = {}           -- point -> the last look for enemies
 local has_base = false
 
 local function say(smart, what, ...)
 	local kind = war_util.smart_info(smart).type
 	utils.smart_capture_news(gs("st_smart_capture_title"), strformat(gs("st_smart_capture_" .. what .. "_" .. kind), ...))
+end
+
+function price(kind) return PRICE[kind] or 0 end
+
+-- can this man stop a capture: a fighter of a hostile faction on his feet; no mutants, zombified, traders and arena
+local function threat(npc, faction)
+	if not npc or not npc:alive() then return false end
+	local f = npc:character_community()
+	return f ~= faction and f ~= "monster" and f ~= sim_tables.HORDE and sim_factions.faction_information[f] ~= nil
+		and game_relations.is_factions_enemies(faction, f) and not npc:invulnerable() and not xr_wounded.is_wounded(npc)
+end
+
+-- how many enemies of a faction are around an online point and how far from its middle the nearest is
+function enemies_near(smart, faction)
+	local extra = gw_clan.safe_distance()
+	if extra <= 0 then return 0 end
+	local now, s = time_global(), seen[smart.id]
+	if s and s.faction == faction and now >= s.time and now - s.time < 500 then return s.count, s.dist end
+	local limit = (math.sqrt(capture_dist) + extra) ^ 2
+	local n, best = 0, nil
+	for i = 1, #db.OnlineStalkers do
+		local id = db.OnlineStalkers[i]
+		local st = db.storage[id]
+		local npc = st and st.object or level.object_by_id(id)
+		local d = npc and npc:position():distance_to_sqr(smart.position)
+		if d and d < limit and threat(npc, faction) then
+			n = n + 1
+			if not best or d < best then best = d end
+		end
+	end
+	seen[smart.id] = { faction = faction, time = now, count = n, dist = best and math.sqrt(best) }
+	return n, best and math.sqrt(best)
+end
+
+local function tell_enemies(smart, n)
+	local now = time_global()
+	if told_enemies[smart.id] and now - told_enemies[smart.id] < 60000 then return end
+	told_enemies[smart.id] = now
+	utils.smart_capture_news(gs("st_smart_capture_title"), string.format(gs("st_gw_capture_enemies"), gs(smart:name()), n))
 end
 
 local function can_pay(smart, price)
@@ -97,10 +138,18 @@ function smart_terrain_on_update(smart)
 	elseif not can_send_squad(smart, info) then
 		return
 	end
+	-- enemies around: a capture does not start, one under way stands still
+	local now, enemies = time_global(), enemies_near(smart, sim_brain.actor_faction)
+	if enemies > 0 then
+		tell_enemies(smart, enemies)
+		if not smart.manual_capture then return end
+		smart.manual_capture = smart.manual_capture + math.max(0, now - (smart.capture_tick or now))
+	end
+	smart.capture_tick = now
 	if not smart.manual_capture then return start(smart) end
 
 	SendScriptCallback("smart_terrain_on_capture_progress", smart)
-	if time_global() < smart.manual_capture then return end
+	if enemies > 0 or now < smart.manual_capture then return end
 	smart.manual_capture = nil
 	if manual then finish_manual(smart, price) else finish_slow(smart) end
 	SendScriptCallback("smart_terrain_on_capture_finished", smart)

@@ -32,6 +32,9 @@ local function load_cfg()
 	return cfg
 end
 
+-- for the hints of the map
+function terms() return load_cfg() end
+
 -- held points of the player's faction, by type
 function held_points()
 	local faction = sim_brain and sim_brain.actor_faction

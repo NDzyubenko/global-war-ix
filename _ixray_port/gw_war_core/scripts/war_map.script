@@ -32,6 +32,14 @@ local function timer_text(out, label, timers, wait, id)
 	out[#out + 1] = gs(label) .. " " .. math.max(0, math.floor(wait[id] - war_util.now():diffSec(timers[id]) / 60)) .. END
 end
 
+-- what the player's faction would get for an empty point
+local function bonus_text(out, kind)
+	local lines = kind and gw_clan.bonus_lines(kind) or {}
+	if #lines == 0 then return end
+	out[#out + 1] = "%c[255,255,200,90]" .. gs("st_gw_bonus_title") .. "%c[default]" .. END
+	for _, text in ipairs(lines) do out[#out + 1] = "- " .. text .. END end
+end
+
 function smart_text(smart)
 	local s = war_util.smart_info(smart)
 	local owner = smart.owning_faction or "none"
@@ -40,6 +48,7 @@ function smart_text(smart)
 	local kind = s and s.type and gs(s.type) or ""
 	if owner == "none" then
 		out[#out + 1] = kind .. END
+		bonus_text(out, s and s.type)
 	else
 		out[#out + 1] = kind .. ", " .. gs("st_sim_smart_smart_under_faction") .. " " .. ui_mm_faction_editor.GetName(owner) .. END
 		out[#out + 1] = relation_text(war_util.relation(owner, alife():actor():community()) or 0, true) .. END

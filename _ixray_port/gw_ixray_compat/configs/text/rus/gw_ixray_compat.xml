@@ -531,4 +531,79 @@
 	<string id="st_gw_clan_fed">
 		<text>Снабжение налажено, клан больше не голодает</text>
 	</string>
+	<string id="st_gw_bonus_title">
+		<text>Бонусы за захват:</text>
+	</string>
+	<string id="st_gw_bonus_reward">
+		<text>Награда: +%d RU</text>
+	</string>
+	<string id="st_gw_bonus_cost">
+		<text>Цена захвата: %d RU</text>
+	</string>
+	<string id="st_gw_bonus_money">
+		<text>Доход: +%d RU каждые %d ч</text>
+	</string>
+	<string id="st_gw_bonus_armour">
+		<text>Броня бойцов: +%g%%</text>
+	</string>
+	<string id="st_gw_bonus_armour_max">
+		<text>Броня бойцов: уже максимум (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_guns">
+		<text>Шанс лучшего оружия: +%g%%</text>
+	</string>
+	<string id="st_gw_bonus_guns_max">
+		<text>Шанс лучшего оружия: уже максимум (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_ap">
+		<text>До бронебойных патронов останется ресурсов: %d</text>
+	</string>
+	<string id="st_gw_bonus_ap_now">
+		<text>Бойцы получат бронебойные патроны</text>
+	</string>
+	<string id="st_gw_bonus_food">
+		<text>Прокормит ещё людей: %d</text>
+	</string>
+	<string id="st_gw_bonus_supply">
+		<text>Снабжение раз в сутки: аптечки, бинты, патроны</text>
+	</string>
+	<string id="st_gw_bonus_health">
+		<text>Здоровье бойцов: +%g%%</text>
+	</string>
+	<string id="st_gw_bonus_health_max">
+		<text>Здоровье от логов: уже максимум (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_mutant">
+		<text>Урон от мутантов: -%g%%</text>
+	</string>
+	<string id="st_gw_bonus_mutant_max">
+		<text>Защита от мутантов: уже максимум (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_trophy">
+		<text>Трофей с мутанта раз в сутки</text>
+	</string>
+	<string id="st_gw_bonus_people">
+		<text>Лимит защитников: +%d</text>
+	</string>
+	<string id="st_gw_bonus_squad">
+		<text>До отрядов по %d чел. останется точек: %d</text>
+	</string>
+	<string id="st_gw_bonus_squad_now">
+		<text>Отряды вырастут до %d чел.</text>
+	</string>
+	<string id="st_gw_bonus_recruits">
+		<text>Отряд новобранцев раз в сутки</text>
+	</string>
+	<string id="st_gw_bonus_points">
+		<text>Сила клана: +%d (станет %d из %d)</text>
+	</string>
+	<string id="st_gw_bonus_level">
+		<text>Клан вырастет до уровня %d</text>
+	</string>
+	<string id="st_gw_capture_enemies">
+		<text>Захват невозможен: рядом с точкой %s враги (%d). Сначала зачисти округу.</text>
+	</string>
+	<string id="st_gw_capture_blocked">
+		<text>Враги рядом: %d, ближний в %d м</text>
+	</string>
 </string_table>

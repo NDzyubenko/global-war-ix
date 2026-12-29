@@ -438,4 +438,79 @@
 	<string id="st_gw_clan_fed">
 		<text>Supplies are back, the clan is not hungry any more</text>
 	</string>
+	<string id="st_gw_bonus_title">
+		<text>Bonuses for taking it:</text>
+	</string>
+	<string id="st_gw_bonus_reward">
+		<text>Reward: +%d RU</text>
+	</string>
+	<string id="st_gw_bonus_cost">
+		<text>Price: %d RU</text>
+	</string>
+	<string id="st_gw_bonus_money">
+		<text>Income: +%d RU every %d h</text>
+	</string>
+	<string id="st_gw_bonus_armour">
+		<text>Armour of fighters: +%g%%</text>
+	</string>
+	<string id="st_gw_bonus_armour_max">
+		<text>Armour of fighters: already the most (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_guns">
+		<text>Chance of better guns: +%g%%</text>
+	</string>
+	<string id="st_gw_bonus_guns_max">
+		<text>Chance of better guns: already the most (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_ap">
+		<text>Resources left to armour-piercing ammo: %d</text>
+	</string>
+	<string id="st_gw_bonus_ap_now">
+		<text>Fighters get armour-piercing ammo</text>
+	</string>
+	<string id="st_gw_bonus_food">
+		<text>Feeds more people: %d</text>
+	</string>
+	<string id="st_gw_bonus_supply">
+		<text>Supplies once a day: medkits, bandages, ammo</text>
+	</string>
+	<string id="st_gw_bonus_health">
+		<text>Health of fighters: +%g%%</text>
+	</string>
+	<string id="st_gw_bonus_health_max">
+		<text>Health from lairs: already the most (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_mutant">
+		<text>Damage from mutants: -%g%%</text>
+	</string>
+	<string id="st_gw_bonus_mutant_max">
+		<text>Protection from mutants: already the most (%g%%)</text>
+	</string>
+	<string id="st_gw_bonus_trophy">
+		<text>A mutant trophy once a day</text>
+	</string>
+	<string id="st_gw_bonus_people">
+		<text>Limit of defenders: +%d</text>
+	</string>
+	<string id="st_gw_bonus_squad">
+		<text>To squads of %d men, points left: %d</text>
+	</string>
+	<string id="st_gw_bonus_squad_now">
+		<text>Squads grow to %d men</text>
+	</string>
+	<string id="st_gw_bonus_recruits">
+		<text>A squad of recruits once a day</text>
+	</string>
+	<string id="st_gw_bonus_points">
+		<text>Clan strength: +%d (%d of %d)</text>
+	</string>
+	<string id="st_gw_bonus_level">
+		<text>The clan reaches level %d</text>
+	</string>
+	<string id="st_gw_capture_enemies">
+		<text>Capture is impossible: enemies near %s (%d). Clear the area first.</text>
+	</string>
+	<string id="st_gw_capture_blocked">
+		<text>Enemies near: %d, closest %d m</text>
+	</string>
 </string_table>

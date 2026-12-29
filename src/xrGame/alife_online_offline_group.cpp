@@ -56,6 +56,9 @@ void CSE_ALifeOnlineOfflineGroup::update	()
 	if (m_bOnline && !m_members.empty())
 	{
 		MEMBER* commander			= (*m_members.begin()).second;
+		// members are not in the level registry, so the switch manager never syncs them (xray-monolith PR 820)
+		if (commander->m_bOnline)
+			commander->synchronize_location();
 		o_Position					= commander->o_Position;
 		m_tNodeID					= commander->m_tNodeID;
 		m_tGraphID					= commander->m_tGraphID;
@@ -159,6 +162,12 @@ CSE_ALifeOnlineOfflineGroup::MEMBER *CSE_ALifeOnlineOfflineGroup::member(ALife::
 bool CSE_ALifeOnlineOfflineGroup::synchronize_location	()
 {	
 	if (m_bOnline && !m_members.empty()){
+		for (const auto& it : m_members)
+		{
+			if (it.second->m_bOnline)
+				it.second->synchronize_location();
+		}
+
 		MEMBER					*member = (*m_members.begin()).second;
 		o_Position				= member->o_Position;
 		m_tNodeID				= member->m_tNodeID;

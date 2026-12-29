@@ -47,13 +47,15 @@ local function lamps(bar, on)
 	bar.wnd:InitTexture(on and "gw_capture_card_hot" or "gw_capture_card")
 end
 
-local function draw(bar, smart, percent, owner)
+-- enemies: how many of them stop the capture, dist: how far the nearest is
+local function draw(bar, smart, percent, owner, enemies, dist)
 	local now = time_global()
 	if bar.next and now < bar.next and bar.next - now <= REFRESH_MS then return end
 	bar.next = now + REFRESH_MS
 	local npcs, squads = sim_smart.npc_count(smart), sim_smart.squad_count(smart)
 	text(bar, "status_text", strformat(gs("ui_hud_smart_capture"), gs(smart:name())))
-	text(bar, "status_text_2", owner and owner ~= "none"
+	text(bar, "status_text_2", (enemies or 0) > 0 and string.format(gs("st_gw_capture_blocked"), enemies, dist)
+		or owner and owner ~= "none"
 		and strformat(gs("ui_hud_smart_capture_info"), ui_mm_faction_editor.GetName(owner), npcs, squads)
 		or strformat(gs("ui_hud_smart_capture_owner_none"), npcs, squads))
 	text(bar, "status_text_3", strformat(gs("ui_hud_smart_capture_distance"),
@@ -84,10 +86,11 @@ local function capture(smart)
 	if menu_shown() then return hide(smart) end
 	local bar = bar_of(smart.id) or new_bar(smart.id)
 	if not bar then return end
-	lamps(bar, true)
+	local enemies, dist = sim_smart_capture.enemies_near(smart, sim_brain.actor_faction)
+	lamps(bar, enemies == 0)
 	local total = sim_smart_capture.capture_time
 	local gone = total - (smart.manual_capture - time_global())
-	draw(bar, smart, math.max(1, math.min(100, gone * 100 / total)))
+	draw(bar, smart, math.max(1, math.min(100, gone * 100 / total)), nil, enemies, dist)
 end
 
 -- a point with an owner: who holds it
@@ -99,11 +102,19 @@ local function info(smart)
 		if bar then hide(smart) end
 		return
 	end
-	if smart.owning_faction == "none" and not sim_smart.already_captured_smarts[smart.id] then return end
+	local enemies, dist
+	if smart.owning_faction == "none" and not sim_smart.already_captured_smarts[smart.id] then
+		-- nobody's, but enemies are around: the card tells why it cannot be taken
+		enemies, dist = sim_smart_capture.enemies_near(smart, sim_brain.actor_faction)
+		if enemies == 0 then
+			if bar then hide(smart) end
+			return
+		end
+	end
 	bar = bar or new_bar(smart.id)
 	if not bar then return end
 	lamps(bar, false)
-	draw(bar, smart, smart.owning_faction == sim_brain.actor_faction and 100 or 0, smart.owning_faction)
+	draw(bar, smart, smart.owning_faction == sim_brain.actor_faction and 100 or 0, smart.owning_faction, enemies, dist)
 end
 
 -- for tests

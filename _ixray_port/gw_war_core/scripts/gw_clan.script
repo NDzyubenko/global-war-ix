@@ -38,6 +38,7 @@ local function config()
 		parts_max = num("lairs", "parts_max", 5),
 		free = num("hunger", "free", 40), per_base = num("hunger", "per_base", 3), per_resource = num("hunger", "per_resource", 10),
 		slow = num("hunger", "slow_max", 150), hungry_health = num("hunger", "health_max", 15),
+		safe = num("capture", "safe_distance", 50),
 		weights = {}, parts = { sum = 0 },
 	}
 	for k, field in pairs(WEIGHTS) do cfg.weights[field] = num("weights", k, 1) end
@@ -116,6 +117,9 @@ function power(faction)
 	return s and s.power or 0
 end
 
+-- metres around the zone of capture where no enemy may be
+function safe_distance() return config().safe end
+
 -- the part of a hit a fighter takes, on top of his rank
 function damage(faction, from_mutant)
 	local s = get(faction)
@@ -163,6 +167,52 @@ function lines(faction)
 		"  " .. string.format(gs("st_gw_clan_guns"), whole(s.guns)),
 	}
 	if s.hunger > 0 then t[#t + 1] = "  " .. string.format(gs("st_gw_clan_hunger"), s.need_resources) end
+	return t
+end
+
+-- what a point of this kind gives the player's faction when it takes it: lines for the map
+function bonus_lines(kind)
+	local faction = sim_brain.actor_faction
+	local s, i, field = get(faction), sim_factions.faction_information[faction], WEIGHTS[kind]
+	if not s or not i or not field then return {} end
+	local c, e, t = config(), gw_territory_economy.terms(), {}
+	local function add(id, ...) t[#t + 1] = string.format(GetString("st_gw_bonus_" .. id), ...) end
+	local function percent(id, have, step, max)
+		if have * step >= max then add(id .. "_max", max) else add(id, math.min(step, max - have * step)) end
+	end
+	local have = i[field] or 0
+
+	local price = war_util.opt("enable_manual_capture", 1, true) and sim_smart_capture.price(kind) or 0
+	if price > 0 then add("reward", price) elseif price < 0 then add("cost", -price) end
+	if e.enabled and (e.income[kind] or 0) > 0 then add("money", e.income[kind], e.period) end
+	if kind == "resource" then
+		percent("armour", have, c.armour, c.armour_max)
+		percent("guns", have, c.guns, c.guns_max)
+		if have < c.ap then
+			if have + 1 >= c.ap then add("ap_now") else add("ap", c.ap - have - 1) end
+		end
+		add("food", c.per_resource)
+		if e.enabled and have < e.max_packs then add("supply") end
+	elseif kind == "lair" then
+		percent("health", have, c.lair_health, c.lair_health_max)
+		percent("mutant", have, c.mutant, c.mutant_max)
+		if e.enabled and have < c.parts_max then add("trophy") end
+	elseif kind == "point" then
+		add("people", c.people)
+		local need = have < c.plus_one and c.plus_one or have < c.plus_two and c.plus_two
+		if need then
+			local size = need == c.plus_two and 5 or 4
+			if have + 1 >= need then add("squad_now", size) else add("squad", size, need - have - 1) end
+		end
+	elseif kind == "base" then
+		add("people", 11)
+		add("food", c.per_base)
+		if e.enabled and have < e.max_recruits then add("recruits") end
+	end
+	local after = s.points + c.weights[field]
+	if s.next then
+		if after >= s.next then add("level", s.level + 1) else add("points", c.weights[field], after, s.next) end
+	end
 	return t
 end
 

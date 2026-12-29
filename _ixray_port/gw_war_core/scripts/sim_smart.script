@@ -159,6 +159,9 @@ function check_owner(smart)
 	end
 
 	local owner = find_owner(old)
+	-- nobody takes a point while his enemies are around; offline the war counts squads, not metres
+	if owner ~= old and owner ~= "none" and smart.online and sim_brain.initialized
+		and sim_smart_capture.enemies_near(smart, owner) > 0 then owner = old end
 	smart.defense_count, smart.defense_power = squads_here[owner] or 0, power_here[owner] or 0
 	set_owner(smart, owner)
 	if owner ~= old then war_news.control(smart, old, owner) end
