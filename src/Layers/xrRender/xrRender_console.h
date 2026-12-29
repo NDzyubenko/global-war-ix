@@ -93,6 +93,7 @@ struct SGwLook
 	float	Red = 1.f;
 	float	Green = 1.f;
 	float	Blue = 1.f;
+	float	Brightness = 1.f, Contrast = 1.f, Gamma = 1.f; // rs_c_*: this renderer had no use for them
 
 	static constexpr float GrassHeightMax = 1.6f;
 };

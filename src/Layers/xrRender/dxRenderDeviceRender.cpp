@@ -56,6 +56,7 @@ void dxRenderDeviceRender::setGamma(float fGamma)
 {
 #ifndef _EDITOR
 	m_Gamma.Gamma(fGamma);
+	ps_gw_look.Gamma = fGamma;
 #endif
 }
 
@@ -63,6 +64,7 @@ void dxRenderDeviceRender::setBrightness(float fGamma)
 {
 #ifndef _EDITOR
 	m_Gamma.Brightness(fGamma);
+	ps_gw_look.Brightness = fGamma;
 #endif
 }
 
@@ -70,6 +72,7 @@ void dxRenderDeviceRender::setContrast(float fGamma)
 {
 #ifndef _EDITOR
 	m_Gamma.Contrast(fGamma);
+	ps_gw_look.Contrast = fGamma;
 #endif
 }
 

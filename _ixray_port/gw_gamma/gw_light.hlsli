@@ -220,12 +220,13 @@ float3 GwGrade(float3 Color)
 	return lerp(Color, lerp(Dark, Color, smoothstep(0.2f, 0.6f, Luma)), GwNight());
 }
 
-// The player's own correction, after ours: exposure, balance of the colours, saturation
+// The player's own correction, after ours: exposure, balance of the colours, saturation, gamma, contrast, brightness
 float3 GwPlayerColor(float3 Color)
 {
 	Color = max(Color, 0.0f) * gw_color_rgb.xyz * gw_color.x;
 	float Luma = dot(Color, float3(0.3f, 0.59f, 0.11f));
-	return max(lerp(Luma.xxx, Color, gw_color.y), 0.0f);
+	Color = pow(max(lerp(Luma.xxx, Color, gw_color.y), 0.0f), gw_screen.z);
+	return max((Color - 0.5f) * gw_screen.y + 0.5f + (gw_screen.x - 1.0f) * 0.4f, 0.0f);
 }
 
 // The screen has 256 steps of each colour: grain finer than a step hides them in the sky

@@ -356,10 +356,18 @@ void CRender::create()
 			RCache.set_c(C, ps_gw_look.Red, ps_gw_look.Green, ps_gw_look.Blue, 0.f);
 		}
 	} GwColorRgbBinding;
+	static class cl_gw_screen final : public RHIShaderConstant::Setup
+	{
+		void setup(RHIShaderConstant* C) override
+		{
+			RCache.set_c(C, ps_gw_look.Brightness, ps_gw_look.Contrast, 1.f / ps_gw_look.Gamma, 0.f);
+		}
+	} GwScreenBinding;
 	DEV->RegisterConstantSetup("gw_look", &GwLookBinding);
 	DEV->RegisterConstantSetup("gw_clouds", &GwCloudsBinding);
 	DEV->RegisterConstantSetup("gw_color", &GwColorBinding);
 	DEV->RegisterConstantSetup("gw_color_rgb", &GwColorRgbBinding);
+	DEV->RegisterConstantSetup("gw_screen", &GwScreenBinding);
 
 	static cl_m_dev_cal m_dev_cal1(&ps_r__test_exp_to_shaders_1);
 	static cl_m_dev_cal m_dev_cal2(&ps_r__test_exp_to_shaders_2);

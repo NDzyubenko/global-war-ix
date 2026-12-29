@@ -15,11 +15,11 @@ namespace
 {
 	constexpr const char* HazeParticles = "semitone\\environmental\\fog\\ground_fog_3";
 	constexpr float Near = 98.f, Far = 106.f;	// metres: a patch comes and goes unseen, the shader hides haze from 85 m on
-	constexpr size_t MaxPatches = 250;			// at a time
+	constexpr size_t MaxPatches = 120;			// at a time
 	constexpr u32 Step = 1000;					// ms between checks of the patches
 	constexpr float FadeTime = 20.f;			// seconds from no haze to full haze
 	constexpr float Grid = Far;					// metres, side of a cell of the index; not less than Far
-	constexpr float Patch = 11.f;				// metres between patches over water
+	constexpr float Patch = 18.f;				// metres between patches over water, as thick as on the Marsh
 	constexpr float LeastWater = 14.f;			// square metres of water that a patch needs
 	constexpr float Evening = 20.f, Night = 22.f, Morning = 8.f, Day = 11.f; // hours: gathers, is full, melts, is gone
 	constexpr float Nights[] = {0.5f, 0.75f, 1.f, 1.f}; // how much haze a night can have, one of these for each night
@@ -90,7 +90,8 @@ namespace
 		for (u32 i = 0; i < Count; ++i)
 		{
 			const SGameMtl* Material = GMLib.GetMaterialByIdx(Tris[i].material);
-			if (!Material || !Material->Flags.test(SGameMtl::flLiquid))
+			// by name: the flag flLiquid is on the floor tiles too, and radioactive water lacks it
+			if (!Material || !strstr(Material->m_Name.c_str(), "water"))
 			{
 				continue;
 			}

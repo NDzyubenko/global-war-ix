@@ -523,6 +523,15 @@ void CUITrackBar::UpdatePos()
 
 	m_pSlider->SetWndPos		(pos);
 
+	// [GW] options: the number stands at the end of the bar, on our small lamp it cannot be read
+	CUIStatic* Value = m_pSlider->GetBtnStatic();
+	const char* Entry = GetEntry();
+	if (Value && m_b_draw_value && !IsTokenMode() && Entry && Entry[0] && xr_strcmp(Entry, "not_an_option"))
+	{
+		Value->TextItemControl()->SetTextAlignment(ETextAlignment::alLeft);
+		Value->SetWndPos(Fvector2().set(window_width - pos.x + 6.f, 0.f));
+	}
+
 	UpdateText();
 }
 
