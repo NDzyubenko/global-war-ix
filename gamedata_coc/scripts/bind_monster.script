@@ -334,7 +334,10 @@ function generic_object_binder:net_destroy()
 
 	-- Запоминаем позицию и активную секцию --------
 	if db.offline_objects[self.object:id()] then
-		db.offline_objects[self.object:id()].level_vertex_id = self.object:level_vertex_id()
+		-- a squad goes on moving offline: a remembered place would throw its member back there
+		local se_obj = alife_object(self.object:id())
+		local in_squad = se_obj and se_obj.group_id and se_obj.group_id ~= 65535
+		db.offline_objects[self.object:id()].level_vertex_id = not in_squad and self.object:level_vertex_id() or nil
 		db.offline_objects[self.object:id()].active_section = db.storage[self.object:id()].active_section
 	end
 	

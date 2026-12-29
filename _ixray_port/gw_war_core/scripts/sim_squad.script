@@ -164,7 +164,7 @@ local function follow_and_arrive(squad)
 
 	local target = squad.current_target_id and simulation_objects.get_sim_obj_registry().objects[squad.current_target_id]
 	if not target or not IsSmart(target) then return end
-	if squad.smart_id ~= target.id then squad:assign_smart(target, squad.smart_id) end
+	if squad.smart_id ~= target.id then SIMBOARD:assign_squad_to_smart(squad, target.id) end
 	if squad.current_action ~= 0 or squad.combat_target_id then return end
 	if game_relations.is_factions_enemies(target.owning_faction or "none", squad:get_squad_community()) then return end
 	if target:am_i_reached(squad) then

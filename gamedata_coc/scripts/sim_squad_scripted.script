@@ -16,7 +16,7 @@ do -- to localize below
 	
 	local function itr(section)
 		local a,key,val = locations_ini:r_line_ex(section,0,"","")
-		location_types[key] = key
+		location_types[section] = key -- looked up by the name of the section
 
         return false
 	end 
@@ -248,7 +248,7 @@ function sim_squad_scripted:specific_update(script_target_id)
 	end 
 	
 	if (self.smart_id ~= self.assigned_target_id and se_target:clsid() == clsid.smart_terrain) then 
-		self:assign_smart(se_target,self.smart_id)
+		sim_board.get_sim_board():assign_squad_to_smart(self, se_target.id) -- the board must know that the squad left the old point
 	end
 	
 	if (self.current_action) then
@@ -304,7 +304,7 @@ function sim_squad_scripted:generic_update()
 			-- If current action is not finished, then return
 			
 			if (self.smart_id ~= self.assigned_target_id and se_target:clsid() == clsid.smart_terrain) then 
-				self:assign_smart(se_target,self.smart_id)
+				sim_board.get_sim_board():assign_squad_to_smart(self, se_target.id) -- the board must know that the squad left the old point
 			end
 	
 			if (self.current_action == 0) then
