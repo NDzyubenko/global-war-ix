@@ -25,6 +25,7 @@ if ($Step -contains "stage") {
     foreach ($f in "fsgame.ltx", ".xrignore", "engine_external.ltx") { Copy-Item "$Game\$f" $Stage }
     Copy-Item $Options "$Stage\gamedata\configs\axr_options.ltx"
     Copy-Item $Launcher "$Stage\GlobalWarIX_Launcher.exe"
+    [IO.File]::WriteAllText("$Stage\gamedata\configs\gw_version.ltx", "[version]`r`nnumber = $Version`r`n")      # the corner of the menu, as make_update.py writes it
     Set-Content "$Stage\docs\full_version.txt" $Version -Encoding ascii
     Set-Content "$Stage\launcher\full.txt" $Version -Encoding ascii     # tells the launcher that this is the complete game, even when half of it is lost
 }

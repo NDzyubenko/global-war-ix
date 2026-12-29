@@ -66,6 +66,30 @@ CMainMenu*	MainMenu()	{return (CMainMenu*)g_pGamePersistent->m_pMainMenu; };
 #define INIT_MSGBOX(_box, _template)	{ _box = new CUIMessageBoxEx(); _box->InitMessageBox(_template);}
 //----------------------------------------------------------------------------------
 
+// "Global War IX 1.2.4" in the corner of the menu. The number is in configs\gw_version.ltx: the launcher's updates change it without a new engine
+static const xr_string& GameTitle()
+{
+	static xr_string title;
+	if (title.empty())
+	{
+		title = "Global War IX";
+		if (FS.exist("$game_config$", "gw_version.ltx"))
+		{
+			string_path path = {};
+			FS.update_path(path, "$game_config$", "gw_version.ltx");
+			const CInifile ini(path);
+			if (ini.section_exist("version") && ini.line_exist("version", "number"))
+			{
+				title += " ";
+				title += ini.r_string("version", "number");
+			}
+		}
+		// which engine it is stays in the log
+		Msg("* %s, engine IX-Ray " _VER " Branch[" _BRANCH "] Hash[" _HASH "] Platform [%s]", title.c_str(), EngineExternal().GetCurrentPlatformFullName());
+	}
+	return title;
+}
+
 CMainMenu::CMainMenu	()
 {
 	pCGameFont = g_FontManager->GetFont("ui_font_console");
@@ -486,7 +510,7 @@ void CMainMenu::OnRenderPPUI_main	()
 	commiter_font->SetColor(color_rgba(245, 245, 220, 255));
 	commiter_font->SetOutline(true);
 	commiter_font->SetOutlineColor(color_rgba(0, 0, 0, 255 / 2));
-	commiter_font->Out(Device.TargetWidth - pCGameFont->GetHeight(), (Device.TargetHeight - pCGameFont->GetHeight()), "%s " _VER " Branch[" _BRANCH "] Hash[" _HASH "] Platform [%s]", "IX-Ray", EngineExternal().GetCurrentPlatformFullName());
+	commiter_font->Out(Device.TargetWidth - pCGameFont->GetHeight(), (Device.TargetHeight - pCGameFont->GetHeight()), "%s", GameTitle().c_str());
 	
 	pCGameFont->OnRender();
 	commiter_font->OnRender();

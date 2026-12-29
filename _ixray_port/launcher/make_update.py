@@ -13,6 +13,9 @@ def main(version, folder, news, out, *more):
     prev = more[0] if more else None
     old = json.load(open(prev, encoding='utf-8')) if prev else dict(files=[], packs={}, news=[], remove=[])
     files = {(f['root'], f['path']): f for f in old['files']}
+    # the number in the corner of the game's menu
+    os.makedirs(os.path.join(folder, 'layer', 'configs'), exist_ok=True)
+    open(os.path.join(folder, 'layer', 'configs', 'gw_version.ltx'), 'wb').write(b'[version]\r\nnumber = %s\r\n' % version.encode())
     new = []
     for d, _, fs in os.walk(folder):
         for n in sorted(fs):

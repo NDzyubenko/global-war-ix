@@ -99,7 +99,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 subprocess.run([sys.executable, here + '/make_base.py', W, '1.2.4', T + '/base'], check=True, capture_output=True)
 quiet(0, '1.2.5', T + '/s2', T + '/n/n.json', T + '/w', '--base', T + '/base/base.json')
 for f in os.listdir(T + '/base'): shutil.copy(T + '/base/' + f, T + '/w/')
-good = tree(W); good.update({'gamedata/' + k[6:]: v for k, v in f2.items()})
+good = tree(W); good.update({'gamedata/' + k[6:]: v for k, v in f2.items()}); good['gamedata/configs/gw_version.ltx'] = b'[version]\r\nnumber = 1.2.5\r\n'
 def fresh(name):
     r = T + '/' + name; shutil.copytree(W, r); put(r + '/appdata_ix/user.ltx', b'my'); return r, r + '/gamedata/'
 def same(r): t = tree(r); return t.pop('appdata_ix/user.ltx') == b'my' and t == good
