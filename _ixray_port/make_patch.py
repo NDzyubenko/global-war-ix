@@ -12,9 +12,9 @@ RELEASE = 1798138200 # 2026-12-24 18:50 UTC, just before the installer was packe
 # overwritten after the install with a file of an older date: found by the NTFS change time over all layers of the release
 OVERWRITTEN = {('06_war_core', 'scripts/sim_factions.script')}
 LAYER = '90_gw_update'
-VERSION = '1.1'
+VERSION = '1.2'
 # the game writes these itself: options and editor files of the player
-PLAYER = re.compile(r'^configs/(axr_options\.ltx|alife\.ltx|.*faction_editor.*|warfare_presets/.*|.*localization\.ltx)$', re.I)
+PLAYER = re.compile(r'^configs/(axr_options\.ltx|alife\.ltx|faction_editor_(?!default_config\.ltx).*|warfare_presets/.*|.*localization\.ltx)$', re.I)
 HERE = os.path.dirname(os.path.abspath(__file__))
 long = (lambda p: '\\\\?\\' + os.path.abspath(p)) if os.name == 'nt' else os.path.abspath
 
@@ -101,6 +101,25 @@ for rel, layer in table.items():
 for rel, layer in sorted(effective.items()):
     if rel not in table and not re.search(r'(thumbs\.db|build\.prj|\.md)$', rel) and not rel.startswith('shaders/'):
         review.append('gone\t%s\t%s' % (layer, rel))
+# work done in the merged game itself after it was put together: a later date than its table of files
+MERGED = os.path.getmtime(os.path.join(NEW, 'docs', 'files_from.json')) + 600
+menu_later = []
+for rel, name in sorted(spell.items()):
+    src = os.path.join(NEW, 'gamedata', *name.split('/'))
+    if os.path.getmtime(long(src)) <= MERGED:
+        continue
+    if PLAYER.match(rel) or re.search(r'(\.write\.ltx|\.bak|\.tmp|~)$', rel):
+        review.append('left out, later in the merged game\t-\t' + rel)
+        continue
+    if rel in MENU:
+        if not rel.startswith('configs/text/'):
+            sys.exit('changed by hand after the merge, put it into gen_gw_options.py: ' + rel)
+        menu_later.append((src, name))
+    else:
+        take[name] = src
+        count['merged game, later'][0] += 1
+        count['merged game, later'][1] += os.path.getsize(long(src))
+    review.append('%s\t-\t%s' % ('later in the merged game' if rel in table else 'new in the merged game', rel))
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, 'review.txt'), 'w', encoding='utf-8') as f:
     f.write('\n'.join(review) + '\n')
@@ -134,6 +153,8 @@ for r in ('configs/ui/ui_mm_opt.xml', 'configs/ui/ui_mm_opt_16.xml', 'scripts/ui
     os.makedirs(os.path.dirname(d), exist_ok=True)
     shutil.copyfile(os.path.join(OLD, 'ixr_addons', '12_ix_ui', *r.split('/')), d)
 subprocess.run([sys.executable, '-B', os.path.join(HERE, 'gen_gw_options.py'), top], check=True)
+for src, name in menu_later:
+    shutil.copy2(long(src), long(os.path.join(top, *name.split('/'))))
 deps = [re.findall(r'^\s*name\s*:\s*(\S+)', open(os.path.join(OLD, 'ixr_addons', l, 'addon.init'), encoding='utf-8-sig').read(), re.M)[0]
         for l in sorted(os.listdir(os.path.join(OLD, 'ixr_addons'))) if l[:2].isdigit() and int(l[:2]) <= 40]
 with open(os.path.join(top, 'addon.init'), 'w', encoding='utf-8', newline='\n') as f:
