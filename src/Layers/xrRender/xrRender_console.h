@@ -78,6 +78,27 @@ extern ECORE_API	bool		ps_r2_particle_dt;
 // R2-specific
 extern ECORE_API Flags32		ps_r2_ls_flags;				// r2-only
 extern ECORE_API Flags32		ps_r2_ls_flags_ext;
+
+// [GW] the look of Global War: the player's own settings, the shaders read them as gw_look, gw_color and gw_color_rgb
+struct SGwLook
+{
+	bool	Sky = true;				// made clouds that drift; false = the painted sky
+	float	WaterHaze = 1.f;		// haze over water, 0 = none
+	float	Puddles = 1.f;			// size of the rain puddles, 0 = none
+	float	GrassHeight = 1.f;
+	float	Exposure = 1.f;
+	float	Saturation = 1.f;
+	float	Grade = 1.f;			// strength of the game's own palette
+	float	Sharpness = 1.f;
+	float	Red = 1.f;
+	float	Green = 1.f;
+	float	Blue = 1.f;
+	float	Brightness = 1.f, Contrast = 1.f, Gamma = 1.f; // rs_c_*: this renderer had no use for them
+
+	static constexpr float GrassHeightMax = 1.6f;
+};
+extern ECORE_API SGwLook		ps_gw_look;
+float GwPuddles();					// 0 when the puddles are switched off
 extern ECORE_API float			ps_r2_df_parallax_h;		// r2-only
 extern ECORE_API float			ps_r2_df_parallax_range;	// r2-only
 extern ECORE_API float			ps_r2_gmaterial;			// r2-only

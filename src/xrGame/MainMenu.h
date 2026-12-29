@@ -139,6 +139,9 @@ public:
 	virtual void	IR_OnTouchpadMove				(Fvector2 value);
 
 	bool			OnRenderPPUI_query				();
+	// [GW] the options draw the world behind them, so that the player sees what a slider of the picture does
+	void			GwShowWorld						(bool Show);
+	bool			m_GwShowWorld = false;
 	void			OnRenderPPUI_main				();
 	void			OnRenderPPUI_PP					();
 

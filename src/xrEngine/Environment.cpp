@@ -644,6 +644,7 @@ void CEnvironment::OnFrame()
 	lerp					(current_weight);
 
 	UpdateSunDirection();
+	GwUpdateClouds();
 
 	VERIFY2(CurrentEnv->sun_dir.y < 0, "Invalid sun direction settings in lerp");
 

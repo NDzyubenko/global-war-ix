@@ -20,11 +20,11 @@ PROFILES = {
                          cam_roll=0.7, move=0.2),
     'lmg':          dict(vert=0.80, horz=0.55, bias=0.1, period=20, ramp_shots=10, kick_back=0.034, cam_pitch=0.7, cam_yaw=0.7,
                          cam_roll=1.4, crouch=0.6, crouch_low=0.45, move=0.6),
-    'pistol':       dict(vert=2.00, horz=0.60, period=9, first_shot=1, ramp_from=1, recover=0.65, recover_speed=9, kick_back=0.022,
-                         kick_up=4.5, cam_roll=0.8, move=0.15),
-    'pistol_auto':  dict(vert=0.95, horz=0.45, period=11, recover=0.35, kick_back=0.018, kick_up=2.2, cam_roll=0.7, move=0.2),
+    'pistol':       dict(vert=2.00, horz=0.60, period=9, first_shot=1, ramp_from=1, recover=0.65, recover_speed=9, kick_back=0.016,
+                         kick_up=2.8, cam_pitch=0.3, cam_yaw=0.3, cam_roll=0.5, move=0.15),
+    'pistol_auto':  dict(vert=0.95, horz=0.45, period=11, recover=0.35, kick_back=0.014, kick_up=1.7, cam_pitch=0.3, cam_yaw=0.3, cam_roll=0.5, move=0.2),
     'pistol_heavy': dict(vert=4.50, horz=1.00, period=7, first_shot=1, ramp_from=1, recover=0.6, recover_speed=7, kick_back=0.036,
-                         kick_up=8.0, cam_pitch=1.2, cam_yaw=0.9, cam_roll=2.2, cam_fov=0.025),
+                         kick_up=6.0, cam_pitch=0.9, cam_yaw=0.7, cam_roll=1.6, cam_fov=0.02),
     'shotgun':      dict(vert=5.50, horz=1.20, period=7, first_shot=1, ramp_from=1, recover=0.6, recover_speed=5, ads_spread=1,
                          kick_back=0.065, kick_up=4.5, cam_pitch=1.6, cam_yaw=1.0, cam_roll=2.8, cam_fov=0.035),
     'shotgun_auto': dict(vert=4.00, horz=1.00, period=7, first_shot=1, ramp_from=1, recover=0.4, recover_speed=5, ads_spread=1,
@@ -46,6 +46,8 @@ CALIBRE = [('5.45x39', 'rifle_light'), ('5.56x45', 'rifle_light'), ('7.62x39', '
 # "By weapon" strength: Soviet, Russian and AK-like guns kick hard, western ones softly
 HARD, SOFT = 1.5, 0.6
 CLIMB = 3.0         # the sight of every gun climbs this much more (weapon modules take it back); drift, shake and kick don't change
+PISTOL_CLIMB = {'pistol': 1.0, 'pistol_auto': 1.3, 'pistol_heavy': 1.8}     # the user: the PM kicked like an RPG
+PISTOL_HARD = 1.0                                                              # no extra strength for Soviet pistols
 EAST = set("""abakan aek971 ak101 ak103 ak104 ak105 ak12 ak74 ak74m ak74u akm type63 groza val vihr vintorez vsk94 svu svd sks
  pkm pkp rpd rpk rpk203 rpk74 bizon kedr kiparis pp2000 ppsh41 vityaz saiga vepr bm16 mr153 toz34 fort fort500 gsh18 oc27 oc33 pb pm
  tt33 aps mosin sv98 vssk dvl10""".split())
@@ -83,7 +85,8 @@ for name, p, zoom, hip, rpm in sorted(rows, key=lambda r: (r[1], r[0])):
     own = min(1.25, max(0.8, (hip / med) ** 0.25))              # STCoP's own idea of which gun kicks harder
     # a faster gun kicks less per shot, but still climbs faster per second
     rate = min(1.15, max(0.5, (650 / rpm) ** 0.6)) if p.startswith(('rifle', 'smg', 'lmg', 'pistol_auto')) else 1.0
-    out.append('%-24s = %s, %.2f, %.2f, %.1f, %.3f' % (name, 'gw_recoil_' + p, own * rate * CLIMB, rate, HARD if name[4:] in EAST else SOFT,
+    out.append('%-24s = %s, %.2f, %.2f, %.1f, %.3f' % (name, 'gw_recoil_' + p, own * rate * PISTOL_CLIMB.get(p, CLIMB), rate,
+                                                              (PISTOL_HARD if p in PISTOL_CLIMB else HARD) if name[4:] in EAST else SOFT,
                                                               max(0.006, ROOM.get(name, 1.0) * 0.85)))
 for p, d in PROFILES.items():
     out += ['', '[gw_recoil_%s]' % p] + ['%-14s = %s' % kv for kv in {**COMMON, **d}.items()]

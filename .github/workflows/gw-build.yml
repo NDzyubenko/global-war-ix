@@ -1,0 +1,41 @@
+# Builds the game's own binaries (x64, RelWithDebInfo). Starts only when _ixray_port/BUILD.txt changes.
+name: 'Global War build'
+
+on:
+  push:
+    paths:
+      - '_ixray_port/BUILD.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gw-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          key: Engine-NuGet-${{ hashFiles('**/Packages.config') }}
+          restore-keys: Engine-NuGet-
+          path: ~/.nuget/packages
+      - name: Configure
+        run: cmake --preset Engine-x64-Windows
+      - name: Build
+        run: cmake --build --preset Engine-x64-Windows-RelWithDebInfo -- /m /v:m
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gw-bin-${{ github.sha }}
+          retention-days: 14
+          path: |
+            build/x64/Engine-Windows/bin/RelWithDebInfo/*.exe
+            build/x64/Engine-Windows/bin/RelWithDebInfo/*.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gw-pdb-${{ github.sha }}
+          retention-days: 14
+          path: build/x64/Engine-Windows/bin/RelWithDebInfo/*.pdb

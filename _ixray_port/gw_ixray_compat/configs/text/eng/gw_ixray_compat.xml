@@ -379,10 +379,10 @@
 		<text>Lie down / get up</text>
 	</string>
 	<string id="gw_hud_health">
-		<text>HEALTH</text>
+		<text>Health</text>
 	</string>
 	<string id="gw_hud_armor_name">
-		<text>ARMOR</text>
+		<text>Armour</text>
 	</string>
 	<string id="gw_menu_sub">
 		<text>War of the factions</text>

@@ -503,3 +503,20 @@ Cause: every person of a squad with all weapons was created in one frame, readin
 - VC++ runtime and vcomp140.dll (the renderers need it) are shipped in bin. `level_stat.tga`, `build.prj` are left out.
 - The game crashes when its path has non-Latin letters (checked with a Russian folder name): the installer refuses such paths. Not fixed in the engine.
 - `D:\STCoP Weapon Pack` is gone since 2026-12-24: assets live in `stcop_pack`, both builds link there. `assemble_stcop.ps1 -Rebuild` cannot run.
+
+## Settings of the picture (2026-12-29)
+- **Clouds** (`EnvironmentGwClouds.cpp`): the engine drives the made clouds of `gw_clouds.hlsli`, no more `gw_clouds.script`. `r4_sky_clouds off` brings the painted sky back.
+- **Haze over water** (`xrGame/GwWaterHaze.cpp`): on every level. Water is found in the collision model by the name of the material (`water` in it: the flag
+  `flLiquid` is on floor tiles too), a patch every 18 m, only under open sky. `configs\environment\gw_water_haze\<level>.txt` ("x y z" lines) replaces the search,
+  the Marsh has one. From evening to morning, all day in foggy weather, none in rain. `r4_water_haze 0..2`.
+- **Puddles** without "wet surfaces": `r4_puddles`, `r4_puddles_amount 0..2`. **Grass**: `r4_grass_height 0.3..1.6` (bounds of the details grow with it).
+- **Colours**: `r4_color_exposure, saturation, red, green, blue, sharpness`, `r4_color_grade` (share of our palette). `rs_c_brightness`, `rs_c_contrast`,
+  `rs_c_gamma` did nothing on DX11 (only the DX9 renderer had a gamma ramp), now they go to `gw_screen` of `gw_look.hlsli`. All of them work in `combine_2`.
+- **Low latency**: `r4_low_latency` allows one frame in the queue instead of the driver's three.
+- `main_menu.get_main_menu():gw_show_world(true)` draws the paused game behind the options (colour window). Sliders of options show their number at the end of the bar.
+- Menu: `gen_gw_options.py`, after `gen_ix_options.py`.
+
+## One game instead of layers (2026-12-29)
+- `make_one_game.py <game> <new dir> --update DIR --engine DIR`: all layers of `ixr_addons` merged into `gamedata` as the engine would mount them, without the test layer 59.
+  The rule `/gamedata/shaders/` leaves `.xrignore`: it hid GW's shaders, now ours are there. `ixr_addons` stays, empty, for mods of the player.
+- The engine is built by GitHub: `.github/workflows/gw-build.yml` starts when `BUILD.txt` changes, artifacts `gw-bin-*` and `gw-pdb-*`.

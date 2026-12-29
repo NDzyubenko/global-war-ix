@@ -119,10 +119,10 @@ GREEN = (124, 190, 112)
 SENSORS = (('radiation', 'chemical', 'shock', 'fire'), ('psi', 'wound', 'vest', 'run'))
 
 
-def condition(im, x0, y0, sx, sy, dy=0):
+def condition(im, x0, y0, sx, sy, dy=0, bars=False):
     """tracks, signs and the two badges of the condition block; its markup is in units, sx and sy are pixels in one"""
     def track(x, y, w, t):
-        top = rounded(round(w * sx), round(t * sy), 4, LIGHT + (30,), None)
+        top = segments(round(w * sx), max(5, round(t * sy)), 7.5 if bars else 5, on=False, gap=2 if bars else 1)
         p = (round(x0 + x * sx), round(y0 + (y - t / 2) * sy))
         im.paste(Image.alpha_composite(im.crop((p[0], p[1], p[0] + top.width, p[1] + top.height)), top), p)
     track(11, 39 + dy, 171, 5)

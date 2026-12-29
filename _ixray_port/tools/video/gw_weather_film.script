@@ -1,0 +1,170 @@
+-- films every kind of weather from one place (not shipped): run_string gw_weather_film.run()
+-- cmd.txt in $logs$\gw_film drives gwcap.exe (one file for each scene), film.log there says when each scene starts and which hour it shows
+local SCENES = { -- cycle, first hour, hours, seconds
+	{"gw_clear_1", 5, 16, 15}, {"gw_clear_2", 5, 16, 15}, {"gw_partly_1", 5, 16, 15},
+	{"gw_cloudy_1", 5, 16, 15}, {"gw_cloudy_2", 5, 16, 15},
+	{"gw_rain_1", 5, 16, 15}, {"gw_rain_2", 5, 16, 15},
+	{"gw_storm_1", 5, 16, 15}, {"gw_storm_2", 5, 16, 15},
+	{"af3_%s_clear_4", 18, 17, 28}, {"af3_%s_cloudy", 20, 9, 12}, -- %s = how bright the player wants the nights
+}
+-- run(true) holds the clock and shows single moments; last part of each = the picture without the darker night
+local MOMENTS = {
+	{"af3_%s_clear_4", 0}, {"af3_%s_clear_4", 3}, {"af3_%s_cloudy", 0}, {"af3_%s_rain", 0}, {"af3_%s_foggy", 0},
+	{"af3_slight_cloudy", 0}, {"gw_clear_1", 20}, {"gw_storm_1", 20}, {"gw_storm_1", 12}, {"gw_storm_2", 12}, {"gw_rain_1", 12},
+	{"gw_clear_1", 12}, {"af3_%s_clear_4", 6}, {"af3_%s_clear_4", 11},
+}
+-- run("water"): the same clock, close to the water. Metres to step forward and radians to look down come last
+local WATER = {
+	{"gw_clear_1", 12, 0, 0}, {"gw_rain_1", 12, 0, 0}, {"gw_storm_1", 12, 0, 0},
+	{"gw_clear_1", 12, 4, 0.35}, {"gw_rain_1", 12, 4, 0.35}, {"gw_storm_1", 12, 4, 0.35}, {"af3_%s_rain", 0, 4, 0.35},
+}
+-- run("sky"): the same clock, looking up
+local SKY = {
+	{"gw_clear_2", 16.75, 0, -0.2, hours = 5.5, seconds = 30, changes = {[19] = "af3_%s_clear_4", [21] = "af3_%s_partly_4"}},
+	{"gw_clear_1", 11.75, 0, -0.35, hours = 1.75, seconds = 20, yaw = -1.92, changes = {[12] = "gw_rain_1"}},
+	{"gw_rain_1", 13.75, 0, -0.35, hours = 1.5, seconds = 15, yaw = -1.92, changes = {[14] = "gw_clear_1"}},
+	{"af3_%s_clear_4", 4.75, 0, -0.2, hours = 3.5, seconds = 20, yaw = 2.7, changes = {[6] = "gw_clear_1"}},
+	{"gw_cloudy_1", 19.5, 0, -0.1}, {"af3_%s_foggy", 7, 0, -0.1}, {"af3_%s_clear_4", 9, 0, -0.35},
+}
+-- run("places"): a look around at points of the level, for textures
+local function places()
+	local id, all, r = game_graph():vertex(alife():actor().m_game_vertex_id):level_id(), {}, {}
+	for name, smart in pairs(SIMBOARD.smarts_by_names) do
+		if game_graph():vertex(smart.m_game_vertex_id):level_id() == id then
+			table.insert(all, {name = name, at = vector():set(level.vertex_position(smart.m_level_vertex_id))})
+		end
+	end
+	table.sort(all, function(a, b) return a.name < b.name end)
+	while #r < 10 and #all > 0 do -- each next one as far as possible from those before
+		local best, far = 1, -1
+		for i, p in ipairs(all) do
+			local near = 1e9
+			for _, q in ipairs(r) do near = math.min(near, p.at:distance_to_sqr(q.at)) end
+			if near > far then best, far = i, near end
+		end
+		table.insert(r, table.remove(all, best))
+	end
+	for i, p in ipairs(r) do r[i] = {"gw_clear_1", 14, 10 * 10 / 3600, 10, 0, 0, at = p.at, place = p.name} end
+	return r
+end
+local PRE = 4000 -- ms before a scene: textures load, rain wets the ground
+local dir, started, brightness = nil, 0, "slight"
+
+local function write(name, mode, text)
+	local f = io.open(dir .. name, mode)
+	f:write(text .. "\n")
+	f:close()
+end
+local function say(text) write("film.log", "a", (time_global() - started) .. " " .. text) end
+local function cmd(text) write("cmd.txt", "w", text) end
+local function con(text) get_console():execute(text) end
+
+local function quiet_zone()
+	for _, m in ipairs({{"surge_manager", "SurgeManager", "last_surge_time"}, {"psi_storm_manager", "PsiStormManager", "last_psi_storm_time"}}) do
+		pcall(function() _G[m[1]][m[2]][m[3]] = game.get_game_time() end)
+	end
+	db.actor.health, db.actor.power, db.actor.radiation, db.actor.bleeding = 1, 1, -1, 1
+	pcall(function() db.actor.satiety = 1 end)
+end
+
+local function set_hour(hour)
+	local minutes = (hour * 60 - level.get_time_hours() * 60 - level.get_time_minutes()) % 1440
+	level.change_game_time(0, math.floor(minutes / 60), minutes % 60)
+end
+
+local place, heading
+local function stand(forward, down)
+	if not place then
+		place, heading = vector():set(db.actor:position()), vector():set(device().cam_dir):getH()
+	end
+	local to = vector():setHP(heading, 0):mul(forward)
+	db.actor:set_actor_position(vector():set(place.x + to.x, place.y + 0.1, place.z + to.z))
+	db.actor:set_actor_direction(-heading)
+end
+-- set_actor_direction has no pitch: look at a point below the horizon, a little to the left, where the water is open
+local function look_down(down, yaw)
+	db.actor:actor_look_at_point(vector():set(device().cam_pos):add(vector():setHP(heading + (yaw or 0.45), -down):mul(10)))
+end
+
+local function prepare(s)
+	if s.at then place, heading = s.at, 0 end
+	if s[5] then stand(s[5], s[6]) end
+	con("al_time_factor 10")
+	set_hour(s[2])
+	-- a night with the thickest fog
+	for _ = 1, 8 do
+		if level.name() ~= "k00_marsh" or true then break end
+		level.change_game_time(1, 0, 0)
+	end
+	s.name = string.gsub(s[1], "%%s", brightness)
+	level.set_weather(s.name, true)
+	-- the engine jumps to the new sky by itself when the time leaps
+end
+
+function run(moments)
+	if moments == "places" then
+		SCENES, PRE = places(), 6000
+	elseif moments then
+		SCENES = {}
+		for i, m in ipairs(moments == "water" and WATER or moments == "sky" and SKY or MOMENTS) do SCENES[i] = {m[1], m[2], m.hours or 10 * 6 / 3600, m.seconds or 6, m[3], m[4], yaw = m.yaw, changes = m.changes} end
+		PRE = 9000
+	end
+	brightness = atmosfear_options.config:r_value("atmosfear_current_parameters", "opt_night_brightness") or brightness
+	dir = getFS():update_path("$logs$", "gw_film") .. "\\"
+	started = time_global()
+	pcall(function() game_object.give_game_news = function() end end)
+	-- what the weather manager itself makes of the plan
+	local manager = level_weathers.get_weather_manager()
+	manager:select_weather(true)
+	local coming = {}
+	for h = 0, 71 do coming[h + 1] = string.sub(gw_weather.plan_here(h), 1, 2) end
+	say("weather at " .. level.get_time_hours() .. ": " .. level.get_weather() .. ", state " .. manager:get_state_as_string() .. ", then " .. table.concat(coming, " "))
+	-- the weather manager would change the cycle every game hour
+	level_weathers.level = setmetatable({set_weather = function() end}, {__index = level})
+	for _, c in ipairs({"g_god on", "r2_tonemap_adaptation 10", "r_developer_float_2 1", "hud_draw off", "hud_crosshair off", "hud_weapon off", "rs_fps_show off", "rs_stats off"}) do con(c) end
+	level.disable_input()
+	say("run " .. level.name() .. " nights " .. brightness)
+	local n, stage, t0, frames = 0, "next", 0, 0
+	level.add_call(function()
+		local now = time_global()
+		quiet_zone()
+		frames = frames + 1
+		if stage == "pre" and (SCENES[n][6] or 0) ~= 0 then look_down(SCENES[n][6], SCENES[n].yaw) end
+		local other = stage == "roll" and SCENES[n].changes and SCENES[n].changes[level.get_time_hours()]
+		if other then -- as the weather manager does it, on the hour
+			other = string.gsub(other, "%%s", brightness)
+			if level.get_weather() ~= other then level.set_weather(other, false) end
+		end
+		if stage == "roll" and SCENES[n].at then db.actor:set_actor_direction(-(now - t0) / 10000 * 2 * math.pi) end
+		if stage == "next" then
+			n = n + 1
+			if not SCENES[n] then
+				say("end")
+				stage, t0 = "last", now
+			else
+				prepare(SCENES[n])
+				stage, t0 = "pre", now
+			end
+		elseif stage == "pre" and now - t0 > PRE then
+			local s = SCENES[n]
+			cmd(string.format("rec s%02d", n))
+			local at, dir = db.actor:position(), device().cam_dir
+			say(string.format("at %.2f %.2f %.2f heading %.2f pitch %.2f", at.x, at.y, at.z, dir:getH(), dir:getP()))
+			con("al_time_factor " .. string.format("%.2f", s[3] * 3600 / s[4]))
+			say(string.format("scene %d %s from %02d:%02d hours %.2f seconds %d weather %s", n, s.place or s.name, level.get_time_hours(), level.get_time_minutes(), s[3], s[4], level.get_weather()))
+			stage, t0, frames = "roll", now, 0
+		elseif moments == true and stage == "roll" and now - t0 > 3000 and now - t0 <= 6000 then
+			if not SCENES[n].plain then SCENES[n].plain = true con("r_developer_float_2 0") end
+		elseif stage == "roll" and now - t0 > SCENES[n][4] * 1000 then
+			say(string.format("done %d at %02d:%02d weather %s, %d frames per second", n, level.get_time_hours(), level.get_time_minutes(), level.get_weather(), frames * 1000 / (now - t0)))
+			cmd("stop")
+			con("r_developer_float_2 1")
+			stage = "next"
+		elseif stage == "last" and now - t0 > 2000 then
+			cmd("quit")
+			con("quit")
+			return true
+		end
+		return false
+	end, function() end)
+end

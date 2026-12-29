@@ -325,6 +325,50 @@ void CRender::create()
 	dxRenderDeviceRender::Instance().Resources->RegisterConstantSetup("m_invP_hud", &binder_invP_hud);
 	dxRenderDeviceRender::Instance().Resources->RegisterConstantSetup("m_invP", &binder_invP);
 
+	// [GW] the player's look of the game and the clouds of the present weather
+	static class cl_gw_look final : public RHIShaderConstant::Setup
+	{
+		void setup(RHIShaderConstant* C) override
+		{
+			const float Haze = g_pGamePersistent ? g_pGamePersistent->Environment().GwWaterHaze : 0.f;
+			RCache.set_c(C, ps_gw_look.Sky ? 1.f : 0.f, Haze * ps_gw_look.WaterHaze, GwPuddles(), ps_gw_look.GrassHeight);
+		}
+	} GwLookBinding;
+	static class cl_gw_clouds final : public RHIShaderConstant::Setup
+	{
+		void setup(RHIShaderConstant* C) override
+		{
+			const Fvector4 Clouds = g_pGamePersistent ? g_pGamePersistent->Environment().GwClouds : Fvector4{0.f, 0.f, 0.f, 0.f};
+			RCache.set_c(C, Clouds.x, Clouds.y, Clouds.z, Clouds.w);
+		}
+	} GwCloudsBinding;
+	static class cl_gw_color final : public RHIShaderConstant::Setup
+	{
+		void setup(RHIShaderConstant* C) override
+		{
+			RCache.set_c(C, ps_gw_look.Exposure, ps_gw_look.Saturation, ps_gw_look.Grade, ps_gw_look.Sharpness);
+		}
+	} GwColorBinding;
+	static class cl_gw_color_rgb final : public RHIShaderConstant::Setup
+	{
+		void setup(RHIShaderConstant* C) override
+		{
+			RCache.set_c(C, ps_gw_look.Red, ps_gw_look.Green, ps_gw_look.Blue, 0.f);
+		}
+	} GwColorRgbBinding;
+	static class cl_gw_screen final : public RHIShaderConstant::Setup
+	{
+		void setup(RHIShaderConstant* C) override
+		{
+			RCache.set_c(C, ps_gw_look.Brightness, ps_gw_look.Contrast, 1.f / ps_gw_look.Gamma, 0.f);
+		}
+	} GwScreenBinding;
+	DEV->RegisterConstantSetup("gw_look", &GwLookBinding);
+	DEV->RegisterConstantSetup("gw_clouds", &GwCloudsBinding);
+	DEV->RegisterConstantSetup("gw_color", &GwColorBinding);
+	DEV->RegisterConstantSetup("gw_color_rgb", &GwColorRgbBinding);
+	DEV->RegisterConstantSetup("gw_screen", &GwScreenBinding);
+
 	static cl_m_dev_cal m_dev_cal1(&ps_r__test_exp_to_shaders_1);
 	static cl_m_dev_cal m_dev_cal2(&ps_r__test_exp_to_shaders_2);
 	static cl_m_dev_cal m_dev_cal3(&ps_r__test_exp_to_shaders_3);

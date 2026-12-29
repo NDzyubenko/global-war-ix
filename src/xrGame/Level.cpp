@@ -5,6 +5,7 @@
 #include "../xrEngine/Environment.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "ParticlesObject.h"
+#include "GwWaterHaze.h"
 #include "Level.h"
 #include "HUDManager.h"
 #include "xrServer.h"
@@ -322,6 +323,7 @@ CLevel::~CLevel()
 	xr_delete					(m_level_debug);
 #endif
 	//-----------------------------------------------------------
+	GwWaterHaze::Clear();
 	xr_delete(m_map_manager);
 	delete_data(m_game_task_manager);
 
@@ -644,6 +646,7 @@ void CLevel::OnFrame()
 	}
 
 	GW_FeedPrefetch();
+	GwWaterHaze::Update();
 
 	Fvector	temp_vector;
 	m_feel_deny.feel_touch_update(temp_vector, 0.f);

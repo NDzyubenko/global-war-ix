@@ -37,9 +37,13 @@ struct Reader { com_ptr<IMFSourceReader> r; double t=-1,next=-1; Img cur,nxt; bo
 		while(!eof&&next<=s+0.004){ std::swap(cur,nxt); t=next; eof=!Read(nxt,next); } return cur; } };
 static Img LoadPpmA(const std::string& p,int& w,int& h){ std::ifstream f(p,std::ios::binary); f.read((char*)&w,4); f.read((char*)&h,4); if(!f){ printf("no %s\n",p.c_str()); exit(1);} Img d(size_t(w)*h*4); f.read((char*)d.data(),d.size()); return d; }
 static void Ppm(const std::string& p,const Img& d,int w,int h){ std::ofstream f(p,std::ios::binary); f<<"P6\n"<<w<<" "<<h<<"\n255\n"; Img o(size_t(w)*h*3); for(size_t i=0;i<size_t(w)*h;++i){ o[i*3]=d[i*4+2]; o[i*3+1]=d[i*4+1]; o[i*3+2]=d[i*4]; } f.write((char*)o.data(),o.size()); }
+#ifdef GWEDIT_OGG // needs libvorbis
 #include <vorbis/vorbisfile.h>
 #pragma comment(lib,"libvorbisfile")
 static std::vector<float> Ogg(const std::string& p){ std::vector<float> o; OggVorbis_File f; if(ov_fopen(p.c_str(),&f)){ printf("no ogg %s\n",p.c_str()); return o; } auto* i=ov_info(&f,-1); std::vector<float> s; int ch=i->channels; double sr=i->rate; for(;;){ float** pc; int b; long n=ov_read_float(&f,&pc,4096,&b); if(n<=0) break; for(long k=0;k<n;++k){ s.push_back(pc[0][k]); s.push_back(pc[ch>1][k]); } } ov_clear(&f); size_t n=s.size()/2,m=size_t(n*48000/sr); for(size_t k=0;k+2<m;++k){ double x=k*sr/48000; size_t a=size_t(x); if(a+1>=n) break; float t=float(x-a); for(int h=0;h<2;++h) o.push_back(s[a*2+h]*(1-t)+s[a*2+2+h]*t); } return o; }
+#else
+static std::vector<float> Ogg(const std::string& p){ printf("built without ogg: %s\n",p.c_str()); return {}; }
+#endif
 struct Audio { std::vector<float> s; };	// 48000 stereo
 static std::vector<float> AudioOf(const std::string& p){ if(p.size()>4&&p.substr(p.size()-4)==".ogg") return Ogg(p); if(p.size()>4&&p.substr(p.size()-4)==".f32"){ std::ifstream f(p,std::ios::binary|std::ios::ate); std::vector<float> o(size_t(f.tellg())/4); f.seekg(0); f.read((char*)o.data(),o.size()*4); return o; } std::vector<float> o; com_ptr<IMFSourceReader> r; if(FAILED(MFCreateSourceReaderFromURL(Wd(p).c_str(),nullptr,r.put()))){ printf("no audio %s\n",p.c_str()); return o; } r->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS,FALSE); r->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM,TRUE);
 	com_ptr<IMFMediaType> t; MFCreateMediaType(t.put()); t->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio); t->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_Float); t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,48000); t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,2); t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,32); t->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,8); t->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,384000);
@@ -70,7 +74,7 @@ static void Frame(double t,Img& d){ size_t i=0; while(i+1<clips.size()&&t>=clips
 	if(c.tr=="whip"&&i&&u<c.td){ double k=1-Ease(u/c.td); sx=-k*.9; bl=k*260; } if(c.tr=="flash"&&u<c.td) br=.85*(1-u/c.td)*(1-u/c.td); if(c.tr=="zoom"&&i&&u<c.td){ double k=1-Ease(u/c.td); zx=1+k*.55; bl=k*60; br=k*.25; } if(c.tr=="black"&&u<c.td) br=-(1-u/c.td);
 	if(i+1<clips.size()){ Clip& n=clips[i+1]; double v=n.t0-t; if(n.tr=="whip"&&v<n.td*.6){ double k=1-v/(n.td*.6); sx=k*k*.6; bl=k*200; } if(n.tr=="zoom"&&v<n.td*.6){ double k=1-v/(n.td*.6); zx=1+k*k*.35; bl=k*50; } if(n.tr=="black"&&v<n.td) br=-(1-v/n.td); }
 	One(c,u,d,sx,bl,br,zx);
-	for(auto& o:overs){ if(t<o.t0||t>=o.t1) continue; double a=Ease((t-o.t0)/.35),b=Ease((o.t1-t)/.25); double al=min(a,b),dx=0,dy=0,wipe=1; if(o.anim=="slide"){ dx=-(1-a)*220-(1-b)*120; } else if(o.anim=="up") dy=(1-a)*60; else if(o.anim=="wipe"){ wipe=a; } int X=o.x+int(dx),Y=o.y+int(dy);
+	for(auto& o:overs){ if(t<o.t0||t>=o.t1) continue; double a=Ease((t-o.t0)/.35),b=Ease((o.t1-t)/.25); double al=min(a,b),dx=0,dy=0,wipe=1; if(o.anim=="cut") al=1; else if(o.anim=="slide"){ dx=-(1-a)*220-(1-b)*120; } else if(o.anim=="up") dy=(1-a)*60; else if(o.anim=="wipe"){ wipe=a; } int X=o.x+int(dx),Y=o.y+int(dy);
 		Par(o.h,[&](int p,int q){ for(int y=p;y<q;++y){ int yy=y+Y; if(yy<0||yy>=H) continue; int wmax=int(o.w*wipe); for(int x=0;x<wmax;++x){ int xx=x+X; if(xx<0||xx>=W) continue; const u8* s=&o.px[(size_t(y)*o.w+x)*4]; int k=int(s[3]*al); if(!k) continue; u8* e=&d[(size_t(yy)*W+xx)*4]; e[0]=u8((e[0]*(255-k)+s[2]*k)/255); e[1]=u8((e[1]*(255-k)+s[1]*k)/255); e[2]=u8((e[2]*(255-k)+s[0]*k)/255); } } }); }
 	double e=min(t/.5,(total-t)/1.0); if(e<1){ e=max(0.0,e); for(size_t k=0;k<d.size();++k) if((k&3)!=3) d[k]=u8(d[k]*e); } }
 static std::vector<float> Mix(){ std::vector<float> m(size_t(total*48000+1)*2,0.f); std::map<std::string,std::vector<float>> au;

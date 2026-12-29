@@ -1,0 +1,50 @@
+-- Global War IX, for tests only: holds the weather chosen on the numpad.
+-- To get the usual weather back, press Numpad 0 or delete the layer 59_gw_weather_test.
+-- The same key again shows the next look of the same weather.
+local KEYS = {
+	[DIK_keys.DIK_NUMPAD4] = {"partly", "af3_bright_partly_2"},
+	[DIK_keys.DIK_NUMPAD5] = {"cloudy", "af3_bright_cloudy"},
+	[DIK_keys.DIK_NUMPAD7] = {"storm", "af3_bright_thunder"},
+	[DIK_keys.DIK_NUMPAD8] = {"rain", "af3_bright_rain"},
+	[DIK_keys.DIK_NUMPAD9] = {"clear", "af3_bright_clear_2"},
+}
+local STEP = 2000 -- ms between checks: the weather manager changes the weather every game hour
+
+local wanted, next_check, shown = nil, 0, {}
+
+local function hold()
+	if wanted and not level.is_wfx_playing() and level.get_weather() ~= wanted then
+		level.set_weather(wanted, true)
+	end
+end
+
+local function update()
+	local now = time_global()
+	if now < next_check then return end
+	next_check = now + STEP
+	hold()
+end
+
+local function key_press(key)
+	if key == DIK_keys.DIK_NUMPAD0 and wanted then
+		wanted = nil
+		level_weathers.get_weather_manager():select_weather(true)
+	elseif KEYS[key] then
+		local state, usual = KEYS[key][1], KEYS[key][2]
+		local looks = gw_weather and gw_weather.VARIANTS[state] or {false}
+		shown[state] = (shown[state] or 0) % #looks + 1
+		wanted = looks[shown[state]] or usual
+		hold()
+		news_manager.send_tip(db.actor, state .. " " .. shown[state] .. "/" .. #looks .. ": " .. wanted, 0, nil, 4000)
+	end
+end
+
+local function first_update()
+	if not level_weathers.valid_levels[level.name()] then return end -- no weather underground
+	RegisterScriptCallback("actor_on_update", update)
+	RegisterScriptCallback("on_key_press", key_press)
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", first_update)
+end

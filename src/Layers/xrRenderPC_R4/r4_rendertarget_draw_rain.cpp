@@ -24,7 +24,7 @@ void CRenderTarget::draw_rain(light& RainSetup)
 	Device.mView.transform_dir(W_dirZ, Fvector().set(0.0f, 0.0f, 1.0f));
 	W_dirZ.normalize();
 
-	const float fRainFar = ps_r3_dyn_wet_surf_far;
+	const float fRainFar = GwPuddles() > 0.f ? std::max(ps_r3_dyn_wet_surf_far, 100.f) : ps_r3_dyn_wet_surf_far; // [GW] puddles are seen farther than wet walls
 	{
 		float fRange = 1;
 		float fBias = -0.0001;
@@ -99,7 +99,7 @@ void CRenderTarget::draw_rain(light& RainSetup)
 		AngleFactor = AngleFactor - std::floor(AngleFactor);
 
 		RCache.set_c("RainDensity", fRainFactor, AngleFactor, fWetnessFactor, 0);
-		RCache.set_c("RainFallof", ps_r3_dyn_wet_surf_near, ps_r3_dyn_wet_surf_far, 0, 0);
+		RCache.set_c("RainFallof", GwPuddles() > 0.f ? std::max(ps_r3_dyn_wet_surf_near, 70.f) : ps_r3_dyn_wet_surf_near, fRainFar, 0, 0);
 
 		RCache.set_c
 		(

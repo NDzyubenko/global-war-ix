@@ -50,7 +50,7 @@ SubspaceCapture::Graph* CRender::PrepareRainShadow()
 	Fmatrix	ex_project{}, ex_full{};
 	Fmatrix ex_full_inverse{};
 
-	const float fRainFar = ps_r3_dyn_wet_surf_far;
+	const float fRainFar = GwPuddles() > 0.f ? std::max(ps_r3_dyn_wet_surf_far, 100.f) : ps_r3_dyn_wet_surf_far; // [GW] puddles are seen farther than wet walls
 	fRainFov = std::max(fRainFov, Device.fFOV);
 
 	ex_project.build_projection(deg2rad(fRainFov), Device.fASPECT, Device.fViewportNear, fRainFar);

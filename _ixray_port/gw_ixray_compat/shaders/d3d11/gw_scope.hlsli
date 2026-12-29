@@ -25,16 +25,32 @@ float2 gw_scope_mark(float2 p, int shape)
 {
 	float ink = 1, lit = 1;
 	float2 q = float2(abs(p.x), p.y);
-	if (shape == 10 || shape == 11)
+	if (shape == 10) // PSO-1: four chevrons, the side scale, the range by the height of a man
+	{ // everything a third bigger than life: the glass is small on the screen
+		p /= 1.35; q /= 1.35;
+		float n = clamp(round((p.y - 0.115) / 0.075), 0, 2);
+		float2 c = float2(q.x, p.y - 0.115 - n * 0.075);
+		ink = gw_bar(c, float2(0, 0), float2(0.022, 0.034));
+		ink = min(ink, gw_bar(q, float2(0.075, 0), float2(0.375, 0)));
+		ink = min(ink, min(gw_ticks(q - float2(0, -0.011), 0.075, 0.375, 0.030, 0.011), gw_ticks(q - float2(0, -0.019), 0.225, 0.375, 0.150, 0.019)));
+		ink = min(ink, gw_bar(p, float2(0, 0.345), float2(0, 1.2)));
+		ink = min(ink, gw_bar(p, float2(-0.52, 0.42), float2(-0.16, 0.42)));
+		float2 r = float2(clamp(p.x, -0.52, -0.16), p.y);
+		float d = 2 + (r.x + 0.52) / 0.36 * 8; // hundreds of metres, 2 to 10
+		float up = 0.42 - 0.34 / d, slope = 0.34 / (d * d) * 8 / 0.36;
+		ink = min(ink, length(float2(p.x - r.x, (p.y - up) / sqrt(1 + slope * slope))));
+		float k = clamp(round((d - 2) / 2), 0, 4), x = -0.52 + k * 0.09;
+		ink = min(ink, gw_bar(p, float2(x, 0.42 - 0.34 / (2 + k * 2) - 0.022), float2(x, 0.42 - 0.34 / (2 + k * 2))));
+		lit = gw_bar(q, float2(0, 0), float2(0.030, 0.046)); // its tip is the point of aim
+		ink *= 1.35; lit *= 1.35;
+	}
+	else if (shape == 11)
 	{
 		ink = min(gw_bar(q, float2(0.22, 0), float2(0.55, 0)), gw_ticks(q, 0.33, 0.44, 0.11, 0.025));
 		ink = min(ink, min(gw_bar(q, float2(0.22, -0.05), float2(0.22, 0.05)), gw_bar(q, float2(0.55, -0.035), float2(0.55, 0.035))));
 		ink = min(ink, gw_bar(p, float2(0, 0.13), float2(0, 0.25)));
 		ink = min(ink, min(gw_bar(q, float2(0, 0.17), float2(0.022, 0.17)), gw_bar(q, float2(0, 0.21), float2(0.015, 0.21))));
-		if (shape == 10) // chevron, its tip is the point of aim
-			lit = min(gw_bar(q, float2(0, 0), float2(0.035, 0.055)), gw_bar(p, float2(0, 0.075), float2(0, 0.12)));
-		else // circle and a dot
-			lit = min(min(abs(length(p) - 0.050), length(p) - 0.004), gw_bar(p, float2(0, 0.050), float2(0, 0.12)));
+		lit = min(min(abs(length(p) - 0.050), length(p) - 0.004), gw_bar(p, float2(0, 0.050), float2(0, 0.12))); // circle and a dot
 	}
 	else if (shape == 12)
 	{
@@ -53,36 +69,67 @@ float2 gw_scope_mark(float2 p, int shape)
 	else // 14
 	{
 		float2 a = abs(p);
-		ink = min(a.x > 0.13 ? a.y : 1, a.y > 0.13 ? a.x : 1) - 0.0035;                      // bold outside
-		ink = min(ink, min(a.x <= 0.13 ? a.y : 1, a.y <= 0.13 ? a.x : 1));                    // fine in the middle
-		ink = min(ink, min(gw_ticks(a, 0.026, 0.104, 0.026, 0.012), gw_ticks(a.yx, 0.026, 0.104, 0.026, 0.012)));
+		ink = min(a.x > 0.15 ? a.y : 1, a.y > 0.15 ? a.x : 1) - 0.0035;                      // bold outside
+		ink = min(ink, min(a.x <= 0.15 ? a.y : 1, a.y <= 0.15 ? a.x : 1));                    // fine in the middle
+		ink = min(ink, length(float2(min(a.x, a.y), max(a.x, a.y) - clamp(round(max(a.x, a.y) / 0.030), 1, 4) * 0.030)) - 0.0042); // mil dots
 		// range by the height of a man, lower left
 		ink = min(ink, gw_bar(p, float2(-0.50, 0.36), float2(-0.10, 0.36)));
 		float2 s = float2(p.x + 0.50, p.y);
 		float n = clamp(floor(s.x / 0.08), 0, 4);
 		ink = min(ink, gw_bar(s, float2(n * 0.08 + 0.012, 0.52 - n * 0.022), float2(n * 0.08 + 0.068, 0.52 - n * 0.022)));
 		ink = min(ink, gw_bar(s, float2(n * 0.08 + 0.018, 0.33), float2(n * 0.08 + 0.062, 0.33)));
-		lit = length(p) - 0.0045;
+		lit = length(p) - 0.0035;
 	}
 	return float2(ink, lit);
 }
 
+// The picture in the glass: sharp in the middle, soft and with a coloured fringe at the rim, as real optics have
+static const float GW_LENS_FRINGE = 0.010; // 0 = none
+
+float3 GwLensScene(float2 tc, float2 pos)
+{
+	float edge = smoothstep(0.55, 1.0, length(tc - 0.5) * 2);
+	uint w, h;
+	s_image.GetDimensions(w, h);
+	float2 uv = pos / float2(w, h), away = (uv - 0.5) * edge * edge * GW_LENS_FRINGE;
+	// no branch: with one the compiler fails on model_scope_lense_lerp
+	float3 rim = 0;
+	[unroll]
+	for (int i = -1; i <= 1; ++i)
+	{
+		float2 at = uv + away * i * 0.5;
+		rim.r += s_image.SampleLevel(smp_rtlinear, saturate(at - away), 0).r;
+		rim.g += s_image.SampleLevel(smp_rtlinear, saturate(at), 0).g;
+		rim.b += s_image.SampleLevel(smp_rtlinear, saturate(at + away), 0).b;
+	}
+	return lerp(s_image[pos].xyz, rim / 3, edge);
+}
+
+// how much of a pixel a line of the half-width w covers, d away from it: lines thinner than a pixel get paler, not wider
+float gw_cover(float d, float w)
+{
+	return saturate(w + 0.5 - d) - saturate(0.5 - w - d) * saturate(1 + 2 * d);
+}
+
 float3 GwScope(float3 scene, float2 pos)
 {
-	float2 uv = pos * scaled_screen_res.zw;
+	// the picture is drawn a part of a pixel aside in every frame, DLSS and TAA gather the frames into a finer one:
+	// a mark that did not move with it came out as coarse as the small frame
+	float2 uv = pos * scaled_screen_res.zw - m_taa_jitter.xy * float2(0.5, -0.5);
 	float2 s = (uv - 0.5) * float2(scaled_screen_res.w / scaled_screen_res.z, 1);
 	const float unit = (gw_reticle.z + 0.27) * 0.5; // marks shrink less than small glass does
 	float2 p = s / unit;
 	float px = scaled_screen_res.w / unit; // a pixel
 	int shape = (int)(gw_reticle.x + 0.5), colour = (int)(gw_reticle.y + 0.5);
 	float2 d = gw_scope_mark(p, shape) / px;
-	float w = max(0.0022 / px, 0.55); // half of the line width, never thinner than a pixel
+	float w = max(0.0027 / px, 0.42); // half of the line width
 	float3 tint = GammaToLinear(colour > 0 ? GW_SCOPE_TINT[colour] : shape == 13 ? float3(0.80, 1, 0.10) : GW_SCOPE_TINT[0]);
 
-	scene = lerp(scene, 0.002, saturate(w - d.x + 0.5) * 0.92);
-	float lit = saturate(w * 1.2 - d.y + 0.5);
-	float glow = 0.12 * exp(-max(d.y - w, 0) * px / 0.010);
-	scene = lerp(scene + tint * glow, tint * 0.95, lit);
+	float halo = saturate(1 - max(d.x - w, 0) * px / 0.009); // a dark line is seen on dark things too
+	scene = scene * (1 + 0.30 * halo) + 0.012 * halo;
+	scene = lerp(scene, 0.0008, gw_cover(d.x, w));
+	float glow = 0.05 * exp(-max(d.y - w, 0) * px / 0.006);
+	scene = lerp(scene + tint * glow, tint * 0.95, gw_cover(d.y, w * 1.1));
 	return scene * smoothstep(1.04, 0.94, length(s) / gw_reticle.z); // dark rim, the glass itself may be a little larger
 }
 

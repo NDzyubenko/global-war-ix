@@ -1,0 +1,68 @@
+-- Guns with a vertical foregrip of their own: the grip is a module that cannot be taken off.
+-- The engine lets nothing else into the cell (class "*_own" in gw_mod_weapons); what the player takes off is put back here.
+local SEC = "gw_mod_grip_own"
+local TABLE = "gw_own_grips"
+local EVERY = 400		-- ms
+local WAIT = 3000		-- ms for a made grip to come into the bag
+
+local next_time, wait_till = 0, 0
+local known = {}
+
+local function has_own(gun)
+	local sec = gun:section()
+	if known[sec] == nil then
+		local ini = system_ini()
+		local base = ini:line_exist(sec, "parent_section") and ini:r_string(sec, "parent_section") or sec
+		known[sec] = ini:line_exist(TABLE, sec) or ini:line_exist(TABLE, base)
+	end
+	return known[sec]
+end
+
+local function look()
+	local actor = db.actor
+	local bare, loose = nil, {}
+	actor:iterate_inventory(function(_, item)
+		if item:section() == SEC then
+			loose[#loose + 1] = item
+		elseif not bare and has_own(item) and not item:weapon_is_grenadelauncher()
+			and not item:gw_mod_state():find(SEC, 1, true) then
+			bare = item
+		end
+	end, actor)
+
+	if bare then
+		if loose[1] then
+			bare:gw_mod_attach(loose[1])
+			wait_till = 0
+		elseif time_global() > wait_till then
+			wait_till = time_global() + WAIT
+			alife():create(SEC, actor:position(), actor:level_vertex_id(), actor:game_vertex_id(), actor:id())
+		end
+	elseif loose[1] then		-- a launcher took its place
+		for _, item in ipairs(loose) do
+			local obj = alife():object(item:id())
+			if obj then alife():release(obj, true) end
+		end
+	end
+end
+
+local failed
+local function actor_on_update()
+	local now = time_global()
+	if failed or now < next_time then return end
+	next_time = now + EVERY
+	local ok, err = pcall(look)
+	if not ok then
+		failed = true
+		log1("! [gw_own_grips] " .. tostring(err))
+	end
+end
+
+local function forget()
+	next_time, wait_till, failed = 0, 0, false
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_net_destroy", forget)
+end

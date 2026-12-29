@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="gw_leader_stage_1">
+		<text>Стадия 1 из 3</text>
+	</string>
+	<string id="gw_leader_stage_2">
+		<text>Стадия 2 из 3: броня держит крепче</text>
+	</string>
+	<string id="gw_leader_stage_3">
+		<text>Стадия 3 из 3: не давай ему передышки</text>
+	</string>
+	<string id="gw_leader_stage_3_heals">
+		<text>Стадия 3 из 3: восстанавливает здоровье</text>
+	</string>
+	<string id="gw_leader_dead">
+		<text>Лидер убит</text>
+	</string>
+</string_table>

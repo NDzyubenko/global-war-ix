@@ -242,7 +242,8 @@ void CDetailManager::UnpackSlotItems(Slot* S)
 			//	if (vis_ID == 0)
 			ground_correction(mResult, normal);
 			float radius = scale * Dobj.bv_bb.getradius();
-			ItemBB.setb(Item_P, {radius ,radius ,radius});
+			// [GW] the player may make the grass taller without a reload: the bounds are ready for the tallest
+			ItemBB.setb(Item_P, {radius * 1.2f, radius * 1.6f, radius * 1.2f});
 			Bounds.merge(ItemBB);
 			// Save it
 			q.set(mResult);
@@ -254,7 +255,7 @@ void CDetailManager::UnpackSlotItems(Slot* S)
 			SlotPart& SP = D.G[index];
 			SP.id = obj_id;
 #if RENDER == R_R4 && !defined(_EDITOR)
-		const float ShadowRadius = std::abs(scale) * Dobj.ShadowRadius;
+		const float ShadowRadius = std::abs(scale) * Dobj.ShadowRadius * 1.6f; // [GW] the same
 		ItemBB.setb(Item_P, {ShadowRadius, ShadowRadius, ShadowRadius});
 		SP.Bounds.Box.merge(ItemBB);
 		if (vis_ID != 0)
