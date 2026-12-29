@@ -6,7 +6,7 @@ local P = war_pda_people
 local SINGLETON
 
 function get_ui()
-	SINGLETON = SINGLETON or pda_contacts_tab()
+	SINGLETON = gw_language.fresh("pda_contacts", SINGLETON) or pda_contacts_tab()
 	SINGLETON:Reset()
 	return SINGLETON
 end

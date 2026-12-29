@@ -606,4 +606,52 @@
 	<string id="st_gw_capture_blocked">
 		<text>Враги рядом: %d, ближний в %d м</text>
 	</string>
+	<string id="st_ui_save">
+		<text>Сохранение</text>
+	</string>
+	<string id="st_ui_no_save_campfire">
+		<text>%s: только у горящего костра</text>
+	</string>
+	<string id="st_ui_no_save_combat">
+		<text>%s: нельзя во время боя</text>
+	</string>
+	<string id="st_ui_no_save_surge">
+		<text>%s: нельзя во время выброса или пси-шторма</text>
+	</string>
+	<string id="st_ui_no_save_bleed">
+		<text>%s: сначала останови кровотечение</text>
+	</string>
+	<string id="st_ui_no_save_radiation">
+		<text>%s: сначала выведи радиацию</text>
+	</string>
+	<string id="st_ui_no_save_bleed_radiation">
+		<text>%s: сначала останови кровотечение и выведи радиацию</text>
+	</string>
+	<string id="st_ui_no_save_injury_1">
+		<text>%s: ты ранен, здоровье ниже 50%</text>
+	</string>
+	<string id="st_ui_no_save_injury_2">
+		<text>%s: ты тяжело ранен, здоровье ниже 40%</text>
+	</string>
+	<string id="st_ui_no_save_injury_3">
+		<text>%s: ранение очень тяжёлое, здоровье ниже 25%</text>
+	</string>
+	<string id="st_ui_no_save_injury_4">
+		<text>%s: ты при смерти, здоровье ниже 10%</text>
+	</string>
+	<string id="st_ui_no_save_timer">
+		<text>%s: ещё рано, с прошлого раза прошло мало времени</text>
+	</string>
+	<string id="ui_mm_pda_factions_tab_squads">
+		<text>Отряды</text>
+	</string>
+	<string id="pda_encyclopedia_title">
+		<text>Энциклопедия</text>
+	</string>
+	<string id="pda_encyclopedia_image_checkbox">
+		<text>Картинки</text>
+	</string>
+	<string id="pda_encyclopedia_message_checkbox">
+		<text>Сообщения</text>
+	</string>
 </string_table>

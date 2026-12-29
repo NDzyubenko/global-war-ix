@@ -327,11 +327,13 @@ end
 function main_menu:OnBtnEnglish()
 	local console = get_console()
 	console:execute("language eng")
+	console:execute("cfg_save")
 end
 
 function main_menu:OnBtnRussian()
 	local console = get_console()
 	console:execute("language rus")
+	console:execute("cfg_save")
 end
 -- IX-Ray end
 

@@ -1,0 +1,28 @@
+-- The language chosen by the player: the engine's console command "language rus" / "language eng", saved in user.ltx.
+-- localization.ltx keeps only the language of the very first start, so nothing else should be read for it.
+
+function current()
+	local l = game.current_language and game.current_language()
+	return l == "eng" and "eng" or "rus"
+end
+
+-- A window that is kept between openings has its captions in the language it was made in.
+-- Gives it back only if the language is still the same: ui = gw_language.fresh("name", ui) or new_window()
+local made = {}
+function fresh(name, window)
+	local l = current()
+	if made[name] ~= l then
+		made[name] = l
+		return nil
+	end
+	return window
+end
+
+-------------------------------------------------------------------------------
+-- two buttons in the corner of the main menu; the language in use cannot be pressed and is the bright one
+-------------------------------------------------------------------------------
+function menu_buttons(menu)
+	local now = current()
+	if menu.ru_lang_btn then menu.ru_lang_btn:Enable(now ~= "rus") end
+	if menu.eng_lang_btn then menu.eng_lang_btn:Enable(now ~= "eng") end
+end

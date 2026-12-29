@@ -40,7 +40,7 @@ local OPTIONS = { event = { "leaders_faction_%s_bahavior", 0, "none" }, tactic =
 local NUMBERS = { "min_reputation", "max_reputation", "min_money", "max_money" }
 local PROTECTION = { "fire_wound", "explosion" }
 
-local config, defaults, language
+local config, defaults
 
 -------------------------------------------------------------------------------
 -- files
@@ -56,8 +56,7 @@ function get_defaults()
 end
 
 local function lang()
-	language = language or utils.get_locale_suffix(ini_file_ex("localization.ltx"))
-	return language
+	return gw_language.current()
 end
 
 local function delete(name)
@@ -162,11 +161,32 @@ function descr(f, cfg)
 	return in_language(cfg or get_config(), f, "descr") or in_language(get_defaults(), f, "descr") or text(GetString("st_faction_" .. f .. "_desc"))
 end
 
+-- The leader's name: "name_leader" is the Russian one, "name_leader_eng" the English one. A name given by the player wins in both languages
+local function leader_key() return lang() == "eng" and "name_leader_eng" or "name_leader" end
+
+function leader_name(f, cfg)
+	local def = get_defaults()
+	cfg = cfg or get_config()
+	local function get(from, key)
+		local v = from:r_value(f, key, 0)
+		return v ~= "" and v or nil
+	end
+	local own, usual = get(cfg, "name_leader"), get(def, "name_leader")
+	if lang() == "eng" then
+		local e, usual_e = get(cfg, "name_leader_eng"), get(def, "name_leader_eng")
+		if e and e ~= usual_e then return text(e) end
+		if own and own ~= usual then return text(own) end
+		if e or usual_e then return text(e or usual_e) end
+	end
+	return text(own or usual)
+end
+
 function icon(f, key, def, cfg)
 	return picture((cfg or get_config()):r_value(f, key, 0) or def)
 end
 
 function tell_names()
+	ui_mm_faction_editor.forget() -- the answers kept there may be in another language
 	each(function(f)
 		local n = name(f)
 		game.replace_translate_string(f, n)
@@ -256,7 +276,7 @@ end
 local function read_faction(f, by_default)
 	local cfg = by_default and get_defaults() or get_config()
 	local d = {
-		name = name(f, cfg), descr = descr(f, cfg), name_leader = text(cfg:r_value(f, "name_leader", 0) or value(f, "name_leader", 0, "")),
+		name = name(f, cfg), descr = descr(f, cfg), name_leader = leader_name(f, cfg),
 		icon = icon(f, "icon", "ui\\icons\\patches\\" .. f, cfg), sms_bg = icon(f, "sms_bg", "ui\\icons\\sms\\sms7", cfg),
 		names = read_names(cfg, f), visuals = {}, ranks = {},
 	}
@@ -700,7 +720,7 @@ local function write_faction(cfg, f, d, was)
 	end
 	put(f, "name_" .. lang(), raw(d.name), raw(was.name))
 	put(f, "descr_" .. lang(), raw(d.descr), raw(was.descr))
-	put(f, "name_leader", raw(d.name_leader), raw(was.name_leader))
+	put(f, leader_key(), raw(d.name_leader), raw(was.name_leader))
 	put(f, "icon", raw_picture(d.icon), raw_picture(was.icon))
 	put(f, "sms_bg", raw_picture(d.sms_bg), raw_picture(was.sms_bg))
 	for k in pairs(FIELDS) do put(f, k, d[k], was[k]) end

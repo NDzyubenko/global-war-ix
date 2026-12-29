@@ -39,7 +39,7 @@ function GetName(f) return f and kept(f, "name", function() return war_faction_d
 function GetDescr(f) return kept(f, "descr", function() return war_faction_data.descr(f):gsub("\\n", "\n") end) end
 
 function GetLeaderName(f)
-	return f and kept(f, "leader", function() return war_faction_data.value_text(war_faction_data.value(f, "name_leader", 0, "")) end)
+	return f and kept(f, "leader", function() return war_faction_data.leader_name(f) end)
 end
 
 function GetIcon(f) return kept(f, "icon", function() return war_faction_data.icon(f, "icon", "ui\\icons\\patches\\" .. f) end) end

@@ -10,6 +10,7 @@ function ix_options() return nil end
 function version() return "STALKER: " .. tostring(_G.GAME_VERSION) end
 
 function controls(menu)
+	gw_language.menu_buttons(menu)
 	coc_main_menu.on_main_menu_init_controlls(menu) -- frame of the short messages
 	menu.SetMsg = function(self, text, sec) message(self, text, sec) end
 end
@@ -56,7 +57,7 @@ function new_game(menu)
 end
 
 function show_factions(menu)
-	faction_ui = faction_ui or ui_mm_faction_select.faction_ui(menu)
+	faction_ui = gw_language.fresh("faction_select", faction_ui) or ui_mm_faction_select.faction_ui(menu)
 	switch_to(menu, faction_ui)
 end
 

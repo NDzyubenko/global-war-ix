@@ -73,7 +73,7 @@ end
 function toggle()
 	if dialog and dialog:IsShown() then return dialog:Close() end
 	if not db.actor or not db.actor:alive() or db.actor:is_talking() or #squads() == 0 then return end
-	dialog = dialog or this.war_companion_menu()
+	dialog = gw_language.fresh("companion_menu", dialog) or this.war_companion_menu()
 	dialog:Refresh()
 	dialog:ShowDialog(true)
 	show_all_ui(true)

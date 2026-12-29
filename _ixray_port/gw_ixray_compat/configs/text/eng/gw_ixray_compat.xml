@@ -513,4 +513,52 @@
 	<string id="st_gw_capture_blocked">
 		<text>Enemies near: %d, closest %d m</text>
 	</string>
+	<string id="st_ui_save">
+		<text>Saving</text>
+	</string>
+	<string id="st_ui_no_save_campfire">
+		<text>%s is possible only near a burning campfire</text>
+	</string>
+	<string id="st_ui_no_save_combat">
+		<text>%s is not possible in combat</text>
+	</string>
+	<string id="st_ui_no_save_surge">
+		<text>%s is not possible during an emission or a psi-storm</text>
+	</string>
+	<string id="st_ui_no_save_bleed">
+		<text>%s is not possible while you are bleeding</text>
+	</string>
+	<string id="st_ui_no_save_radiation">
+		<text>%s is not possible while you are irradiated</text>
+	</string>
+	<string id="st_ui_no_save_bleed_radiation">
+		<text>%s is not possible while you are bleeding and irradiated</text>
+	</string>
+	<string id="st_ui_no_save_injury_1">
+		<text>%s is not possible: you are wounded, health is below 50%</text>
+	</string>
+	<string id="st_ui_no_save_injury_2">
+		<text>%s is not possible: you are badly wounded, health is below 40%</text>
+	</string>
+	<string id="st_ui_no_save_injury_3">
+		<text>%s is not possible: you are gravely wounded, health is below 25%</text>
+	</string>
+	<string id="st_ui_no_save_injury_4">
+		<text>%s is not possible: you are dying, health is below 10%</text>
+	</string>
+	<string id="st_ui_no_save_timer">
+		<text>%s is not possible yet: too little time has passed since the last one</text>
+	</string>
+	<string id="ui_mm_pda_factions_tab_squads">
+		<text>Squads</text>
+	</string>
+	<string id="pda_encyclopedia_title">
+		<text>Encyclopedia</text>
+	</string>
+	<string id="pda_encyclopedia_image_checkbox">
+		<text>Pictures</text>
+	</string>
+	<string id="pda_encyclopedia_message_checkbox">
+		<text>Messages</text>
+	</string>
 </string_table>

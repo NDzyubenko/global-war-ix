@@ -24,7 +24,7 @@ local BUTTONS = {
 local LOOP = { [0] = "ui_st_radio_loop_off", "ui_st_radio_loop_all", "ui_st_radio_loop_one" }
 
 function get_ui()
-	ui = ui or pda_radio_tab()
+	ui = gw_language.fresh("pda_radio", ui) or pda_radio_tab()
 	return ui
 end
 
@@ -57,7 +57,7 @@ function pda_radio_tab:__init() super()
 	end
 end
 
-function pda_radio_tab:__finalize() ui = nil end
+function pda_radio_tab:__finalize() end
 
 function pda_radio_tab:Text(name, text)
 	if self.shown[name] == text then return end

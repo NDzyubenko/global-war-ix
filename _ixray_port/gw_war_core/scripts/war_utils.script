@@ -239,7 +239,7 @@ function U.recurse_subdirectories_and_execute(node, ext, fn, ...)
 	end
 end
 function U.get_locale_suffix(ini)
-	return string.lower(tostring(ini:r_value("string_table", "language", 0, "rus"))) == "eng" and "eng" or "rus"
+	return gw_language.current() -- what the player has chosen, not the first language of localization.ltx
 end
 
 -------------------------------------------------------------------------------

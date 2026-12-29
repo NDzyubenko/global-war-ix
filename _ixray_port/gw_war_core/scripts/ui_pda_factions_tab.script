@@ -21,7 +21,7 @@ for _, f in ipairs(sim_tables.factions) do
 end
 
 function get_ui()
-	ui = ui or pda_factions_tab()
+	ui = gw_language.fresh("pda_factions", ui) or pda_factions_tab()
 	dirty = true
 	return ui
 end
@@ -120,7 +120,7 @@ function pda_factions_tab:__init() super()
 	self:Refresh()
 end
 
-function pda_factions_tab:__finalize() ui = nil end
+function pda_factions_tab:__finalize() end
 
 function pda_factions_tab:Button(xml, path, parent, action, id)
 	id = id or path:match("[^:]+$")
