@@ -1,5 +1,6 @@
 ﻿; Global War IX, the complete game (Inno Setup 6). Built by make_full.ps1.
-; Nothing else is needed: GW's assets, the engine, all layers, STCoP Weapon Pack, the VC++ runtime are inside.
+; Nothing else is needed: the one-piece game (make_one_game.py), the engine, the VC++ runtime and the launcher are inside.
+; What is installed must be the same as the list of make_base.py: the launcher compares the game with it.
 ; Its own AppId: release 0.1 linked gamedata into the player's Global War, and an update over such links
 ; would write into that folder.
 
@@ -48,25 +49,63 @@ Name: "desktop"; Description: "{cm:Desktop}"
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 #define Skip "level_stat.tga,build.prj,Thumbs.db"
 ; sounds are packed already
-Source: "{#Build}\gamedata\*"; DestDir: "{app}\gamedata"; Excludes: "*.ogg,\configs,\shaders,{#Skip}"; Flags: recursesubdirs ignoreversion
-Source: "{#Build}\ixr_addons\15_stcop_assets\*"; DestDir: "{app}\ixr_addons\15_stcop_assets"; Excludes: "*.ogg,{#Skip}"; Flags: recursesubdirs ignoreversion
+Source: "{#Build}\gamedata\*"; DestDir: "{app}\gamedata"; Excludes: "*.ogg,\configs\axr_options.ltx,*faction_editor_config.ltx,*.gwnew,*.bak,*.orig,*.log,{#Skip}"; Flags: recursesubdirs ignoreversion
 Source: "{#Build}\gamedata\*.ogg"; DestDir: "{app}\gamedata"; Flags: recursesubdirs ignoreversion nocompression
-Source: "{#Build}\ixr_addons\15_stcop_assets\*.ogg"; DestDir: "{app}\ixr_addons\15_stcop_assets"; Flags: recursesubdirs ignoreversion nocompression skipifsourcedoesntexist
+
+; an older full version had its layers here; in the one-piece game they would lie over the new files. Layers of the player stay
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\ixr_addons\00_ixray_core"
+Type: filesandordirs; Name: "{app}\ixr_addons\05_gw_war"
+Type: filesandordirs; Name: "{app}\ixr_addons\06_war_core"
+Type: filesandordirs; Name: "{app}\ixr_addons\10_gw_ixray_compat"
+Type: filesandordirs; Name: "{app}\ixr_addons\12_ix_ui"
+Type: filesandordirs; Name: "{app}\ixr_addons\15_stcop_assets"
+Type: filesandordirs; Name: "{app}\ixr_addons\20_gw_stcop"
+Type: filesandordirs; Name: "{app}\ixr_addons\25_gw_sights"
+Type: filesandordirs; Name: "{app}\ixr_addons\30_gw_mods"
+Type: filesandordirs; Name: "{app}\ixr_addons\40_gw_ui"
+Type: filesandordirs; Name: "{app}\ixr_addons\45_gw_base_staff"
+Type: filesandordirs; Name: "{app}\ixr_addons\50_gw_anomalies"
+Type: filesandordirs; Name: "{app}\ixr_addons\51_gw_marsh_fog"
+Type: filesandordirs; Name: "{app}\ixr_addons\52_gw_puddles"
+Type: filesandordirs; Name: "{app}\ixr_addons\53_gw_ixrtr"
+Type: filesandordirs; Name: "{app}\ixr_addons\54_gw_vehicles"
+Type: filesandordirs; Name: "{app}\ixr_addons\55_gw_terrain"
+Type: filesandordirs; Name: "{app}\ixr_addons\56_gw_flora"
+Type: filesandordirs; Name: "{app}\ixr_addons\57_gw_skies"
+Type: filesandordirs; Name: "{app}\ixr_addons\58_gw_light"
+Type: filesandordirs; Name: "{app}\ixr_addons\60_gw_weather"
+Type: filesandordirs; Name: "{app}\ixr_addons\61_gw_packs"
+Type: filesandordirs; Name: "{app}\ixr_addons\62_gw_grass"
+Type: filesandordirs; Name: "{app}\ixr_addons\63_gw_torch"
+Type: filesandordirs; Name: "{app}\ixr_addons\64_gw_optics"
+Type: filesandordirs; Name: "{app}\ixr_addons\65_gw_guns"
+Type: filesandordirs; Name: "{app}\ixr_addons\66_gw_flora_mix"
+Type: filesandordirs; Name: "{app}\ixr_addons\67_gw_autumn"
+Type: filesandordirs; Name: "{app}\ixr_addons\68_gw_ak_look"
+Type: filesandordirs; Name: "{app}\ixr_addons\69_gw_grips"
+Type: filesandordirs; Name: "{app}\ixr_addons\70_gw_detail"
+Type: filesandordirs; Name: "{app}\ixr_addons\71_gw_leaders"
+Type: filesandordirs; Name: "{app}\ixr_addons\72_gw_gamma_guns"
+Type: filesandordirs; Name: "{app}\ixr_addons\73_gw_own_grips"
+Type: filesandordirs; Name: "{app}\ixr_addons\90_gw_update"
 
 [Dirs]
-Name: "{app}\gamedata\configs"
+Name: "{app}\ixr_addons"
 Name: "{app}\appdata_ix"
 
 [Icons]
-Name: "{autodesktop}\Global War IX"; Filename: "{app}\bin\xrEngine.exe"; WorkingDir: "{app}"; Tasks: desktop
-Name: "{autoprograms}\Global War IX"; Filename: "{app}\bin\xrEngine.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Global War IX"; Filename: "{app}\GlobalWarIX_Launcher.exe"; WorkingDir: "{app}"; Tasks: desktop
+Name: "{autoprograms}\Global War IX"; Filename: "{app}\GlobalWarIX_Launcher.exe"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\docs\README.txt"; Description: "{cm:Readme}"; Flags: postinstall shellexec skipifsilent unchecked
-Filename: "{app}\bin\xrEngine.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Global War IX}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\GlobalWarIX_Launcher.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Global War IX}"; Flags: postinstall nowait skipifsilent
 
 ; caches and logs; savedgames, screenshots and user.ltx stay
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\launcher"
+Type: files; Name: "{app}\GlobalWarIX_Launcher.exe*"
 Type: filesandordirs; Name: "{app}\appdata_ix\level_cache"
 Type: filesandordirs; Name: "{app}\appdata_ix\shaders_cache"
 Type: filesandordirs; Name: "{app}\appdata_ix\fix_texture_thm"

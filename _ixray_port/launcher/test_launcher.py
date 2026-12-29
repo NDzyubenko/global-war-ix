@@ -1,7 +1,7 @@
 """Tests of the launcher on made-up game folders with a server on this computer. usage: test_launcher.py <launcher.exe> [mono]"""
 import sys, os, subprocess, tempfile, threading, json, hashlib, shutil, http.server, zipfile, functools
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import make_update
+import make_update, gzip
 EXE = os.path.abspath(sys.argv[1]); RUN = sys.argv[2:]
 T = tempfile.mkdtemp(prefix='gwl')
 SRV = dict(dir='', cut=0, bad=False, log=[], missing=False)
@@ -11,12 +11,13 @@ class H(http.server.BaseHTTPRequestHandler):
         p = os.path.join(SRV['dir'], os.path.basename(s.path)); SRV['log'].append((os.path.basename(s.path), s.headers.get('Range')))
         if SRV['missing'] or not os.path.exists(p): s.send_error(404); return
         d = open(p, 'rb').read(); a = 0; r = s.headers.get('Range')
-        if p.endswith('.zip') and SRV['bad']: d = d[:-9] + b'x' * 9
-        if r: a = int(r[6:].split('-')[0])
+        if p.endswith(('.zip', '.pack')) and SRV['bad']: d = d[:-9] + b'x' * 9
+        if r:
+            a, z = r[6:].split('-'); a = int(a); d = d[:int(z) + 1] if z else d
         s.send_response(206 if r else 200); s.send_header('Content-Length', str(len(d) - a))
         if r: s.send_header('Content-Range', 'bytes %d-%d/%d' % (a, len(d) - 1, len(d)))
         s.end_headers()
-        if p.endswith('.zip') and SRV['cut']: SRV['cut'] -= 1; s.wfile.write(d[a:a + (len(d) - a) // 2]); s.wfile.flush(); s.connection.close(); return
+        if p.endswith(('.zip', '.pack')) and SRV['cut']: SRV['cut'] -= 1; s.wfile.write(d[a:a + (len(d) - a) // 2]); s.wfile.flush(); s.connection.close(); return
         s.wfile.write(d[a:])
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = 'http://127.0.0.1:%d' % srv.server_port
@@ -73,7 +74,7 @@ for one in (False, True):
     x = go(r, 'back'); check(n + 'back to the version before', x[0] == 0 and tree(r) == mid, x)
     check(n + 'no backup twice', go(r, 'back')[0] == 0 and tree(r) == mid)
 r, L = game('jump'); reset(dir=T + '/r2'); before = tree(r); x = go(r, 'update'); check('two versions at once', x[0] == 0 and want(r, L, both), x)
-put(L + 'meshes/big.ogf', b'broken'); x = go(r, 'verify'); check('sees a damaged file', x[0] == 1); x = go(r, 'update'); check('mends it', x[0] == 0 and want(r, L, both), x)
+put(L + 'meshes/big.ogf', b'broken'); x = go(r, 'verify'); check('sees a damaged file', x[0] == 1); x = go(r, 'check'); check('a quick check leaves the changed file alone', x[0] == 0, x); x = go(r, 'repair'); check('mends it', x[0] == 0 and want(r, L, both), x)
 go(r, 'back'); check('mending keeps the way back', tree(r) == before)
 r, L = game('cut'); reset(cut=2); x = go(r, 'update'); check('goes on after a cut', x[0] == 0 and want(r, L, f1) and any(b for _, b in SRV['log']), (x, SRV['log']))
 r, L = game('cut9'); reset(cut=99); before = tree(r); x = go(r, 'update'); check('net dead: game untouched', x[0] == 2 and tree(r) == before, x)
@@ -88,6 +89,42 @@ r = T + '/nobase'; put(r + '/bin/xrEngine.exe', b'x'); reset(); x = go(r, 'updat
 for p, root in (('../../bin/x.dll', 'layer'), ('bin/../../x', 'game'), ('appdata_ix/user.ltx', 'game'), ('C:/x', 'layer'), ('/etc/x', 'layer'), ('a\\..\\..\\b', 'layer'), ('scripts/a.script.', 'layer')):
     r, L = game('evil'); m = json.load(open(T + '/r1/update.json')); m['files'][0].update(root=root, path=p); os.makedirs(T + '/e', exist_ok=True); json.dump(m, open(T + '/e/update.json', 'w')); reset(dir=T + '/e')
     before = tree(r); x = go(r, 'update'); check('refuses the path ' + p, x[0] == 2 and x[1].startswith('bad_list') and tree(r) == before, x); shutil.rmtree(r)
+
+# the complete game: a clean copy, its list and parts, an update over it
+W = T + '/clean'; r, L = game('clean', True); shutil.rmtree(r + '/appdata_ix')
+put(L + 'textures/t.dds', bytes(2000000) + os.urandom(1000)); put(L + 'sounds/s.ogg', os.urandom(1500000)); put(L + 'sounds/twin.ogg', open(L + 'sounds/s.ogg', 'rb').read()); put(L + 'configs/empty.ltx', b'')
+put(L + 'configs/axr_options.ltx', b'default'); put(r + '/fsgame.ltx', b'fs')
+for i in range(300): put(L + 'many/%03d.ltx' % i, b'%d ' % i * (i + 1))
+here = os.path.dirname(os.path.abspath(__file__))
+subprocess.run([sys.executable, here + '/make_base.py', W, '1.2.4', T + '/base'], check=True, capture_output=True)
+quiet(0, '1.2.5', T + '/s2', T + '/n/n.json', T + '/w', '--base', T + '/base/base.json')
+for f in os.listdir(T + '/base'): shutil.copy(T + '/base/' + f, T + '/w/')
+good = tree(W); good.update({'gamedata/' + k[6:]: v for k, v in f2.items()})
+def fresh(name):
+    r = T + '/' + name; shutil.copytree(W, r); put(r + '/appdata_ix/user.ltx', b'my'); return r, r + '/gamedata/'
+def same(r): t = tree(r); return t.pop('appdata_ix/user.ltx') == b'my' and t == good
+r, L = fresh('w1'); reset(dir=T + '/w'); x = go(r, 'update'); check('complete game: the update goes in', x[0] == 0 and same(r), x)
+SRV['log'] = []; x = go(r, 'verify'); check('complete game: a full check finds nothing', x[0] == 0 and len(SRV['log']) == 1, (x, SRV['log']))
+shutil.rmtree(L + 'many'); os.remove(L + 'sounds/s.ogg'); os.remove(r + '/fsgame.ltx'); os.remove(L + 'scripts/a.script'); os.remove(L + 'configs/empty.ltx'); put(L + 'textures/t.dds', b'')
+SRV['log'] = []; x = go(r, 'update'); ranges = [b for a, b in SRV['log'] if a.endswith('.pack')]; check('brings back what is missing', x[0] == 0 and same(r), x)
+check('in a few requests, only the needed bytes', 0 < len(ranges) < 6 and all(ranges), ranges)
+d = bytearray(open(L + 'textures/t.dds', 'rb').read()); d[5000] ^= 1; put(L + 'textures/t.dds', bytes(d)); put(L + 'many/007.ltx', b'short'); put(L + 'configs/axr_options.ltx', b'my options'); put(L + 'configs/my_mod.ltx', b'mod')
+x = go(r, 'check'); check('quick check: changed files are left alone', x[0] == 0, x); x = go(r, 'verify'); check('full check sees one flipped bit', x[0] == 1, x)
+x = go(r, 'repair'); good2 = dict(good); good.update({'gamedata/configs/axr_options.ltx': b'my options', 'gamedata/configs/my_mod.ltx': b'mod'}); check('mends it, options and added mods stay', x[0] == 0 and same(r), x); good = good2
+r, L = fresh('w2'); reset(dir=T + '/w', cut=3); os.remove(L + 'sounds/s.ogg'); os.remove(L + 'textures/t.dds'); shutil.rmtree(L + 'many'); x = go(r, 'update'); check('mending goes on after cuts', x[0] == 0 and same(r), (x, SRV['log']))
+r, L = fresh('w3'); reset(dir=T + '/w', bad=True); shutil.rmtree(L + 'textures'); shutil.rmtree(L + 'sounds'); x = go(r, 'update'); t = tree(r); check('damaged part refused, nothing broken is put in', x[0] == 2 and all(t[k] in (good[k], tree(W).get(k)) for k in t if k in good), x)
+SRV['bad'] = False; x = go(r, 'update'); check('and later it is mended', x[0] == 0 and same(r), x)
+r = T + '/w4'; put(r + '/launcher/full.txt', b'1'); put(r + '/appdata_ix/user.ltx', b'my'); reset(dir=T + '/w'); x = go(r, 'update'); check('the whole game from nothing', x[0] == 0 and same(r), x)
+r = T + '/w5'; put(r + '/bin/xrEngine.exe', b'x'); put(r + '/gamedata/scripts/other.script', b'x'); before = tree(r); x = go(r, 'repair'); check('another game is not touched', x == (2, 'no_base') and tree(r) == before, x)
+for line in ('F\t../x\t%s\t1\t0\t0\t1\t0', 'F\tappdata_ix/user.ltx\t%s\t1\t0\t0\t1\t0', 'F\tbin/x\t%s\t1\t0\t99999999\t1\t0'):
+    r, L = fresh('w6'); os.makedirs(T + '/we', exist_ok=True); b = gzip.compress(gzip.open(T + '/w/base_1.2.4.txt.gz').read() + (line % ('0' * 64)).encode() + b'\n'); m = json.load(open(T + '/w/update.json'))
+    m['whole'].update(size=len(b), sha256=hashlib.sha256(b).hexdigest()); json.dump(m, open(T + '/we/update.json', 'w')); open(T + '/we/base_1.2.4.txt.gz', 'wb').write(b); before = tree(r); reset(dir=T + '/we'); x = go(r, 'update')
+    check('refuses the list with ' + line.split('\t')[1], x[0] == 2 and x[1].startswith('bad_list') and tree(r) == before, x); shutil.rmtree(r)
+# the launcher replaces itself
+r, L = fresh('self'); shutil.copy(EXE, r + '/GlobalWarIX_Launcher.exe'); put(T + '/s3/game/GlobalWarIX_Launcher.exe', open(EXE, 'rb').read() + b'new'); quiet(0, '1.2.6', T + '/s3', T + '/n/n.json', T + '/w3', T + '/w/update.json')
+for f in os.listdir(T + '/w'): f == 'update.json' or shutil.copy(T + '/w/' + f, T + '/w3/')
+reset(dir=T + '/w3'); keep, EXE = EXE, r + '/GlobalWarIX_Launcher.exe'; x = go(r, 'update'); y = go(r, 'check'); check('replaces itself and works after that', x[0] == 0 and y[0] == 0 and open(EXE, 'rb').read().endswith(b'new') and not os.path.exists(EXE + '.gwold'), (x, y)); EXE = keep
+
 if RUN:                                                    # the lock of a file is told only by Windows
     pass
 elif os.name == 'nt':

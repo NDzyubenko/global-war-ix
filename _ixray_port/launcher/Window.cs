@@ -14,7 +14,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Global War IX Launcher")]
 [assembly: AssemblyProduct("Global War IX")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace GlobalWarLauncher
 {
@@ -23,24 +23,31 @@ namespace GlobalWarLauncher
         public static bool Rus;
         static readonly Dictionary<string, string[]> T = new Dictionary<string, string[]> {
             { "play", new[] { "ИГРАТЬ", "PLAY" } },
+            { "fix", new[] { "ИСПРАВИТЬ", "REPAIR" } },
             { "update", new[] { "ОБНОВИТЬ", "UPDATE" } },
             { "cancel", new[] { "ОТМЕНА", "CANCEL" } },
             { "wait", new[] { "ПОДОЖДИ", "WAIT" } },
-            { "play_old", new[] { "Играть без обновления", "Play without updating" } },
-            { "check", new[] { "Проверить файлы", "Check files" } },
+            { "play_old", new[] { "Играть так", "Play anyway" } },
+            { "check", new[] { "Проверить всю игру", "Check the whole game" } },
             { "back", new[] { "Вернуть версию {0}", "Go back to {0}" } },
             { "folder", new[] { "Папка игры", "Game folder" } },
             { "news", new[] { "ЧТО НОВОГО", "WHAT'S NEW" } },
             { "no_news", new[] { "Здесь появится список изменений.", "The list of changes will appear here." } },
             { "looking", new[] { "Ищу обновления…", "Looking for updates…" } },
-            { "s_check", new[] { "Проверяю файлы", "Checking files" } },
-            { "s_download", new[] { "Качаю обновление: {0} из {1} МБ", "Downloading: {0} of {1} MB" } },
+            { "s_check", new[] { "Проверяю файлы: {0} из {1} ГБ", "Checking files: {0} of {1} GB" } },
+            { "s_download", new[] { "Качаю: {0} из {1} МБ", "Downloading: {0} of {1} MB" } },
             { "s_unpack", new[] { "Распаковываю", "Unpacking" } },
             { "s_install", new[] { "Устанавливаю, не закрывай окно", "Installing, do not close the window" } },
             { "s_restore", new[] { "Возвращаю прежние файлы", "Putting the old files back" } },
             { "latest", new[] { "Установлена последняя версия", "You have the latest version" } },
             { "found", new[] { "Есть обновление {0}, {1} МБ", "Update {0} is available, {1} MB" } },
             { "found_skipped", new[] { "Обновление {0} отложено: ты вернул прошлую версию", "Update {0} is on hold: you went back to the old version" } },
+            { "found_lost", new[] { "Не хватает файлов: {0}, скачать {1} МБ", "Missing files: {0}, {1} MB to download" } },
+            { "found_defects", new[] { "Не хватает файлов: {0}, изменены или повреждены: {1}. Скачать {2} МБ. Свои правки и моды в этих файлах пропадут", "Missing files: {0}, changed or damaged: {1}. {2} MB to download. Your own edits and mods in these files will be lost" } },
+            { "whole", new[] { "Вся игра проверена, все файлы на месте и целы", "The whole game is checked, every file is in place and intact" } },
+            { "whole_part", new[] { "Файлы обновлений целы. Всю игру лаунчер проверяет только в полной версии", "The files of the updates are intact. The whole game is checked only in the full version" } },
+            { "mended", new[] { "Готово, все файлы на месте", "Done, every file is in place" } },
+            { "check_stopped", new[] { "Проверка остановлена", "The check was stopped" } },
             { "found_broken", new[] { "Часть файлов обновления изменена или повреждена, скачать заново: {0} МБ", "Some files of the update are changed or damaged, download again: {0} MB" } },
             { "updated", new[] { "Готово, установлена версия {0}", "Done, version {0} is installed" } },
             { "rolled", new[] { "Готово, вернулась версия {0}", "Done, version {0} is back" } },
@@ -53,7 +60,7 @@ namespace GlobalWarLauncher
             { "bad_list", new[] { "В списке обновлений ошибка, игра не тронута", "The update list has a mistake, the game was not touched" } },
             { "bad_backup", new[] { "Запасные файлы повреждены, вернуть прошлую версию нельзя", "The saved files are damaged, cannot go back" } },
             { "old_launcher", new[] { "Нужен новый лаунчер. Нажми сюда, чтобы открыть страницу", "A new launcher is needed. Click here to open the page" } },
-            { "new_launcher", new[] { "Вышел новый лаунчер", "New launcher available" } },
+            { "restarts", new[] { "Лаунчер обновился и сейчас откроется заново", "The launcher was updated and will open again now" } },
             { "no_game", new[] { "Здесь нет игры. Положи лаунчер в папку игры, где лежит папка bin", "The game is not here. Put the launcher into the game folder, next to the bin folder" } },
             { "no_base", new[] { "Для обновлений сначала поставь патч 1.2", "Install patch 1.2 first to get updates" } },
             { "game_runs", new[] { "Сначала закрой игру", "Close the game first" } },
@@ -151,25 +158,37 @@ namespace GlobalWarLauncher
 
         void Start(bool deep, bool first)
         {
-            if (!core.HasGame) { Say("no_game", true); Invalidate(); return; }
+            if (!core.HasGame && !core.OnePiece) { Say("no_game", true); Invalidate(); return; }
             bool undone = false;
             Say("looking", false);
-            Work(false, delegate { if (first) undone = core.FixBroken(); core.Check(deep); }, delegate
+            Work(deep, delegate { if (first) undone = core.FixBroken(); core.Check(deep); }, delegate
             {
+                string mb = Mb(core.AllSize);
                 if (!core.HasBase) Say("no_base", true);
-                else if (undone) Say("unbroken", false);
-                else if (core.UpToDate) Say("latest", false);
-                else if (core.IsRepair) Say("found_broken", true, Mb(core.DownloadSize));
-                else if (core.Settings.skipped == core.Remote.version) Say("found_skipped", false, core.Remote.version);
-                else Say("found", false, core.Remote.version, Mb(core.DownloadSize));
+                else if (core.UpToDate) Say(undone ? "unbroken" : !deep ? "latest" : core.Remote.whole != null && core.OnePiece ? "whole" : "whole_part", false);
+                else if (deep && !core.IsNew) Say("found_defects", true, core.Missing, core.Damaged, mb);
+                else if (Held) Say("found_skipped", false, core.Remote.version);
+                else if (core.IsNew) Say("found", false, core.Remote.version, mb);
+                else Say("found_lost", true, core.Missing, mb);
+                // at the opening a new version and missing files are fetched without a question; what the player went back from is not
+                if (first && CanUpdate && !Held) Update_();
             });
         }
         static string Mb(long n) { return n < 1000000 ? (n / 1e6).ToString("0.0") : (n / 1e6).ToString("0"); }
 
-        bool CanUpdate { get { return core.HasGame && core.HasBase && core.Remote != null && core.Remote.version != null && !core.UpToDate; } }
-        bool Held { get { return CanUpdate && !core.IsRepair && core.Settings.skipped == core.Remote.version; } }
+        bool CanUpdate { get { return core.HasBase && core.Remote != null && core.Remote.version != null && !core.UpToDate; } }
+        bool Held { get { return CanUpdate && core.IsNew && core.Settings.skipped == core.Remote.version; } }
 
-        void Update_() { Work(true, core.Update, delegate { Say("updated", false, core.State.version); }); }
+        void Update_() { bool fresh = core.IsNew; Work(true, core.Fix, delegate
+        {
+            if (fresh) Say("updated", false, core.State.version); else Say("mended", false);
+            if (!core.SelfChanged) return;
+            Say("restarts", false);
+            string me = Assembly.GetExecutingAssembly().Location;
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1500 };
+            t.Tick += delegate { t.Stop(); Program.Again = me; Close(); };
+            t.Start();
+        }); }
         void Play()
         {
             if (busy || !core.HasGame) return;
@@ -241,28 +260,28 @@ namespace GlobalWarLauncher
             {
                 long a = Interlocked.Read(ref now), b = Interlocked.Read(ref all);
                 part = b > 0 ? Math.Min(1f, a / (float)b) : 0;
-                text = step == "download" ? Words.Get("s_download", (a / 1e6).ToString("0.0"), (b / 1e6).ToString("0.0")) : Words.Get("s_" + step);
+                text = step == "check" ? (b < 1000000000 ? Words.Get("looking") : Words.Get("s_check", (a / 1e9).ToString("0.0"), (b / 1e9).ToString("0.0"))) : step == "download" ? Words.Get("s_download", (a / 1e6).ToString("0.0"), (b / 1e6).ToString("0.0")) : Words.Get("s_" + step);
             }
             else text = Words.Get(key, args);
             string v = core.State.version;
             using (Font f = F(13, false)) using (Brush b = new SolidBrush(Dim)) g.DrawString(v == null ? "" : Words.Get("version", v), f, b, 40, 404);
-            using (Font f = F(16, false)) using (Brush b = new SolidBrush(bad && !busy ? Bad : Pale)) g.DrawString(text, f, b, new RectangleF(39, 424, 560, 48));
+            using (Font f = F(16, false)) using (Brush b = new SolidBrush(bad && !busy ? Bad : Pale)) g.DrawString(text, f, b, new RectangleF(39, 424, 580, 50));
             if (key == "old_launcher" && !busy) zones.Add(new Zone { Name = "page", Box = new RectangleF(39, 424, 560, 40), Do = OpenPage });
-            else if (!busy && core.Remote != null && core.Remote.launcher != null && core.Remote.launcher.version != Core.Version) Word(g, "page", Words.Get("new_launcher"), 640, 404, 13, Amber, OpenPage);
+            
             using (Brush b = new SolidBrush(Color.FromArgb(90, 255, 255, 255))) g.FillRectangle(b, 42, 476, 560, 3);
             if (part >= 0) using (Brush b = new SolidBrush(Amber)) g.FillRectangle(b, 42, 476, 560 * part, 3);
 
             float x = 42;
-            bool free = !busy && core.HasGame;
-            if (CanUpdate) { Button(g, "alt", Held ? Words.Get("update").Substring(0, 1) + Words.Get("update").Substring(1).ToLower() : Words.Get("play_old"), new RectangleF(x, 498, 190, 32), free, false, Held ? (Action)Update_ : Play); x += 200; }
-            Button(g, "check", Words.Get("check"), new RectangleF(x, 498, 140, 32), free, false, delegate { Start(true, false); }); x += 150;
+            bool free = !busy && core.HasGame, able = !busy && (core.HasGame || core.OnePiece);
+            if (CanUpdate) { Button(g, "alt", Held ? Words.Get("update").Substring(0, 1) + Words.Get("update").Substring(1).ToLower() : Words.Get("play_old"), new RectangleF(x, 498, 120, 32), free, false, Held ? (Action)Update_ : Play); x += 130; }
+            Button(g, "check", Words.Get("check"), new RectangleF(x, 498, 180, 32), able, false, delegate { Start(true, false); }); x += 190;
             string back_ = core.BackVersion;
             if (back_ != null) { Button(g, "back", Words.Get("back", back_), new RectangleF(x, 498, 180, 32), free, false, Back); x += 190; }
             if (x < 500) Button(g, "folder", Words.Get("folder"), new RectangleF(x, 498, 110, 32), true, false, delegate { Open(core.Root); });
 
             bool stop = busy && canCancel && step != "install" && step != "restore";
-            string main = stop ? "cancel" : busy ? "wait" : CanUpdate && !Held ? "update" : "play";
-            Button(g, "main", Words.Get(main), new RectangleF(W - 292, 462, 250, 68), stop || free, true, Main_);
+            string main = stop ? "cancel" : busy ? "wait" : CanUpdate && !Held ? (core.IsNew ? "update" : "fix") : "play";
+            Button(g, "main", Words.Get(main), new RectangleF(W - 292, 462, 250, 68), stop || (CanUpdate && !Held ? able : free), true, Main_);
             using (Pen p = new Pen(Color.FromArgb(120, Amber))) g.DrawRectangle(p, 0.5f, 0.5f, W - 1, H - 1);
         }
 
@@ -333,6 +352,7 @@ namespace GlobalWarLauncher
 
     static class Program
     {
+        public static string Again;                              // the launcher replaced itself: open the new one
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
         [STAThread]
@@ -359,10 +379,11 @@ namespace GlobalWarLauncher
                 Application.EnableVisualStyles();
                 Application.Run(new Window(core));
             }
+            if (Again != null) Process.Start(new ProcessStartInfo(Again) { UseShellExecute = false, WorkingDirectory = root });
             return 0;
         }
 
-        /// /do:check, verify, update, back - for tests. 0 = done, 1 = there is an update, 2 = a problem (its name is in the log)
+        /// /do:check, verify (full), update, repair (full), back - for tests. 0 = done, 1 = there is an update, 2 = a problem (its name is in the log)
         static int Silent(Core core, string todo)
         {
             try
@@ -370,9 +391,9 @@ namespace GlobalWarLauncher
                 bool undone = core.FixBroken();
                 if (undone) core.Log("undone");
                 if (todo == "back") { core.RollBack(); return 0; }
-                core.Check(todo == "verify");
+                core.Check(todo == "verify" || todo == "repair");
                 if (!core.HasBase) throw new Problem("no_base");
-                if (todo == "update" && !core.UpToDate) core.Update();
+                if ((todo == "update" || todo == "repair") && !core.UpToDate) core.Fix();
                 return core.UpToDate ? 0 : 1;
             }
             catch (Exception e) { core.Log("PROBLEM " + (e is Problem ? e.Message : e.ToString())); Console.WriteLine(e is Problem ? e.Message : e.GetType().Name + " " + e.Message); return 2; }
