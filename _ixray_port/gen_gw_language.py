@@ -164,23 +164,30 @@ for name in ("faction_editor_config.ltx", "faction_editor_default_config.ltx"):
 print(stat, "phrases:", len(hard)); print("without English:", len(left), *left[:40], sep="\n  ")
 
 # two buttons in the corner of the main menu (their code is in ui_main_menu and gw_language)
+# the language in use cannot be pressed and wears the amber (hovered) look, the other one the plain look
 BUTTON = """
-	<%s x="%s" y="%s" width="62" height="18">
-		<text font="letterica16" align="c" vert_align="c" complex_mode="0">%s</text>
+	<%s x="%s" y="%s" width="87" height="30" stretch="1">
+		<texture_e>ui_inGame2_button_e</texture_e>
+		<texture_t>ui_inGame2_button_t</texture_t>
+		<texture_h>ui_inGame2_button_h</texture_h>
+		<texture_d>ui_inGame2_button_h</texture_d>
+		<text font="letterica18" align="c" vert_align="c" complex_mode="0">%s</text>
 		<text_color>
-			<e r="170" g="178" b="172" a="170"/>
-			<t r="190" g="240" b="196" a="255"/>
-			<h r="190" g="240" b="196" a="255"/>
-			<d r="236" g="240" b="236" a="255"/>
+			<e r="200" g="206" b="202" a="255"/>
+			<t r="150" g="156" b="152" a="255"/>
+			<h r="255" g="240" b="205" a="255"/>
+			<d r="255" g="225" b="160" a="255"/>
 		</text_color>
 	</%s>
 """
+# under the menu: x of the left one, y (4:3 has no panel, its list is at 691..871)
+PLACE = {"ui_mm_main.xml": (692, 672), "ui_mm_main_16.xml": (743.5, 522)}
 os.makedirs(os.path.join(out, "configs/ui"), exist_ok=True)
 os.makedirs(os.path.join(out, "scripts"), exist_ok=True)
-for name in ("ui_mm_main.xml", "ui_mm_main_16.xml"):
+for name, (left, top) in PLACE.items():
     s, enc = read(os.path.join(game, "configs/ui", name))
     s = re.sub(r"\s*<(russian_lang|english_lang)\b.*?</\1>", "", s, flags=re.S)
-    add = "".join(BUTTON % (t, x, 737, c, t) for t, x, c in (("russian_lang", 872, "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"), ("english_lang", 938, "English")))
+    add = "".join(BUTTON % (t, x, top, c, t) for t, x, c in (("russian_lang", left, "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"), ("english_lang", round(left + 92.2, 1), "English")))
     at = s.rindex("</w>")
     s = s[:at] + (add.replace("\n", "\r\n") if "\r\n" in s else add) + s[at:]
     open(os.path.join(out, "configs/ui", name), "wb").write(s.encode(enc))

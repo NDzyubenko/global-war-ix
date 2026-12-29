@@ -19,7 +19,7 @@ function fresh(name, window)
 end
 
 -------------------------------------------------------------------------------
--- two buttons in the corner of the main menu; the language in use cannot be pressed and is the bright one
+-- two buttons under the main menu; the language in use cannot be pressed and is the amber one
 -------------------------------------------------------------------------------
 function menu_buttons(menu)
 	local now = current()
