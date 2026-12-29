@@ -8,11 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 OLD, NEW, UPDATE, OUT = sys.argv[1:5]
 WRITE = '--write' in sys.argv
-RELEASE = 1798131600 # 2026-12-24 17:00 UTC, the start of building the installer
+RELEASE = 1798138200 # 2026-12-24 18:50 UTC, just before the installer was packed (its first .bin is of 18:55); STCoP files of 18:02-18:06 are in it
+# overwritten after the install with a file of an older date: found by the NTFS change time over all layers of the release
+OVERWRITTEN = {('06_war_core', 'scripts/sim_factions.script')}
 LAYER = '90_gw_update'
 VERSION = '1.1'
 # the game writes these itself: options and editor files of the player
-PLAYER = re.compile(r'^configs/(axr_options\.ltx|.*faction_editor.*|warfare_presets/.*|.*localization\.ltx)$', re.I)
+PLAYER = re.compile(r'^configs/(axr_options\.ltx|alife\.ltx|.*faction_editor.*|warfare_presets/.*|.*localization\.ltx)$', re.I)
 HERE = os.path.dirname(os.path.abspath(__file__))
 long = (lambda p: '\\\\?\\' + os.path.abspath(p)) if os.name == 'nt' else os.path.abspath
 
@@ -26,14 +28,28 @@ while at + 12 <= len(data):
     parts.append(data[at + 12:at + 12 + size])
     at += 12 + size
 raw = b''.join(parts)
-root = OLD.replace('/', '\\')
 names = set()
-for text in (raw.decode('utf-16-le', 'ignore'), raw[1:].decode('utf-16-le', 'ignore'), raw.decode('latin-1')):
-    for m in re.finditer(r'[A-Za-z]:\\[^\x00-\x1f"<>|?*]+', text):
-        p = m[0]
-        i = p.lower().find('\\global war ix\\')
-        if i >= 0:
-            names.add(p[i + 15:].replace('\\', '/').lower().rstrip('/'))
+# records: type u16, flags u32, size u32, data; 0x82 is an installed file. A string in the data: 0xFE, minus its size in bytes, UTF-16
+at = records = 0
+while at + 10 <= len(raw):
+    kind, _, size = struct.unpack_from('<HII', raw, at)
+    body = raw[at + 10:at + 10 + size]
+    if len(body) != size:
+        sys.exit('unins000.dat: a record is cut at %d' % at)
+    at += 10 + size
+    records += 1
+    if kind != 0x82 or body[:1] != b'\xfe':
+        continue
+    length = -struct.unpack_from('<i', body, 1)[0]
+    if length <= 0 or 5 + length > size:
+        sys.exit('unins000.dat: a bad name before %d' % at)
+    p = body[5:5 + length].decode('utf-16-le')
+    i = p.lower().find('\\global war ix\\')
+    if i >= 0:
+        names.add(p[i + 15:].replace('\\', '/').lower().rstrip('/'))
+if at != len(raw):
+    sys.exit('unins000.dat: %d bytes left over' % (len(raw) - at))
+print('records of the log: %d' % records)
 released = {n for n in names if n.startswith(('gamedata/', 'ixr_addons/'))}
 print('names of the release: %d' % len(released))
 if len(released) < 50000:
@@ -71,7 +87,7 @@ for rel, layer in table.items():
         src = os.path.join(OLD, *(['gamedata'] if layer == 'gamedata' else ['ixr_addons', layer]), *spell[rel].split('/'))
     new_layer = layer != 'gamedata' and int(layer[:2]) >= 45
     if not new_layer:
-        changed = fresh or os.path.getmtime(long(src)) > RELEASE
+        changed = fresh or (layer, rel) in OVERWRITTEN or os.path.getmtime(long(src)) > RELEASE
         same_place = effective.get(rel) == layer.lower()
         if not changed and same_place:
             continue
