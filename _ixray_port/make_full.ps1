@@ -1,48 +1,41 @@
-# Builds the installer of the complete game: release\GlobalWarIX_Full_<ver>.exe + .bin parts.
-# The big folders (gamedata, STCoP) are read straight from the clean build; everything small goes through release\stage_full.
+# The complete one-piece game for players: the installer release\GlobalWarIX_Full_<ver>.exe + .bin, and the list and parts for the launcher's repair.
+# Both are made from the same two folders: the game (gamedata is read straight from it) and a small stage with everything else.
+#   -Step stage     only the stage: bin, docs, the launcher, default options
+#   -Step base      make_base.py: the list and the parts
+#   -Step installer Inno Setup, takes long
 param(
-    [string]$Build   = "D:\Games\Global War IX Clean",
-    [string]$Version = "1.0",
-    [string]$Level   = "max",
-    [string]$Out     = ""
+    [Parameter(Mandatory)][string]$Game,                    # made by make_one_game.py
+    [Parameter(Mandatory)][string]$Launcher,                # GlobalWarIX_Launcher.exe
+    [Parameter(Mandatory)][string]$Options,                 # default axr_options.ltx, not the one somebody played with
+    [Parameter(Mandatory)][string]$Out,
+    [Parameter(Mandatory)][string]$Version,
+    [string]$Level = "max",
+    [ValidateSet("stage", "base", "installer")][string[]]$Step = @("stage", "base", "installer")
 )
 $ErrorActionPreference = "Stop"
-$Port  = $PSScriptRoot
-$Rel   = Join-Path $Port "release"
-if (-not $Out) { $Out = $Rel }
-$Stage = Join-Path $Rel "stage_full"
-$Sym   = Join-Path $Rel "symbols_$Version"
-if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
-New-Item -ItemType Directory -Force "$Stage\bin", "$Stage\docs", $Sym | Out-Null
-
-Get-ChildItem (Join-Path $Build "bin") -File | ForEach-Object {
-    if ($_.Extension -eq ".pdb") { Copy-Item $_.FullName $Sym -Force; return }
-    if ($_.Name -like "xrCompress*") { return }
-    Copy-Item $_.FullName "$Stage\bin" -Force
-}
-# the VC++ runtime next to the game: no separate download for the player
-$crt = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
-if (-not $crt) { throw "VC++ runtime not found" }
-Copy-Item "$($crt.FullName)\*.dll" "$Stage\bin" -Force
-Copy-Item (Join-Path (Split-Path $crt.FullName) "Microsoft.VC143.OpenMP\vcomp140.dll") "$Stage\bin" -Force
-
-& robocopy (Join-Path $Build "ixr_addons") "$Stage\ixr_addons" /E /XD (Join-Path $Build "ixr_addons\15_stcop_assets") /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
-$global:LASTEXITCODE = 0
-if (Get-ChildItem "$Stage\ixr_addons" -Recurse -Filter "gw_film*") { throw "a filming script is in the build" }
-
-# players get GW's default options, not mine; the broken "difficulty" line of the original goes away (the game has its own default)
-$cp = [Text.Encoding]::GetEncoding(1251)
-$opt = [IO.File]::ReadAllLines((Join-Path (Split-Path $Port) "gamedata\configs\axr_options.ltx"), $cp) | Where-Object { $_ -notmatch '^\s*difficulty\s*=' }
-[IO.File]::WriteAllLines("$Stage\ixr_addons\05_gw_war\configs\axr_options.ltx", [string[]]$opt, $cp)
-foreach ($f in "fsgame.ltx", ".xrignore", "engine_external.ltx") { Copy-Item (Join-Path $Build $f) $Stage -Force }
-Copy-Item "D:\Games\ixray-1.6-stcop\LICENSE.md" "$Stage\docs\IX-Ray_LICENSE.md" -Force
-Copy-Item "$Port\release_files\README_full.txt" "$Stage\docs\README.txt" -Force
-Set-Content "$Stage\docs\full_version.txt" $Version -Encoding ascii
-
-$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $iscc) { throw "Inno Setup 6 not found" }
-New-Item -ItemType Directory -Force $Out | Out-Null
+$Stage = Join-Path $Out "stage"
 (Get-Process -Id $PID).PriorityClass = "BelowNormal"
-& $iscc "/DAppVersion=$Version" "/DStage=$Stage" "/DBuild=$Build" "/DLevel=$Level" "/O$Out" "$Port\release_files\GlobalWarIX_Full.iss"
-if ($LASTEXITCODE) { throw "ISCC failed" }
+
+if ($Step -contains "stage") {
+    if (Test-Path $Stage) { throw "$Stage is there already" }
+    New-Item -ItemType Directory -Force "$Stage\bin", "$Stage\docs", "$Stage\launcher", "$Stage\gamedata\configs" | Out-Null
+    Get-ChildItem "$Game\bin" -File | Where-Object { $_.Extension -notin ".pdb", ".log", ".mdmp", ".bak", ".orig" -and $_.Name -notlike "xrCompress*" } | Copy-Item -Destination "$Stage\bin"
+    foreach ($f in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll", "xrEngine.exe", "xrGame.dll") { if (-not (Test-Path "$Stage\bin\$f")) { throw "bin has no $f" } }
+    Copy-Item "$Game\docs\*" "$Stage\docs" -Recurse -Exclude "files_from.json"
+    foreach ($f in "fsgame.ltx", ".xrignore", "engine_external.ltx") { Copy-Item "$Game\$f" $Stage }
+    Copy-Item $Options "$Stage\gamedata\configs\axr_options.ltx"
+    Copy-Item $Launcher "$Stage\GlobalWarIX_Launcher.exe"
+    Set-Content "$Stage\docs\full_version.txt" $Version -Encoding ascii
+    Set-Content "$Stage\launcher\full.txt" $Version -Encoding ascii     # tells the launcher that this is the complete game, even when half of it is lost
+}
+if ($Step -contains "base") {
+    & python "$PSScriptRoot\launcher\make_base.py" $Game $Version "$Out\base" --add $Stage
+    if ($LASTEXITCODE) { throw "make_base failed" }
+}
+if ($Step -contains "installer") {
+    $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $iscc) { throw "Inno Setup 6 not found" }
+    New-Item -ItemType Directory -Force "$Out\release" | Out-Null
+    & $iscc "/DAppVersion=$Version" "/DStage=$Stage" "/DBuild=$Game" "/DLevel=$Level" "/O$Out\release" "$PSScriptRoot\release_files\GlobalWarIX_Full.iss"
+    if ($LASTEXITCODE) { throw "ISCC failed" }
+}

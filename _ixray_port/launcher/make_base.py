@@ -12,8 +12,10 @@ PART = 1900 * 10**6                                         # GitHub: a file mus
 TOP = ('bin/', 'docs/', 'gamedata/')
 ALONE = ('fsgame.ltx', 'engine_external.ltx', '.xrignore')                    # the launcher itself comes with the updates
 # files that the player or the game changes: brought back when lost, never "mended"
-SOFT = re.compile(r'^(fsgame\.ltx|engine_external\.ltx|\.xrignore|gamedata/configs/(axr_options|alife)\.ltx|gamedata/configs/.*faction_editor[^/]*)$')
-SKIP = re.compile(r'(\.pdb|\.gwnew|\.gwold|\.bak|\.orig|\.log|\.mdmp|/thumbs\.db|/desktop\.ini)$|^docs/files_from\.json$|^gamedata/configs/.*faction_editor_config\.ltx$|^bin/.*\.ini$')
+SOFT = re.compile(r'^(fsgame\.ltx|engine_external\.ltx|\.xrignore|bin/alsoft\.ini|gamedata/configs/('
+                  r'axr_options\.ltx|alife\.ltx|localization\.ltx|faction_editor_(?!default_config\.ltx)[^/]*\.ltx|warfare_presets/.*|'
+                  r'misc/simulations/default_custom\.ltx|misc/simulation_objects_props_custom\.ltx|creatures/game_relations_custom\.ltx|misc/(armament|squad_descr)/custom/.*))$')
+SKIP = re.compile(r'(\.pdb|\.gwnew|\.gwold|\.bak|\.orig|\.log|\.mdmp|\.py|/thumbs\.db|/desktop\.ini|/build\.prj|/level_stat\.tga|\.write\.ltx)$|^docs/files_from\.json$')
 PACKED = ('.ogg', '.ogm', '.jpg', '.png', '.zip')
 long = (lambda p: '\\\\?\\' + os.path.abspath(p)) if os.name == 'nt' else os.path.abspath
 
