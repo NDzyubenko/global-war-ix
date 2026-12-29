@@ -1,0 +1,42 @@
+"""An update for the launcher: update.json + gw_update_<version>.zip, both go into one GitHub release with the tag v<version>.
+
+usage: make_update.py <version> <folder> <news.json> <out> [previous update.json]
+folder: layer/... = files of ixr_addons/90_gw_update (gamedata of the one-piece game), game/bin/..., game/docs/...
+news.json: {"rus": [...], "eng": [...]}. A file that did not change since the previous list keeps its old archive."""
+import sys, os, json, hashlib, zipfile, datetime
+HOME = 'https://github.com/NDzyubenko/global-war-ix/releases/download/'
+sha = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest()
+def main(version, folder, news, out, prev=None):
+    old = json.load(open(prev, encoding='utf-8')) if prev else dict(files=[], packs={}, news=[], remove=[])
+    files = {(f['root'], f['path']): f for f in old['files']}
+    new = []
+    for d, _, fs in os.walk(folder):
+        for n in sorted(fs):
+            p = os.path.join(d, n)
+            root, path = os.path.relpath(p, folder).replace(os.sep, '/').split('/', 1)
+            assert root == 'layer' or root == 'game' and path.startswith(('bin/', 'docs/')), p
+            assert path.isascii(), p
+            h = sha(p)
+            if files.get((root, path), {}).get('sha256') == h: continue
+            files[root, path] = dict(root=root, path=path, sha256=h, size=os.path.getsize(p), pack=version)
+            new.append((p, root + '/' + path))
+    assert new, 'nothing new'
+    low = [(r + '/' + p).lower() for r, p in files]
+    assert len(set(low)) == len(low), 'the same name in another case'
+    os.makedirs(out, exist_ok=True)
+    name = 'gw_update_%s.zip' % version
+    z = os.path.join(out, name)
+    with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as a:
+        for p, n in sorted(new, key=lambda x: x[1]): a.write(p, n)
+    assert os.path.getsize(z) < 2 << 30, 'GitHub takes files under 2 GiB'
+    packs = dict(old['packs'])
+    packs[version] = dict(url='%sv%s/%s' % (HOME, version, name), sha256=sha(z), size=os.path.getsize(z))
+    used = {f['pack'] for f in files.values()}
+    n = json.load(open(news, encoding='utf-8'))
+    assert len(n['rus']) == len(n['eng'])
+    m = dict(format=1, version=version, needs='1.2', packs={k: v for k, v in packs.items() if k in used},
+             files=sorted(files.values(), key=lambda f: (f['root'], f['path'])), remove=[r for r in old['remove'] if (r['root'], r['path']) not in files],
+             news=[dict(version=version, date=datetime.date.today().isoformat(), rus=n['rus'], eng=n['eng'])] + old['news'], launcher=dict(version='1.0', url=HOME.replace('download/', '')))
+    json.dump(m, open(os.path.join(out, 'update.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    print(version, len(new), 'new files of', len(files), '%.1f MB' % (os.path.getsize(z) / 1e6))
+if __name__ == '__main__': main(*sys.argv[1:])
