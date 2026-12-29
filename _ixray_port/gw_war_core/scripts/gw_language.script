@@ -1,9 +1,11 @@
 -- The language chosen by the player: the engine's console command "language rus" / "language eng", saved in user.ltx.
 -- localization.ltx keeps only the language of the very first start, so nothing else should be read for it.
 
+-- It is asked through a string that says its own language: game.current_language() of engines up to 213effe6c gives
+-- the address of a string that is already gone, so there it is garbage and never "eng".
+
 function current()
-	local l = game.current_language and game.current_language()
-	return l == "eng" and "eng" or "rus"
+	return game.translate_string("gw_language_code") == "eng" and "eng" or "rus"
 end
 
 -- A window that is kept between openings has its captions in the language it was made in.

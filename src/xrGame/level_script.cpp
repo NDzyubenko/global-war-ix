@@ -1184,7 +1184,9 @@ void register_string_token(const char* key, const char* value)
 
 const char* current_language()
 {
-	return g_pStringTable->LangName().c_str();
+	static xr_string name; // LangName() gives a copy, its text must outlive the call
+	name = g_pStringTable->LangName();
+	return name.c_str();
 }
 
 bool has_active_tutotial()

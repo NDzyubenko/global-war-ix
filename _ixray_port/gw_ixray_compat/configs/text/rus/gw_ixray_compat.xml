@@ -654,4 +654,10 @@
 	<string id="pda_encyclopedia_message_checkbox">
 		<text>Сообщения</text>
 	</string>
+	<string id="gw_language_code">
+		<text>rus</text>
+	</string>
+	<string id="enc_equipment_devic_binocul1">
+		<text>Стандартный армейский бинокль: позволяет подробно рассмотреть местность и постройки с большого расстояния. Корпус очень прочный.</text>
+	</string>
 </string_table>

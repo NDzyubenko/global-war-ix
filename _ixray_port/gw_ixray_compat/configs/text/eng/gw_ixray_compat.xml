@@ -561,4 +561,10 @@
 	<string id="pda_encyclopedia_message_checkbox">
 		<text>Messages</text>
 	</string>
+	<string id="gw_language_code">
+		<text>eng</text>
+	</string>
+	<string id="enc_equipment_devic_binocul1">
+		<text>Standard Ukrainian army binoculars for looking over terrain and buildings from a great distance. Very sturdy.</text>
+	</string>
 </string_table>
