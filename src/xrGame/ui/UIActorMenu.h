@@ -29,6 +29,7 @@ class CUIGamepadLegend;
 class CUIXml;
 class CUIXmlInit;
 class CGameFont;
+class CWeapon;
 class CUIGwWeaponCard;
 
 class CUIActorMenu final : 
@@ -201,6 +202,7 @@ protected:
 public:
 								CUIActorMenu						(const char* layout = "actor_menu.xml");
 	void						GwDetach							(const char* section, CInventoryItem* gun);
+	CWeapon*					GwGun								(u16 slot);
 	virtual						~CUIActorMenu						();
 
 	virtual CInventoryOwner*	GetInventoryOwner					() { return m_pActorInvOwner; }

@@ -68,10 +68,11 @@ static void GwFitIcon(CUIStatic* icon, const shared_str& section, const Fvector2
 	icon->SetWndPos(Fvector2().set((box.x - size.x) * 0.5f, (box.y - size.y) * 0.5f));
 }
 
-void CUIGwModCell::Init(CUIXml& xml, CUIActorMenu* menu, UIHint* hint, int cell)
+void CUIGwModCell::Init(CUIXml& xml, CUIActorMenu* menu, UIHint* hint, int cell, u16 slot)
 {
 	string64 path;
 	m_menu = menu;
+	m_slot = slot;
 	m_cell = cell;
 	CUIXmlInit::InitWindow(xml, GW_CELLS[cell], 0, this);
 	set_hint_wnd(hint);
@@ -89,7 +90,6 @@ void CUIGwModCell::Init(CUIXml& xml, CUIActorMenu* menu, UIHint* hint, int cell)
 
 void CUIGwModCell::Set(CWeapon* weapon)
 {
-	m_weapon = weapon;
 	m_part = nullptr;
 	const bool exists = weapon && GwPart(weapon, m_cell, m_part);
 	if (exists != IsShown())
@@ -131,10 +131,13 @@ void CUIGwModCell::Highlight(bool on)
 
 bool CUIGwModCell::Detach()
 {
-	if (!m_weapon || !m_part.size() || !m_weapon->CanDetach(m_part.c_str()))
+	// the gun is asked for anew: loading a save makes another object with the same id, and the menu lives through it
+	CWeapon* gun = m_menu->GwGun(m_slot);
+	shared_str part;
+	if (!gun || !GwPart(gun, m_cell, part) || !part.size() || part != m_part || !gun->CanDetach(part.c_str()))
 		return false;
 	disable_hint();
-	m_menu->GwDetach(m_part.c_str(), m_weapon);
+	m_menu->GwDetach(part.c_str(), gun);
 	return true;
 }
 
@@ -163,7 +166,7 @@ void CUIGwWeaponCard::Init(CUIXml& xml, CUIActorMenu* menu, UIHint* hint)
 		m_cells[i] = new CUIGwModCell();
 		m_cells[i]->SetAutoDelete(true);
 		AttachChild(m_cells[i]);
-		m_cells[i]->Init(xml, menu, hint, i);
+		m_cells[i]->Init(xml, menu, hint, i, m_slot);
 	}
 }
 
@@ -271,6 +274,12 @@ void CUIActorMenu::GwUpdateCards()
 	PIItem dragged = CUIDragDropListEx::m_drag_item ? CurrentIItem() : nullptr;
 	for (CUIGwWeaponCard* card : m_gw_cards)
 		card->Refresh(m_pActorInvOwner->inventory().ItemFromSlot(card->Slot()), dragged);
+}
+
+CWeapon* CUIActorMenu::GwGun(u16 slot)
+{
+	PIItem item = m_pActorInvOwner ? m_pActorInvOwner->inventory().ItemFromSlot(slot) : nullptr;
+	return item ? item->cast_weapon() : nullptr;
 }
 
 // a part dropped anywhere on a weapon's card goes on that weapon

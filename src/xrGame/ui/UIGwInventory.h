@@ -18,7 +18,7 @@ class CUIGwModCell final : public UIHintWindow
 	typedef UIHintWindow inherited;
 
 public:
-	void			Init(CUIXml& xml, CUIActorMenu* menu, UIHint* hint, int cell);
+	void			Init(CUIXml& xml, CUIActorMenu* menu, UIHint* hint, int cell, u16 slot);
 	void			Set(CWeapon* weapon);		// nullptr - the cell is hidden
 	void			Highlight(bool on);
 	virtual bool	OnMouseDown(int mouse_btn);
@@ -32,9 +32,9 @@ private:
 	CUIStatic*		m_light = nullptr;
 	CUIStatic*		m_empty = nullptr;
 	CUIStatic*		m_icon = nullptr;
-	CWeapon*		m_weapon = nullptr;
 	shared_str		m_part;
 	int				m_cell = 0;
+	u16				m_slot = 0;
 };
 
 class CUIGwWeaponCard final : public CUIWindow
