@@ -293,7 +293,7 @@ namespace GlobalWarLauncher
                 }
             }
             g.Restore(was);
-            scrollMax = Math.Max(0, y + scroll - r.Bottom);
+            scrollMax = Math.Max(0, y - 17 + scroll - r.Bottom);  // 17: the empty space after the last line
             if (scrollMax > 0)
             {
                 float h = r.Height * r.Height / (r.Height + scrollMax);
