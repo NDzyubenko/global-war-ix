@@ -1,1 +1,1 @@
-crash on detaching a module after a loaded save
+A-Life scan budget, squad members' location, module crash
