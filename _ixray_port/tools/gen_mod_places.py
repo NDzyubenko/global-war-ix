@@ -39,6 +39,10 @@ def place(vis):
     names = [b[0].lower() for b in o.bones]
     V = np.concatenate([m['v'][m['i']] for m in o.meshes]); B = np.concatenate([m['b'][m['i'][:,0]] for m in o.meshes]).astype(int)
     off = np.array([bool(OFF.search(n)) for n in names]); sil = np.array(['silenc' in n for n in names]); mag = np.array(['mag' in n and 'm203' not in n for n in names])
+    for i, b in enumerate(o.bones):          # parts of a hidden part are hidden with it (the launcher's tube of the SCAR)
+        up = o.ix.get(b[1].lower()) if b[1] else None
+        while up is not None and not off[i]:
+            off[i] = bool(re.search(r'launch|gren', names[up])); up = o.ix.get(o.bones[up][1].lower()) if o.bones[up][1] else None
     ok = B < len(names); V, B = V[ok], B[ok]
     if flip: V = V*np.array([-1, 1, -1])
     body = V[~off[B]]; P = points(body); r = {}
