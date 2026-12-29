@@ -26,7 +26,7 @@ def walk(top):
 
 
 # the engine does not see files whose path has one of these in it
-ignore = [l.strip() for l in open(os.path.join(a.src, '.xrignore'), encoding='utf-8') if l.strip() and not l.startswith('#')]
+ignore = [l.strip() for l in open(os.path.join(a.src, '.xrignore'), encoding='utf-8-sig') if l.strip() and not l.startswith('#')]
 
 
 def seen(path):
@@ -52,13 +52,13 @@ for rel, p in walk(os.path.join(a.src, 'gamedata')):
 
 drop = set()
 if a.update and os.path.exists(os.path.join(a.update, 'drop.txt')):
-    drop = {l.strip().lower() for l in open(os.path.join(a.update, 'drop.txt'), encoding='utf-8') if l.strip()}
+    drop = {l.strip().lower() for l in open(os.path.join(a.update, 'drop.txt'), encoding='utf-8-sig') if l.strip()}
 unused = set(drop)
 addons = os.path.join(a.src, 'ixr_addons')
 layers = sorted((d for d in os.listdir(addons) if os.path.isfile(os.path.join(addons, d, 'addon.init'))), key=str.lower)
 names = {}
 for d in layers:
-    init = open(os.path.join(addons, d, 'addon.init'), encoding='utf-8', errors='replace').read()
+    init = open(os.path.join(addons, d, 'addon.init'), encoding='utf-8-sig', errors='replace').read()
     if re.search(r'^\s*(script|platform)s?\s*:', init, re.M) or os.path.isdir(os.path.join(addons, d, 'platforms')):
         sys.exit('%s has a start script or files for one platform: this merge does not know them' % d)
     names[(re.findall(r'^\s*name\s*:\s*["\']?([^"\'\r\n#]+)', init, re.M) or [d])[0].strip().lower()] = d
@@ -122,7 +122,7 @@ if a.engine:
             print('  engine: ' + f)
 
 # our shaders are in gamedata\shaders now, the old rule would hide them
-with open(os.path.join(a.src, '.xrignore'), encoding='utf-8') as f:
+with open(os.path.join(a.src, '.xrignore'), encoding='utf-8-sig') as f:
     rules = [l for l in f.read().splitlines() if '/gamedata/shaders/' not in l and not l.startswith('# GW shaders')]
 with open(os.path.join(a.out, '.xrignore'), 'w', encoding='utf-8', newline='\r\n') as f:
     f.write('\n'.join(rules) + '\n')
