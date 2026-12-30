@@ -135,7 +135,11 @@ float3 GwScope(float3 scene, float2 pos)
 
 float3 GwScopePaint(float3 c) // to measure the glass
 {
+#ifdef GW_MEASURE // only for our own measuring: a player with gw_scope_fov in the console got a magenta sun instead of the scope
 	return gw_reticle.w > 0.5 && gw_reticle.w < 1.5 ? float3(4, 0, 4) : c;
+#else
+	return c;
+#endif
 }
 
 // not aimed through: dark coated glass, else the hollow tube is seen through. aim: 0 at the hip, 1 aimed
