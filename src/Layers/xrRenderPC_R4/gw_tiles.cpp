@@ -151,12 +151,16 @@ void GWTilesLoad(CRender& Render)
 {
 	GWTilesUnload();
 	string_path Name;
-	if (!FS.exist(Name, "$level$", "level.tiles"))
+	const CLocatorAPI::file* Desc = FS.exist(Name, "$level$", "level.tiles");
+	if (!Desc)
 	{
 		return;
 	}
-	File = fopen(Name, "rb");
-	R_ASSERT3(File, "Can't open the geometry of the level", Name);
+	// read from the disk directly: a file of an addon lies elsewhere, one in an archive can not be used
+	R_ASSERT3(Desc->vfs == u32(-1), "level.tiles must not be packed into an archive", Name);
+	const char* OnDisk = Desc->wrap ? Desc->wrap : Name;
+	File = fopen(OnDisk, "rb");
+	R_ASSERT3(File, "Can't open the geometry of the level", OnDisk);
 
 	auto Get = [](void* To, size_t Size)
 	{
