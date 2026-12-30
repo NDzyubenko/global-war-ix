@@ -19,9 +19,13 @@ def main(version, folder, news, out, *more):
     os.makedirs(os.path.join(folder, 'layer', 'configs'), exist_ok=True)
     open(os.path.join(folder, 'layer', 'configs', 'gw_version.ltx'), 'wb').write(b'[version]\r\nnumber = %s\r\n' % version.encode())
     new = []
+    gone = os.path.join(folder, 'remove.json')               # by collect.py
+    gone = json.load(open(gone)) if os.path.exists(gone) else []
+    for r in gone: files.pop((r['root'], r['path']), None)
     for d, _, fs in os.walk(folder):
         for n in sorted(fs):
             p = os.path.join(d, n)
+            if d == folder and n == 'remove.json': continue
             root, path = os.path.relpath(p, folder).replace(os.sep, '/').split('/', 1)
             assert root == 'layer' or root == 'game' and (path.startswith(('bin/', 'docs/')) or path == 'GlobalWarIX_Launcher.exe'), p
             assert path.isascii(), p
@@ -44,7 +48,7 @@ def main(version, folder, news, out, *more):
     n = json.load(open(news, encoding='utf-8'))
     assert len(n['rus']) == len(n['eng'])
     m = dict(format=1, version=version, needs='1.2', packs={k: v for k, v in packs.items() if k in used},
-             files=sorted(files.values(), key=lambda f: (f['root'], f['path'])), remove=[r for r in old['remove'] if (r['root'], r['path']) not in files],
+             files=sorted(files.values(), key=lambda f: (f['root'], f['path'])), remove=[r for r in old['remove'] + [g for g in gone if g not in old['remove']] if (r['root'], r['path']) not in files],
              news=[dict(version=version, date=datetime.date.today().isoformat(), rus=n['rus'], eng=n['eng'])] + old['news'], launcher=dict(version='1.1', url=HOME.replace('download/', '')))
     if base or old.get('whole'): m['whole'] = dict(base or old['whole'])
     if at: m['whole']['at'] = at

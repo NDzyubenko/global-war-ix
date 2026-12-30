@@ -125,6 +125,17 @@ r, L = fresh('self'); shutil.copy(EXE, r + '/GlobalWarIX_Launcher.exe'); put(T +
 for f in os.listdir(T + '/w'): f == 'update.json' or shutil.copy(T + '/w/' + f, T + '/w3/')
 reset(dir=T + '/w3'); keep, EXE = EXE, r + '/GlobalWarIX_Launcher.exe'; x = go(r, 'update'); y = go(r, 'check'); check('replaces itself and works after that', x[0] == 0 and y[0] == 0 and open(EXE, 'rb').read().endswith(b'new') and not os.path.exists(EXE + '.gwold'), (x, y)); EXE = keep
 
+# from a changed game to the next update
+subprocess.run([sys.executable, here + '/collect.py', W, T + '/w/base_1.2.4.txt.gz', T + '/w/update.json', T + '/c0'], check=True, capture_output=True)   # the clean copy is older than the update: its two files count as changed
+r, L = fresh('dev'); reset(dir=T + '/w'); go(r, 'update'); put(L + 'textures/new.dds', b'new one'); put(L + 'many/005.ltx', b'changed'); os.remove(L + 'many/006.ltx'); put(L + 'configs/axr_options.ltx', b'dev options')
+p = subprocess.run([sys.executable, here + '/collect.py', r, T + '/w/base_1.2.4.txt.gz', T + '/w/update.json', T + '/c1'], capture_output=True, text=True); got = sorted(tree(T + '/c1'))
+check('collects what the developer changed', got == ['layer/many/005.ltx', 'layer/textures/new.dds', 'remove.json'], (got, p.stdout, p.stderr))
+quiet(0, '1.2.7', T + '/c1', T + '/n/n.json', T + '/w7', T + '/w/update.json')
+for f in os.listdir(T + '/w'): f == 'update.json' or shutil.copy(T + '/w/' + f, T + '/w7/')
+p, Lp = fresh('player'); reset(dir=T + '/w7'); x = go(p, 'update'); y = go(p, 'verify'); a = tree(p); b = tree(r)
+for t in (a, b): t.pop('gamedata/configs/axr_options.ltx'); t.pop('gamedata/configs/gw_version.ltx')
+check('and the player gets the same game', x[0] == 0 and y[0] == 0 and a == b, (x, y, sorted(set(a) ^ set(b))))
+
 if RUN:                                                    # the lock of a file is told only by Windows
     pass
 elif os.name == 'nt':

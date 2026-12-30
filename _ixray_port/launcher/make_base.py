@@ -1,5 +1,5 @@
 """The whole game for the launcher's repair: every file with its sum, all of them packed into parts for a GitHub release.
-usage: make_base.py <game folder> <version> <out> [--list] [--add <folder>] [--url https://github.com/NDzyubenko/global-war-ix/releases/download/base-<version>/]
+usage: make_base.py <game folder> <version> <out> [--list] [--add <folder>] [--url https://github.com/NDzyubenko/global-war-ix-files/releases/download/base-<version>/]
   --add    files that go over those of the game or are missing there (runtime of VC++, default options)
   --list   only count and sum, writes <out>/list.json, packs nothing
 Out: base_<version>_NN.pack (each file packed by itself, so that the launcher can take one file out of the middle),
@@ -53,7 +53,7 @@ def main():
     a = argparse.ArgumentParser(); a.add_argument('game'); a.add_argument('version'); a.add_argument('out'); a.add_argument('--list', action='store_true'); a.add_argument('--add'); a.add_argument('--url')
     a = a.parse_args(); t = time.time()
     if not re.fullmatch(r'\d+(\.\d+)+', a.version): sys.exit('version: ' + a.version)
-    url = a.url or 'https://github.com/NDzyubenko/global-war-ix/releases/download/base-%s/' % a.version
+    url = a.url or 'https://github.com/NDzyubenko/global-war-ix-files/releases/download/base-%s/' % a.version
     os.makedirs(a.out, exist_ok=True)
     if any(n.endswith('.pack') for n in os.listdir(a.out)): sys.exit('packs are already in ' + a.out)
     game = {rel.lower(): (rel, full) for rel, full in files(a.game)}

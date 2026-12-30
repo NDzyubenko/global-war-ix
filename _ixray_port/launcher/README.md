@@ -10,9 +10,11 @@ Never delete old releases: files that did not change since are still taken from 
 
 Tests: `python test_launcher.py GlobalWarIX_Launcher.exe` (add `mono` on Linux). `/root:<folder> /source:<folder or http://127.0.0.1:port> /do:check|verify|update|back`.
 
-The whole game: `make_base.py` (called by `..\make_full.ps1`) gives a list of every file and parts of up to 1.9 GB; they go into a release of their own, tag `base-<version>`,
+The whole game: `make_base.py` (called by `..\make_full.ps1`) gives a list of every file and parts of up to 1.9 GB; they go into a release of their own in the repository `global-war-ix-files`, tag `base-<version>`,
 which must NOT be marked "latest" (the "latest" one has `update.json`). `make_update.py --base base.json` puts the list into the update; later updates take it over.
 The launcher brings back missing files at every start and compares every file only when asked; files that the game or the player changes (options, faction editor) are only brought back.
 Only the one-piece game is handled so. Players of 1.0 + 1.2 (layers) get updates and the repair of the updates' files.
 
 The parts may move to another storage without a new launcher: `make_update.py ... --at https://...` (the storage must answer to range requests).
+
+The next version: `collect.py` finds what changed in the game, `make_update.py` packs it, `publish.ps1` uploads (only the owner runs it). A published version is never replaced, a change needs a new number.
