@@ -47,7 +47,7 @@ Name: "desktop"; Description: "{cm:Desktop}"
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
-#define Skip "level_stat.tga,build.prj,Thumbs.db"
+#define Skip "level_stat.tga,build.prj,Thumbs.db,desktop.ini"
 ; sounds are packed already
 Source: "{#Build}\gamedata\*"; DestDir: "{app}\gamedata"; Excludes: "*.ogg,\configs\axr_options.ltx,\configs\gw_version.ltx,*.write.ltx,*.gwnew,*.gwold,*.bak,*.orig,*.log,*.mdmp,*.py,{#Skip}"; Flags: recursesubdirs ignoreversion
 Source: "{#Build}\gamedata\*.ogg"; DestDir: "{app}\gamedata"; Flags: recursesubdirs ignoreversion nocompression
