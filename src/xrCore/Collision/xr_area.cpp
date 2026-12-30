@@ -8,6 +8,8 @@
 
 using namespace	collide;
 
+static constexpr u32 GW_MAPPED_CFORM = 150u << 20;		// bytes of level.cform; every location of the game is far below
+
 //----------------------------------------------------------------------
 // Class	: CObjectSpace
 // Purpose	: stores space slots
@@ -44,6 +46,44 @@ void CObjectSpace::Load(CDB::build_callback build_callback)
 
 void CObjectSpace::Load(const char* initial, const char* fname, CDB::build_callback build_callback, bool NotFromLevel)
 {
+	// Collision of a very large level is taken from a mapped file
+	xr_string MapName;
+	u64 MapKey = 0;
+	auto MapPath = FS.get_path("$level$")->m_Add;
+	if (MapPath != nullptr)
+	{
+		string_path CformName, MtlName, Name;
+		const auto* CformFile = FS.exist(CformName, initial, fname, ".cform");
+		if (CformFile && CformFile->size_real > GW_MAPPED_CFORM)
+		{
+			auto Mix = [&MapKey](u64 Value) { MapKey = (MapKey ^ Value) * 1099511628211ull; };
+			Mix(CformFile->size_real);
+			Mix(u64(CformFile->modif));
+			// numbers of materials are kept too, so the list of materials must be the same
+			if (const auto* MtlFile = FS.exist(MtlName, "$game_data$", "gamemtl", ".xr"))
+			{
+				Mix(MtlFile->size_real);
+				Mix(u64(MtlFile->modif));
+			}
+
+			xr_stack_string_path Relative;
+			Relative.append("level_cache\\");
+			Relative.append(MapPath);
+			Relative.append("cform.map");
+			FS.update_path(Name, "$app_data_root$", Relative.c_str());
+			MapName = Name;
+
+			Fbox Bounds;
+			if (Static.gw_map_open(MapName.c_str(), MapKey, Bounds))
+			{
+				m_BoundingVolume.set(Bounds);
+				g_SpatialSpace->initialize(m_BoundingVolume);
+				g_SpatialSpacePhysic->initialize(m_BoundingVolume);
+				return;
+			}
+		}
+	}
+
 	xr_string Filename;
 	auto CFormData = XRay::CForm::Read(initial, fname);
 	if (!I_ASSERT(CFormData))
@@ -55,6 +95,13 @@ void CObjectSpace::Load(const char* initial, const char* fname, CDB::build_callb
 	xr_stack_string_path LevelName;
 	auto LevelPath = FS.get_path("$level$")->m_Add;
 	IReader* pReaderCache = nullptr;
+
+	if (!MapName.empty())
+	{
+		Static.gw_map_write_when_built(MapName.c_str(), MapKey, CFormData->GetHeader().aabb);
+		Create(*CFormData, build_callback, nullptr, false);
+		return;
+	}
 
 	if (LevelPath != nullptr)
 	{

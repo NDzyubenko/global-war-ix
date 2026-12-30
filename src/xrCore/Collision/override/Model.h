@@ -21,6 +21,8 @@ public:
 	virtual void Release() override;
 
 	IC  CDB_OptimizeTree* GetTree() { return pTree; }
+	ICF udword GetCode() const { return mModelCode; }
+	ICF void SetCode(udword Code) { mModelCode = Code; }
 
 protected:
 	CDB_OptimizeTree* pTree;

@@ -69,6 +69,19 @@ namespace CDB
 		xr_vector<Fvector> verts;
 		mutable xr_atomic_u32 status = S_INIT;		// 0=ready, 1=init, 2=building
 		mutable xr_task_group load_task;
+
+		void* map_view = nullptr;
+		void* map_file = nullptr;
+		void* map_section = nullptr;
+		xr_string map_write_name;
+		u64 map_write_key = 0;
+		Fbox map_write_bounds;
+		xr_vector<u8> map_near;						// per block: 1 = asked for
+		Fvector map_eye = { flt_max, flt_max, flt_max };
+		xr_atomic_u32 map_busy = 0;
+		mutable xr_task_group map_task;
+		void gw_map_write();
+		void gw_map_close();
 	public:
 		~MODEL();
 
@@ -82,6 +95,13 @@ namespace CDB
 
 			load_task.wait();
 		}
+		// Collision of a very large level lies in one file that is mapped at a fixed address instead of being read:
+		// Windows brings in the pages that queries touch and may drop them at any time, numbers of triangles stay global.
+		bool gw_map_open(const char* File, u64 Key, Fbox& Bounds);
+		void gw_map_write_when_built(const char* File, u64 Key, const Fbox& Bounds);
+		void gw_map_stream(const Fvector& Eye);		// brings the ground around the eye, lets go of what is far
+		ICF bool gw_mapped() const { return map_view != nullptr; }
+
 		void build(Fvector* V, size_t Vcnt, TRI* T, size_t Tcnt, build_callback* bc=nullptr, void* bcp=nullptr, void* pRW = nullptr, bool RWMode = false, bool UseDelay = true);
 		u32 memory();
 	};

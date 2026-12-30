@@ -646,6 +646,7 @@ void CLevel::OnFrame()
 	}
 
 	GW_FeedPrefetch();
+	ObjectSpace.GetStaticModel()->gw_map_stream(Device.vCameraPosition);
 	GwWaterHaze::Update();
 
 	Fvector	temp_vector;

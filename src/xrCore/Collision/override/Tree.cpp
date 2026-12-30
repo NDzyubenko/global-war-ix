@@ -14,6 +14,9 @@ CDB_OptimizeTree::CDB_OptimizeTree()
 
 CDB_OptimizeTree::~CDB_OptimizeTree()
 {
+	if (bBorrowed)
+		mNodes = nullptr;
+
 	// Base constructor
 }
 
