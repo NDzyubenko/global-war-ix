@@ -14,3 +14,5 @@ The whole game: `make_base.py` (called by `..\make_full.ps1`) gives a list of ev
 which must NOT be marked "latest" (the "latest" one has `update.json`). `make_update.py --base base.json` puts the list into the update; later updates take it over.
 The launcher brings back missing files at every start and compares every file only when asked; files that the game or the player changes (options, faction editor) are only brought back.
 Only the one-piece game is handled so. Players of 1.0 + 1.2 (layers) get updates and the repair of the updates' files.
+
+The parts may move to another storage without a new launcher: `make_update.py ... --at https://...` (the storage must answer to range requests).

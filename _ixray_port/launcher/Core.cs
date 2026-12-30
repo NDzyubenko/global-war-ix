@@ -18,7 +18,7 @@ namespace GlobalWarLauncher
     public class FileEntry { public string root; public string path; public string sha256; public long size; public string pack; }
     public class RemoveEntry { public string root; public string path; }
     public class NewsEntry { public string version; public string date; public List<string> rus; public List<string> eng; }
-    public class BaseInfo { public string version; public string url; public string sha256; public long size; }
+    public class BaseInfo { public string version; public string at; public string url; public string sha256; public long size; }
     public class Part { public string Url; public long Size; }
     public class BaseFile { public string Path; public string Sha256; public long Size; public int Part; public long At; public long Packed; public bool Pressed; public bool Soft; }
     public class LauncherInfo { public string version; public string url; }
@@ -182,9 +182,12 @@ namespace GlobalWarLauncher
         }
 
         // ------------------------------------------------------------------------------------------ network
-        string Address(string url)
+        /// Updates come only from the releases of the mod. The parts of the complete game may lie anywhere: update.json has the hash of their list,
+        /// the list has the hash of every file, so that another storage cannot slip in anything of its own
+        string Address(string url, bool whole = false)
         {
             if (source != null) return source.TrimEnd('/', '\\') + "/" + url.Substring(url.LastIndexOf('/') + 1);
+            if (whole && url.StartsWith("https://", StringComparison.Ordinal) && !url.Contains("..")) return url;
             if (!url.StartsWith(Home, StringComparison.Ordinal) || url.Contains("..")) throw new Problem("bad_list", url);
             return url;
         }
@@ -210,13 +213,13 @@ namespace GlobalWarLauncher
         }
 
         /// goes on from where it was cut; the result is checked by its hash
-        string Download(string name, PackInfo p, long before, long total)
+        string Download(string name, PackInfo p, long before, long total, bool whole = false)
         {
             string file = My("download", p.sha256 + ".zip"), part = file + ".part";
             Directory.CreateDirectory(My("download"));
             if (File.Exists(file) && Hash(file) == p.sha256) return file;
             DropFile(file);
-            string address = Address(p.url);
+            string address = Address(p.url, whole);
             for (int attempt = 1; ; attempt++)
             {
                 try
@@ -313,6 +316,9 @@ namespace GlobalWarLauncher
             Log("check " + m.version + ": " + Wanted.Count + " files to get, " + Extra.Count + " to remove" + (whole.Count > 0 ? ", complete game: " + Lost.Count + " of " + whole.Count + " to mend" : "") + (deep ? ", full" : ""));
         }
 
+        /// "at": the folder where the list and the parts lie now; without it they are where the list says
+        static string At(BaseInfo b, string url) { return b.at == null ? url : b.at.TrimEnd(new[] { '/' }) + "/" + url.Substring(url.LastIndexOf('/') + 1); }
+
         /// the list of the complete game, kept on the disk: it is several MB and changes only with a new installer
         List<BaseFile> Whole(BaseInfo b)
         {
@@ -320,7 +326,7 @@ namespace GlobalWarLauncher
             string file = My("whole_" + b.sha256.Substring(0, 16) + ".gz");
             if (!File.Exists(file) || Hash(file) != b.sha256)
             {
-                string got = Download("the list of files", new PackInfo { url = b.url, sha256 = b.sha256, size = b.size }, 0, b.size);
+                string got = Download("the list of files", new PackInfo { url = b.at == null ? b.url : At(b, b.url), sha256 = b.sha256, size = b.size }, 0, b.size, true);
                 foreach (string old in Directory.GetFiles(My(), "whole_*.gz")) DropFile(old);
                 File.Move(got, file);
             }
@@ -332,7 +338,7 @@ namespace GlobalWarLauncher
                 for (string l; (l = s.ReadLine()) != null;)
                 {
                     string[] w = l.Split(new[] { '\t' });
-                    if (w[0] == "P" && w.Length == 3) parts.Add(new Part { Url = w[1], Size = long.Parse(w[2]) });
+                    if (w[0] == "P" && w.Length == 3) parts.Add(new Part { Url = At(b, w[1]), Size = long.Parse(w[2]) });
                     else if (w[0] == "F" && w.Length == 8)
                     {
                         int kind = int.Parse(w[7]);
@@ -435,7 +441,7 @@ namespace GlobalWarLauncher
                 try
                 {
                     long pos = todo[at].At + have;
-                    string address = Address(parts[todo[at].Part].Url);
+                    string address = Address(parts[todo[at].Part].Url, true);
                     WebRequest r = stop > pos ? Ask(address, pos, stop - 1) : null;
                     WebResponse answer = r == null ? null : r.GetResponse();
                     try

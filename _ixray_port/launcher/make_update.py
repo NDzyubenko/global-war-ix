@@ -1,6 +1,6 @@
 """An update for the launcher: update.json + gw_update_<version>.zip, both go into one GitHub release with the tag v<version>.
 
-usage: make_update.py <version> <folder> <news.json> <out> [previous update.json] [--base base.json]
+usage: make_update.py <version> <folder> <news.json> <out> [previous update.json] [--base base.json] [--at https://where/the/parts/lie/]
 folder: layer/... = files of ixr_addons/90_gw_update (gamedata of the one-piece game), game/bin/..., game/docs/..., game/GlobalWarIX_Launcher.exe
 --base: the list of the complete game from make_base.py; without it the one of the previous list stays
 news.json: {"rus": [...], "eng": [...]}. A file that did not change since the previous list keeps its old archive."""
@@ -10,6 +10,8 @@ sha = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest()
 def main(version, folder, news, out, *more):
     more = list(more); base = None
     if '--base' in more: i = more.index('--base'); base = json.load(open(more[i + 1], encoding='utf-8')); del more[i:i + 2]
+    at = None
+    if '--at' in more: i = more.index('--at'); at = more[i + 1]; del more[i:i + 2]; assert at.startswith('https://'), at
     prev = more[0] if more else None
     old = json.load(open(prev, encoding='utf-8')) if prev else dict(files=[], packs={}, news=[], remove=[])
     files = {(f['root'], f['path']): f for f in old['files']}
@@ -44,7 +46,8 @@ def main(version, folder, news, out, *more):
     m = dict(format=1, version=version, needs='1.2', packs={k: v for k, v in packs.items() if k in used},
              files=sorted(files.values(), key=lambda f: (f['root'], f['path'])), remove=[r for r in old['remove'] if (r['root'], r['path']) not in files],
              news=[dict(version=version, date=datetime.date.today().isoformat(), rus=n['rus'], eng=n['eng'])] + old['news'], launcher=dict(version='1.1', url=HOME.replace('download/', '')))
-    if base or old.get('whole'): m['whole'] = base or old['whole']
+    if base or old.get('whole'): m['whole'] = dict(base or old['whole'])
+    if at: m['whole']['at'] = at
     json.dump(m, open(os.path.join(out, 'update.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     print(version, len(new), 'new files of', len(files), '%.1f MB' % (os.path.getsize(z) / 1e6))
 if __name__ == '__main__': main(*sys.argv[1:])
