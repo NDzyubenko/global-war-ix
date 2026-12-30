@@ -9,13 +9,15 @@ param(
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $Owner = "NDzyubenko"
-function Gh { & $script:exe @args; if ($LASTEXITCODE) { throw "gh $($args[0]) $($args[1]): ошибка $LASTEXITCODE" } }
+function Do-Gh { & $script:exe @args; if ($LASTEXITCODE) { throw "gh $($args[0]) $($args[1]): ошибка $LASTEXITCODE" } }
 
-$script:exe = (Get-Command gh -ErrorAction SilentlyContinue).Source
+$script:exe = if ($env:GW_TEST_GH) { $env:GW_TEST_GH } else { (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
 if (-not $exe -and (Test-Path "$env:ProgramFiles\GitHub CLI\gh.exe")) { $script:exe = "$env:ProgramFiles\GitHub CLI\gh.exe" }
 if (-not $exe) { Write-Host "Нужна программа GitHub CLI. Поставь её с https://cli.github.com и запусти этот файл ещё раз."; exit 1 }
-& $exe auth status 2>&1 | Out-Null
-if ($LASTEXITCODE) { Write-Host "Сейчас откроется вход в GitHub."; Gh auth login --hostname github.com --git-protocol https --web }
+$ErrorActionPreference = "Continue"
+& $exe auth status 2>&1 | Out-Null; $in = $LASTEXITCODE -eq 0
+$ErrorActionPreference = "Stop"
+if (-not $in) { Write-Host "Сейчас откроется вход в GitHub."; Do-Gh auth login --hostname github.com --git-protocol https --web }
 
 if ($What -eq "game") {
     $info = Get-Content "$Folder\base.json" -Raw | ConvertFrom-Json
@@ -41,14 +43,14 @@ $ErrorActionPreference = "Continue"
 $ErrorActionPreference = "Stop"
 if (-not $has) {
     if ($What -ne "game") { throw "нет репозитория $repo" }
-    Gh repo create $repo --public --add-readme --description "Global War IX: files for the launcher"
+    Do-Gh repo create $repo --public --add-readme --description "Global War IX: files for the launcher"
     Start-Sleep 5
 }
 $note = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($note, $notes)     # UTF-8
 $ErrorActionPreference = "Continue"
 $old = & $exe release view $tag -R $repo --json "assets,isDraft" 2>$null; $found = $LASTEXITCODE -eq 0
 $ErrorActionPreference = "Stop"
-if (-not $found) { Gh release create $tag -R $repo --draft --title $title --notes-file $note; $old = '{"assets":[],"isDraft":true}' }
+if (-not $found) { Do-Gh release create $tag -R $repo --draft --title $title --notes-file $note; $old = '{"assets":[],"isDraft":true}' }
 $old = ($old -join "`n") | ConvertFrom-Json
 $done = @{}; foreach ($a in $old.assets) { if ($a.state -eq "uploaded") { $done[$a.name] = $a.size } }
 if (-not $old.isDraft) {
@@ -70,6 +72,6 @@ foreach ($f in $files) {
 }
 $now = (& $exe release view $tag -R $repo --json assets | ConvertFrom-Json).assets
 foreach ($f in $files) { if (@($now | Where-Object { $_.name -eq $f.Name -and $_.size -eq $f.Length -and $_.state -eq "uploaded" }).Count -ne 1) { throw "проверка: $($f.Name) загружен не целиком, запусти ещё раз" } }
-if ($What -eq "game") { Gh release edit $tag -R $repo --draft=false } else { Gh release edit $tag -R $repo --draft=false --latest }
+if ($What -eq "game") { Do-Gh release edit $tag -R $repo --draft=false } else { Do-Gh release edit $tag -R $repo --draft=false --latest }
 Remove-Item $note
 Write-Host "Готово: https://github.com/$repo/releases/tag/$tag"
