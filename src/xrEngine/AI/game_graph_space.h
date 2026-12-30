@@ -89,7 +89,10 @@ namespace GameGraph
 		u32							tNodeID:24;
 		u8							tVertexTypes[LOCATION_TYPE_COUNT];
 		u32							dwEdgeOffset;
-		u32							dwPointOffset;
+		// [GW compat] a level of the whole Zone has more nodes than 24 bits can number: the upper
+		// bits of the number live in the unused top of the point offset (zero in every older file)
+		u32							dwPointOffset:28;
+		u32							tNodeIDHigh:4 = 0;
 		u8							tNeighbourCount;
 		u8							tDeathPointCount;
 	public:
@@ -101,7 +104,7 @@ namespace GameGraph
 		IC	const u8				&edge_count			() const;
 		IC	const u32				&edge_offset		() const;
 		IC	const u8				&death_point_count	() const;
-		IC	const u32				&death_point_offset	() const;
+		IC	u32						death_point_offset	() const;
 		friend class CGameGraph;
 	};
 

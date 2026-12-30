@@ -262,6 +262,38 @@ u32	ILevelGraph::vertex(const Fvector& position) const
 	float					min_dist = flt_max;
 	u32						selected;
 	set_invalid_vertex(selected);
+
+	// [GW compat] Look around the position first: nodes are sorted by cell, a row is found by halving.
+	// A node outside the window is farther than its edge, so a closer one inside is the answer.
+	const float CellSize = header().cell_size();
+	const int CellX = iFloor((position.x - header().box().min.x) / CellSize + .5f);
+	const int CellZ = iFloor((position.z - header().box().min.z) / CellSize + .5f);
+	for (const int Reach : { 8, 40, 200 })
+	{
+		const int FromX = std::max(CellX - Reach, 0), ToX = std::min(CellX + Reach, int(m_column_length) - 1);
+		const int FromZ = std::max(CellZ - Reach, 0), ToZ = std::min(CellZ + Reach, int(m_row_length) - 1);
+		for (int X = FromX; X <= ToX && FromZ <= ToZ; ++X)
+		{
+			const u32 First = u32(X) * m_row_length + u32(FromZ), Last = u32(X) * m_row_length + u32(ToZ);
+			const CVertex* E = m_nodes + header().vertex_count();
+			const CVertex* I = std::lower_bound(static_cast<const CVertex*>(m_nodes), E, First, [](const CVertex& Vertex, u32 Value) { return Vertex.position().xz() < Value; });
+			for (; I != E && I->position().xz() <= Last; ++I)
+			{
+				const u32 Index = u32(I - m_nodes);
+				const float dist = distance(Index, position);
+				if (dist < min_dist)
+				{
+					min_dist = dist;
+					selected = Index;
+				}
+			}
+		}
+		if (min_dist < float(Reach - 1) * CellSize)
+		{
+			return selected;
+		}
+	}
+
 	for (u32 Iter = 0; Iter < header().vertex_count(); ++Iter) {
 		float				dist = distance(Iter, position);
 		if (dist < min_dist) {

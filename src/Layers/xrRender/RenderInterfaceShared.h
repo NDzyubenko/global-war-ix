@@ -210,6 +210,15 @@ void CRender::ReadVBChunk(xr_vector<IRHIBuffer*>& OutBuffer, xr_vector<VertexDec
 		u32 vCount = fs.r_u32();
 		u32 vSize = (u32)ComputeVertexSize(dcl, 0);
 
+#if RENDER == R_R4
+		if (!vCount)
+		{
+			// [GW compat] the data is in level.tiles
+			OutBuffer[i] = GRHI->CreateEmptyBuffer();
+			continue;
+		}
+#endif
+
 		// Create and fill
 		RHIBufferDesc vbDesc{};
 		vbDesc.Size = vCount * vSize;

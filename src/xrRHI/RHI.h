@@ -95,6 +95,12 @@ public:
 	void* GetImmediateContext();
 	void* CreateDeferredContext();
 	void* GetNativeD3D11Buffer(IRHIBuffer* Buffer) const;
+
+	// [GW compat] level tiles: a buffer object without data, data made on any thread, and the exchange of it
+	[[nodiscard]] IRHIBuffer* CreateEmptyBuffer();
+	[[nodiscard]] void* CreateNativeBuffer(ERHI_BUFFER_TYPE Type, const void* Data, u32 Size);
+	void* SwapNativeBuffer(IRHIBuffer* Buffer, void* Native);
+	void ReleaseNativeBuffer(void* Native);
 	void  ReleaseDeferredContext(void* context);
 
 	void ClearRawTarget(void* Target, ERTColor Transparent = ERTColor::Transparent);

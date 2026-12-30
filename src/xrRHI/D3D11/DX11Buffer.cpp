@@ -79,10 +79,9 @@ CD3D11Buffer::CD3D11Buffer() :
 
 CD3D11Buffer::~CD3D11Buffer()
 {
-	if (m_pBuffer)
+	if (ID3D11Buffer* Buffer = m_pBuffer.exchange(nullptr))
 	{
-		m_pBuffer->Release();
-		m_pBuffer = nullptr;
+		Buffer->Release();
 	}
 }
 
@@ -107,8 +106,10 @@ void CD3D11Buffer::Create(const RHIBufferDesc& desc /*= {}*/, const RHIBufferSub
 	D3D11_SUBRESOURCE_DATA subData{};
 	subData.pSysMem = pSubresource ? pSubresource->pSysMem : nullptr;
 
-	HRESULT res = pDevice->CreateBuffer(&d3d11desc, pSubresource ? &subData : nullptr, &m_pBuffer);
+	ID3D11Buffer* Buffer = nullptr;
+	HRESULT res = pDevice->CreateBuffer(&d3d11desc, pSubresource ? &subData : nullptr, &Buffer);
 	R_CHK(res);
+	m_pBuffer = Buffer;
 }
 
 bool CD3D11Buffer::Map(ERHI_BUFFER_MAP MapType, u32 MapFlags, RHIMappedSubresource* pData)
@@ -182,17 +183,18 @@ void CD3D11Buffer::SetIndexBuffer(bool Is32BitBuffer, u32 Offset)
 
 void CD3D11Buffer::AddRef()
 {
-	m_pBuffer->AddRef();
+	++m_refs;
 }
 
 u32 CD3D11Buffer::Release()
 {
-	u32 RefCount = m_pBuffer->Release();
+	// the wrapper counts for itself: the buffer inside may be missing
+	const u32 RefCount = --m_refs;
 
 	if (RefCount == 0)
 	{
-		m_pBuffer = nullptr;
-		xr_delete(this);
+		CD3D11Buffer* Self = this;
+		xr_delete(Self);
 	}
 
 	return RefCount;

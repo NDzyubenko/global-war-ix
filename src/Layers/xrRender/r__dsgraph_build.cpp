@@ -11,6 +11,9 @@
 #include "FTreeVisual.h"
 #include "ParticleEffect.h"
 #include "newproject_dsgraph_constants.h"
+#if RENDER == R_R4
+#include "../xrRenderPC_R4/gw_tiles.h"
+#endif
 
 using namespace R_dsgraph;
 
@@ -745,6 +748,16 @@ static void CollectStatic(dxRender_Visual* Visual, const CFrustum* Frustum, u32 
 	switch (Visual->Type)
 	{
 	case MT_HIERRARHY:
+#if RENDER == R_R4
+		if (const auto* Tile = static_cast<FHierrarhyVisual*>(Visual)->Tile)
+		{
+			if (auto* Far = Tile->Instead.load())
+			{
+				CollectStatic(Far, Visibility == fcvPartial ? Frustum : nullptr, Planes, Capture, Forward);
+				break;
+			}
+		}
+#endif
 		for (auto* Child : static_cast<FHierrarhyVisual*>(Visual)->children)
 		{
 			CollectStatic(Child, Visibility == fcvPartial ? Frustum : nullptr, Planes, Capture, Forward);

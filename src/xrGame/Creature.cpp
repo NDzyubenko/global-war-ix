@@ -352,6 +352,30 @@ void CCreature::update_sound_player()
 	m_sound_player->update(client_update_fdelta());
 }
 
+// [GW compat] How much rarer a creature thinks when the player neither sees nor fights near it.
+// 0 switches it off. One that has an enemy or is close always thinks at the usual rate.
+float g_gw_npc_idle = 2.5f;
+
+float CCreature::shedule_Scale()
+{
+	const float Base = inherited::shedule_Scale();
+	if (g_gw_npc_idle <= 1.f || g_dedicated_server || !Visual())
+	{
+		return Base;
+	}
+	constexpr float NearDistance = 35.f / 200.f;	// Base is the distance to the camera over 200 m
+	constexpr u32 FramesUnseen = 60;
+	if (Base < NearDistance || Visual()->getVisData().hom_frame + FramesUnseen > Device.dwFrame)
+	{
+		return Base;
+	}
+	if (g_Alive() && (GetScriptControl() || memory().enemy().selected()))
+	{
+		return Base;
+	}
+	return std::max(Base, std::min(Base * g_gw_npc_idle, 1.f));
+}
+
 void CCreature::UpdateCL	()
 { 
 	PROF_EVENT("CustomMonster/client_update");

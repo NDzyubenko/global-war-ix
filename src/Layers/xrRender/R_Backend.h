@@ -138,6 +138,7 @@ private:
 
 public:
 	void							Invalidate	();
+	void							ForgetGeometry() { vb = nullptr; ib = nullptr; vb_stride = 0; }	// [GW compat] level tiles
 	struct _stats
 	{
 		u32								polys;

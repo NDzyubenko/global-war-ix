@@ -171,7 +171,7 @@ IC	GameGraph::_LEVEL_ID GameGraph::CVertex::level_id				() const
 
 IC	u32 GameGraph::CVertex::level_vertex_id							() const
 {
-	return						(tNodeID);
+	return						(tNodeID | (u32(tNodeIDHigh) << 24));
 }
 
 IC	const u8 *GameGraph::CVertex::vertex_type						() const
@@ -194,7 +194,7 @@ IC	const u32 &GameGraph::CVertex::edge_offset						() const
 	return						(dwEdgeOffset);
 }
 
-IC	const u32 &GameGraph::CVertex::death_point_offset				() const
+IC	u32 GameGraph::CVertex::death_point_offset						() const
 {
 	return						(dwPointOffset);
 }

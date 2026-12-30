@@ -15,6 +15,7 @@
 #include "../xrRenderDX10/3DFluid/dx103DFluidVolume.h"
 
 #include "../xrRender/FHierrarhyVisual.h"
+#include "gw_tiles.h"
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -116,6 +117,7 @@ void CRender::level_Load(IReader* fs)
 		g_pGamePersistent->LoadTitle();
 		chunk						= fs->open_chunk(fsL_VISUALS);
 		LoadVisuals					(chunk);
+		GWTilesLoad					(*this);
 		chunk->close				();
 
 		// Details
@@ -194,6 +196,7 @@ void CRender::level_Unload()
 	GWPrefetchClear();
 	ResetSceneCapture();
 	ResetSunShadowCache();
+	GWTilesUnload();
 	if (0==g_pGameLevel)		return;
 	if (!b_loaded)				return;
 
@@ -278,6 +281,12 @@ void CRender::LoadIndexBuffers(IReaderBase& fs, bool _alternative)
 	for (u32 i=0; i<count; i++)
 	{
 		u32 iCount = fs.r_u32();
+		if (!iCount)
+		{
+			// [GW compat] the data is in level.tiles
+			_IB[i] = GRHI->CreateEmptyBuffer();
+			continue;
+		}
 
 		//	TODO: DX10: Check fragmentation.
 		//	Check if buffer is less then 2048 kb

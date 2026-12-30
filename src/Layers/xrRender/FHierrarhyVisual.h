@@ -14,6 +14,7 @@ class  FHierrarhyVisual : public dxRender_Visual
 public:
 	xr_vector<dxRender_Visual*>		children;
 	bool							bDontDelete;
+	struct GWTile*					Tile = nullptr;		// [GW compat] level geometry in tiles, gw_tiles.h
 public:
     				FHierrarhyVisual();
 	virtual 		~FHierrarhyVisual();

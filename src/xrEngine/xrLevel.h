@@ -371,7 +371,10 @@ constexpr u32 XRCL_CURRENT_VERSION = 18; //17;	// input
 constexpr u32 XRCL_PRODUCTION_VERSION = 14; // output 
 //constexpr u32 CFORM_CURRENT_VERSION = 4;
 
-constexpr u32 MAX_AI_NODES = NodeCompressed::LINK_MASK_0;
+// [GW compat] cells of the grid, not nodes: a grid in memory has 32-bit cell numbers, so the bound is
+// what the signed arithmetic of the lookups holds (0.7 m cells: a square of 32 km). Old files keep
+// to their own narrower fields.
+constexpr u32 MAX_AI_NODES = 0x7ffffffe;
 constexpr u32 MAX_NODE_XZ = NodePosition::MAX_XZ;
 constexpr u32 XRAI_CURRENT_VERSION = 11;
 

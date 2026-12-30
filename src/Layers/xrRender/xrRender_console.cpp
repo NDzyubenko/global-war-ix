@@ -634,6 +634,17 @@ public:
 
 };
 
+#if RENDER == R_R4
+#include "../xrRenderPC_R4/gw_tiles.h"
+
+class CCC_GWTiles : public IConsole_Command
+{
+public:
+	CCC_GWTiles(const char* N) : IConsole_Command(N) { bEmptyArgsHandled = true; };
+	virtual void Execute(const char* args) { GWTilesInfo(); }
+};
+#endif
+
 class CCC_DumpResources : public IConsole_Command
 {
 public:
@@ -1044,6 +1055,11 @@ void		xrRender_initconsole	()
 
 	CMD2(CCC_Boolean, "ui_dbg_graphic", &Engine.External.EditorStates[(int)EditorUI::Shaders]);
 	CMD1(CCC_DumpResources, "dump_resources");
+#if RENDER == R_R4
+	CMD4(CCC_Float, "gw_tile_dist", &ps_gw_tile_dist, 50.f, 2000.f);
+	CMD4(CCC_Integer, "gw_tiles", &ps_gw_tiles, 0, 2);
+	CMD1(CCC_GWTiles, "gw_tiles_info");
+#endif
 
 	CMD2(CCC_Boolean, "r_particles_real_dt", &ps_r2_particle_dt);
 	tw_min.set(-10, -10, -EPS_S);	tw_max.set(10, 10, EPS_S);

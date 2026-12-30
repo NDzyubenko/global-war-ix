@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d11.h>
+#include <atomic>
 #include "RHI.h"
 
 class CD3D11Buffer : 
@@ -24,7 +25,11 @@ public:
 
 	ID3D11Buffer* GetD3DObject();
 
+	// [GW compat] a wrapper whose data comes and goes (level tiles); returns the previous buffer
+	ID3D11Buffer* Swap(ID3D11Buffer* Buffer) { return m_pBuffer.exchange(Buffer); }
+
 private:
-	ID3D11Buffer* m_pBuffer;
+	std::atomic<ID3D11Buffer*> m_pBuffer;
+	std::atomic<u32> m_refs{ 1 };
 	RHIBufferDesc m_bufferDesc;
 };

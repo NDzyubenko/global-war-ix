@@ -181,6 +181,9 @@ CLevelGraph::CLevelGraph()
 		}
 		case XRAI_LARGE_VERSION: // ver 13 - 26 bit (слишком огромная, двиг не расчитан на такую геометрию)
 			m_nodes = (CVertex*)m_reader->pointer();
+			R_ASSERT2(header().vertex_count() < LevelGraph::NodeUncompressed::LINK_MASK_0, "Too many nodes in the AI-map!");
+			R_ASSERT2(size_t(m_reader->elapsed()) >= size_t(header().vertex_count()) * sizeof(CVertex), "The AI-map is cut short!");
+			break;
 	}
 
 	m_row_length				= iFloor((header().box().max.z - header().box().min.z)/header().cell_size() + EPS_L + 1.5f);
@@ -201,10 +204,12 @@ CLevelGraph::CLevelGraph()
 
 CLevelGraph::~CLevelGraph()
 {
-	if (m_header->version() < XRAI_CURRENT_VERSION)
+	// [GW compat] every version but the largest is converted into memory of our own
+	if (m_header->version() != XRAI_LARGE_VERSION)
 	{
-		xr_delete(m_nodes);
+		delete[] m_nodes;
 	}
+	m_nodes = nullptr;
 
 	VERIFY(Device.IsEditorMode() == false);
 	FS.r_close(m_reader);

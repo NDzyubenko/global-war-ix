@@ -439,6 +439,37 @@ void* CRHI::GetNativeD3D11Buffer(IRHIBuffer* Buffer) const
 	return Buffer && APILevel == ERHI_API_LAYER::D3D11 ? static_cast<CD3D11Buffer*>(Buffer)->GetD3DObject() : nullptr;
 }
 
+IRHIBuffer* CRHI::CreateEmptyBuffer()
+{
+	R_ASSERT(APILevel == ERHI_API_LAYER::D3D11);
+	return new CD3D11Buffer();
+}
+
+void* CRHI::CreateNativeBuffer(ERHI_BUFFER_TYPE Type, const void* Data, u32 Size)
+{
+	D3D11_BUFFER_DESC Desc{};
+	Desc.ByteWidth = Size;
+	Desc.Usage = D3D11_USAGE_IMMUTABLE;
+	Desc.BindFlags = Type == ERHI_BUFFER_TYPE::INDEX ? D3D11_BIND_INDEX_BUFFER : D3D11_BIND_VERTEX_BUFFER;
+	D3D11_SUBRESOURCE_DATA Init{ Data, 0, 0 };
+	ID3D11Buffer* Buffer = nullptr;
+	// not a fatal error: the caller keeps the simplified mesh
+	return SUCCEEDED(static_cast<ID3D11Device*>(DevicePtr->RawDevice)->CreateBuffer(&Desc, &Init, &Buffer)) ? Buffer : nullptr;
+}
+
+void* CRHI::SwapNativeBuffer(IRHIBuffer* Buffer, void* Native)
+{
+	return static_cast<CD3D11Buffer*>(Buffer)->Swap(static_cast<ID3D11Buffer*>(Native));
+}
+
+void CRHI::ReleaseNativeBuffer(void* Native)
+{
+	if (Native)
+	{
+		static_cast<ID3D11Buffer*>(Native)->Release();
+	}
+}
+
 IRHIShaderDeclaration* CRHI::CreateDecl(const RHIInputElementDesc* Desc, size_t DeclSize)
 {
 	IRHIShaderDeclaration* Decl = nullptr;

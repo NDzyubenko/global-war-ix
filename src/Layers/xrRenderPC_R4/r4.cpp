@@ -485,10 +485,12 @@ void CRender::reset_end() {
 }
 
 void GWAsyncApply(); // [GW compat] dx11Texture.cpp
+void GWTilesUpdate(CRender& Render); // gw_tiles.cpp
 
 void CRender::OnFrame()
 {
 	GWAsyncApply();
+	GWTilesUpdate(*this);
 	Models->DeleteQueue();
 
 	//Lights Delete queue

@@ -146,6 +146,7 @@ public:
 
 	virtual void		HitSignal				( float P,	Fvector& vLocalDir, CObject* who);
 	virtual void		shedule_Update					( u32		DT		);
+	virtual float		shedule_Scale					();	// [GW compat] rarer thinking out of sight
 	virtual void		UpdateCL				( );
 
 	// Network
