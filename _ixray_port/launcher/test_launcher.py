@@ -136,6 +136,19 @@ p, Lp = fresh('player'); reset(dir=T + '/w7'); x = go(p, 'update'); y = go(p, 'v
 for t in (a, b): t.pop('gamedata/configs/axr_options.ltx'); t.pop('gamedata/configs/gw_version.ltx')
 check('and the player gets the same game', x[0] == 0 and y[0] == 0 and a == b, (x, y, sorted(set(a) ^ set(b))))
 
+# what the game is started with (needs a compiler: mcs, or csc of Windows)
+csc = shutil.which('mcs') or os.path.join(os.environ.get('WINDIR', ''), 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+if os.path.exists(csc):
+    import time
+    open(T + '/p.cs', 'w').write('class P { static void Main(string[] a) { System.IO.File.WriteAllText("args.txt", string.Join("|", a)); } }')
+    r, L = game('play'); subprocess.run([csc, '-out:' + r + '/bin/xrEngine.exe', T + '/p.cs'], check=True, capture_output=True)
+    for conf, want_ in (({}, ''), (dict(dbg=True), '-dbg'), (dict(dbg=True, args='-dbg  -x'), '-dbg|-x'), (dict(args=' -a\t-b "c d" '), '-a|-b|c d'), (dict(lang='rus', args=None), '')):
+        put(r + '/launcher/settings.json', json.dumps(conf).encode())
+        if os.path.exists(r + '/args.txt'): os.remove(r + '/args.txt')
+        x = go(r, 'play'); n = 0
+        while n < 50 and not os.path.exists(r + '/args.txt'): time.sleep(0.1); n += 1
+        time.sleep(0.1); got = open(r + '/args.txt').read() if n < 50 else None; check('started with %r' % (conf,), x[0] == 0 and got == want_, (x, got))
+
 if RUN:                                                    # the lock of a file is told only by Windows
     pass
 elif os.name == 'nt':

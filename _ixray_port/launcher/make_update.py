@@ -49,7 +49,7 @@ def main(version, folder, news, out, *more):
     assert len(n['rus']) == len(n['eng'])
     m = dict(format=1, version=version, needs='1.2', packs={k: v for k, v in packs.items() if k in used},
              files=sorted(files.values(), key=lambda f: (f['root'], f['path'])), remove=[r for r in old['remove'] + [g for g in gone if g not in old['remove']] if (r['root'], r['path']) not in files],
-             news=[dict(version=version, date=datetime.date.today().isoformat(), rus=n['rus'], eng=n['eng'])] + old['news'], launcher=dict(version='1.1', url=HOME.replace('download/', '')))
+             news=[dict(version=version, date=datetime.date.today().isoformat(), rus=n['rus'], eng=n['eng'])] + old['news'], launcher=dict(version='1.2', url=HOME.replace('download/', '')))
     if base or old.get('whole'): m['whole'] = dict(base or old['whole'])
     if at: m['whole']['at'] = at
     json.dump(m, open(os.path.join(out, 'update.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

@@ -14,7 +14,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Global War IX Launcher")]
 [assembly: AssemblyProduct("Global War IX")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace GlobalWarLauncher
 {
@@ -68,6 +68,12 @@ namespace GlobalWarLauncher
             { "no_rights", new[] { "Нет доступа к папке игры. Запусти лаунчер от имени администратора", "No access to the game folder. Run the launcher as administrator" } },
             { "busy_file", new[] { "Файл занят другой программой, прежние файлы на месте. Закрой её и повтори", "A file is used by another program, the old files are back. Close it and try again" } },
             { "error", new[] { "Ошибка, подробности в launcher\\launcher.log", "Error, see launcher\\launcher.log" } },
+            { "dbg", new[] { "Отладка -dbg: Esc, затем S", "Debug -dbg: Esc, then S" } },
+            { "args", new[] { "Параметры запуска", "Launch options" } },
+            { "args_now", new[] { "Параметры запуска: {0}", "Launch options: {0}" } },
+            { "args_hint", new[] { "Эти слова добавятся к запуску игры, через пробел. Пусто: обычный запуск.", "These words are added when the game starts, separated by spaces. Empty: a normal start." } },
+            { "ok", new[] { "Сохранить", "Save" } },
+            { "no", new[] { "Отмена", "Cancel" } },
             { "version", new[] { "Версия {0}", "Version {0}" } },
             { "ask_back", new[] { "Вернуть версию {0}?\n\nФайлы последнего обновления заменятся прежними. Сохранения и настройки не трогаются.", "Go back to version {0}?\n\nThe files of the last update will be replaced with the old ones. Saves and settings are not touched." } },
         };
@@ -279,6 +285,17 @@ namespace GlobalWarLauncher
             if (back_ != null) { Button(g, "back", Words.Get("back", back_), new RectangleF(x, 498, 180, 32), free, false, Back); x += 190; }
             if (x < 500) Button(g, "folder", Words.Get("folder"), new RectangleF(x, 498, 110, 32), true, false, delegate { Open(core.Root); });
 
+            // how the game is started
+            RectangleF tickBox = new RectangleF(W - 291, 404, 15, 15);
+            bool hot = hover == "dbg";
+            using (Brush b = new SolidBrush(core.Settings.dbg ? Amber : Color.FromArgb(120, 20, 22, 22))) g.FillRectangle(b, tickBox);
+            using (Pen p = new Pen(core.Settings.dbg || hot ? Amber : Dim)) g.DrawRectangle(p, tickBox.X, tickBox.Y, tickBox.Width, tickBox.Height);
+            if (core.Settings.dbg) using (Pen p = new Pen(Color.FromArgb(24, 20, 12), 2.4f)) g.DrawLines(p, new[] { new PointF(W - 288, 411.5f), new PointF(W - 285, 415), new PointF(W - 279, 407.5f) });
+            Word(g, "dbg", Words.Get("dbg"), W - 270, 402, 14, Pale, SwitchDbg);
+            zones.Add(new Zone { Name = "dbg", Box = new RectangleF(W - 296, 399, 24, 25), Do = SwitchDbg });
+            string own = Core.Tidy(core.Settings.args);
+            Word(g, "args", own == "" ? Words.Get("args") + "…" : Words.Get("args_now", own.Length > 13 ? own.Substring(0, 12) + "…" : own), W - 295, 430, 14, own == "" ? Dim : Pale, AskArgs);
+
             bool stop = busy && canCancel && step != "install" && step != "restore";
             string main = stop ? "cancel" : busy ? "wait" : CanUpdate && !Held ? (core.IsNew ? "update" : "fix") : "play";
             Button(g, "main", Words.Get(main), new RectangleF(W - 292, 462, 250, 68), stop || (CanUpdate && !Held ? able : free), true, Main_);
@@ -317,6 +334,26 @@ namespace GlobalWarLauncher
             {
                 float h = r.Height * r.Height / (r.Height + scrollMax);
                 using (Brush b = new SolidBrush(Color.FromArgb(110, Amber))) g.FillRectangle(b, r.Right - 4, r.Y + (r.Height - h) * scroll / scrollMax, 3, h);
+            }
+        }
+
+        void SwitchDbg() { core.Settings.dbg = !core.Settings.dbg; core.SaveSettings(); Invalidate(); }
+
+        void AskArgs()
+        {
+            using (Form f = new Form { Text = Words.Get("args"), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false,
+                ShowInTaskbar = false, AutoScaleMode = AutoScaleMode.None, ClientSize = new Size((int)(440 * scale), (int)(132 * scale)), BackColor = Color.FromArgb(24, 26, 26), ForeColor = Pale, Font = F(14 * scale, false) })
+            {
+                Func<int, int, int, int, Rectangle> at = delegate(int x, int y, int w, int h) { return new Rectangle((int)(x * scale), (int)(y * scale), (int)(w * scale), (int)(h * scale)); };
+                TextBox t = new TextBox { Bounds = at(16, 56, 408, 26), Text = Core.Tidy(core.Settings.args), MaxLength = 500, BackColor = Color.FromArgb(40, 42, 42), ForeColor = Pale, BorderStyle = BorderStyle.FixedSingle };
+                Button yes = new Button { Bounds = at(212, 92, 102, 28), Text = Words.Get("ok"), DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Amber, ForeColor = Color.FromArgb(24, 20, 12) };
+                Button no = new Button { Bounds = at(322, 92, 102, 28), Text = Words.Get("no"), DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat };
+                f.Controls.AddRange(new Control[] { new Label { Bounds = at(14, 10, 412, 42), Text = Words.Get("args_hint") }, t, yes, no });
+                f.AcceptButton = yes; f.CancelButton = no;
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                core.Settings.args = Core.Tidy(t.Text);
+                core.SaveSettings();
+                Invalidate();
             }
         }
 
@@ -383,13 +420,14 @@ namespace GlobalWarLauncher
             return 0;
         }
 
-        /// /do:check, verify (full), update, repair (full), back - for tests. 0 = done, 1 = there is an update, 2 = a problem (its name is in the log)
+        /// /do:check, verify (full), update, repair (full), back, play - for tests. 0 = done, 1 = there is an update, 2 = a problem (its name is in the log)
         static int Silent(Core core, string todo)
         {
             try
             {
                 bool undone = core.FixBroken();
                 if (undone) core.Log("undone");
+                if (todo == "play") { core.Play(); return 0; }
                 if (todo == "back") { core.RollBack(); return 0; }
                 core.Check(todo == "verify" || todo == "repair");
                 if (!core.HasBase) throw new Problem("no_base");

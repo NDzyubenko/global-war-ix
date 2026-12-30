@@ -36,7 +36,7 @@ namespace GlobalWarLauncher
     }
     public class Known { public string sha256; public long size; public long time; }
     public class Installed { public string version; public Dictionary<string, Known> known = new Dictionary<string, Known>(); }
-    public class Settings { public string lang; public string skipped; }
+    public class Settings { public string lang; public string skipped; public bool dbg; public string args; }
     public class JournalItem { public string path; public bool had; public string sha256; }
     public class Journal { public string from; public string to; public string state; public List<JournalItem> items = new List<JournalItem>(); }
 
@@ -127,9 +127,22 @@ namespace GlobalWarLauncher
             return p.Length > 0;
         }
 
+        /// what the game is started with: the debug menu (Esc, then S) and the player's own words
+        public string PlayArgs
+        {
+            get
+            {
+                string own = Tidy(Settings.args);
+                return Settings.dbg && !own.Split(' ').Contains("-dbg") ? ("-dbg " + own).Trim() : own;
+            }
+        }
+        public static string Tidy(string s) { return string.Join(" ", (s ?? "").Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)); }
+
         public void Play()
         {
-            Process.Start(new ProcessStartInfo(GameExe) { WorkingDirectory = Root, UseShellExecute = false });
+            string a = PlayArgs;
+            Log("play" + (a == "" ? "" : ": " + a));
+            Process.Start(new ProcessStartInfo(GameExe, a) { WorkingDirectory = Root, UseShellExecute = false });
         }
 
         // ------------------------------------------------------------------------------------------ small things
