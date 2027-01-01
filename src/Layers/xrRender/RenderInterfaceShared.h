@@ -193,11 +193,13 @@ void CRender::ReadVBChunk(xr_vector<IRHIBuffer*>& OutBuffer, xr_vector<VertexDec
 	xr_vector<FixedVector<XRay::Legacy::LEGACYVERTEXELEMENT9, XRay::Legacy::LEGACYMAXDECLLENGTH + 1>> LegacyDeclBuffer;
 	LegacyDeclBuffer.resize(Count);
 
+	// [GW compat] one for all: _alloca in the loop ran out of stack on levels with 2000 buffers and more
+	XRay::Legacy::LEGACYVERTEXELEMENT9 dcl[XRay::Legacy::LEGACYMAXDECLLENGTH + 1];
+
 	for (u32 i = 0; i < Count; i++)
 	{
 		// decl
 		u32 buffer_size = (XRay::Legacy::LEGACYMAXDECLLENGTH + 1) * sizeof(XRay::Legacy::LEGACYVERTEXELEMENT9);
-		XRay::Legacy::LEGACYVERTEXELEMENT9* dcl = (XRay::Legacy::LEGACYVERTEXELEMENT9*)_alloca(buffer_size);
 		fs.r(dcl, buffer_size);
 		fs.advance(-(int)buffer_size);
 
