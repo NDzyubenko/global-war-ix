@@ -345,11 +345,17 @@ void MODEL::gw_map_write()
 bool MODEL::gw_map_open(const char* File, u64 Key, Fbox& Bounds)
 {
 	if (status.load() != S_INIT)
+	{
+		Msg("! [GW] mapped collision: the model is in use already (%u)", u32(status.load()));
 		return false;
+	}
 
 	HANDLE F = CreateFileA(File, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr);
 	if (F == INVALID_HANDLE_VALUE)
+	{
+		Msg("* [GW] mapped collision: can't open the file, error %u; it will be made", u32(GetLastError()));
 		return false;
+	}
 
 	map_file = F;
 	SGwMapHeader H = {};
@@ -359,6 +365,7 @@ bool MODEL::gw_map_open(const char* File, u64 Key, Fbox& Bounds)
 		&& H.Magic == GW_MAP_MAGIC && H.NodeSize == sizeof(AABBNoLeafNode) && H.Key == Key && H.Base == GW_MAP_BASE && H.Size == u64(Size.QuadPart);
 	if (!Fits)
 	{
+		Msg("* [GW] mapped collision will be made anew: key %016llx, in the file %016llx, size %llu, in the file %llu", Key, H.Key, u64(Size.QuadPart), H.Size);
 		gw_map_close();
 		return false;
 	}
