@@ -93,7 +93,7 @@ namespace
 	std::atomic<u64> GWBytes{ 0 };
 	bool GWStarted = false;
 	thread_local bool GWInWorker = false;
-	constexpr u64 GWBudget = u64(768) << 20;	// textures waiting to be used, at most
+	std::atomic<u64> GWBudget{ u64(768) << 20 };	// textures waiting to be used, at most; less when the card is short of room
 
 	xr_string GWKey(const char* Name)
 	{
@@ -392,7 +392,7 @@ namespace
 	xr_set<CTexture*> GWShrunk;		// those that are not whole
 	struct GWGrave { IRHISurface* Surface; IRHIShaderResourceView* View; u32 Frame; };
 	xr_deque<GWGrave> GWGraves;		// what was just replaced: the frame on the way may still hold it
-	u32 GWCountSmall = 0, GWCountGone = 0, GWCountBack = 0, GWCountAtOnce = 0, GWCountFailed = 0;
+	u32 GWCountSmall = 0, GWCountGone = 0, GWCountBack = 0, GWCountAtOnce = 0, GWCountLater = 0, GWCountFailed = 0;
 	float GWLongest = 0;
 
 	// how texture_load is asked for a small picture, and what it answers
@@ -501,6 +501,16 @@ static void GWSetState(CTexture& T, u8 State)
 	else GWShrunk.insert(&T);
 }
 
+// the worker loads the whole picture, GWAsyncApply puts it in
+static void GWRequestWhole(CTexture* T)
+{
+	if (!GWStarted) { GWStarted = true; GWStop = false; std::thread(GWWorkerLoop).detach(); }
+	T->gwWaiting = true;
+	GWJobs.push_back({ T, GWKey(*T->cName), T->pSurface, nullptr, 0, GWGeneration });
+	xrCriticalSectionGuard g(GWLock);
+	GWJobQueue.push_back(&GWJobs.back());
+}
+
 // CTexture::Load: while the level loads, what does not fit into the budget comes small from the start
 IRHISurface* GWLoadInBudget(CTexture* T, u32& Size)
 {
@@ -521,6 +531,21 @@ IRHISurface* GWLoadInBudget(CTexture* T, u32& Size)
 // something asks for a picture that is gone
 void GWRestoreTexture(CTexture* T)
 {
+	// far away nobody sees an even light for a few frames, and the frame does not wait for the disk
+	const u32 Now = CTexture::gwClock;
+	const bool OnlyFar = T->gwFar && Now - T->gwFar < 2000 && !(T->gwNear && Now - T->gwNear < 2000);
+	if (OnlyFar)
+	{
+		if (!GWPlaceholder[0]) GWPlaceholder[0] = GWMakeGray();
+		if (GWPlaceholder[0])
+		{
+			T->surface_set(GWPlaceholder[0]);
+			GWSetState(*T, CTexture::GWSmall);
+			GWRequestWhole(T);
+			++GWCountLater;
+			return;
+		}
+	}
 	CTimer Timer;
 	Timer.Start();
 	u32 Size = 0;
@@ -607,17 +632,29 @@ void GWTexturesUpdate()
 	}
 	for (CTexture* T : Back)
 	{
-		if (!GWStarted) { GWStarted = true; GWStop = false; std::thread(GWWorkerLoop).detach(); }
-		T->gwWaiting = true;
-		GWJobs.push_back({ T, GWKey(*T->cName), T->pSurface, nullptr, 0, GWGeneration });
-		xrCriticalSectionGuard g(GWLock);
-		GWJobQueue.push_back(&GWJobs.back());
+		GWRequestWhole(T);
 	}
 
 	static u32 Next = 0;
 	if (s32(Now - Next) < 0) return;
 	Next = Now + 250;
 	s64 Over = GWTextureTotal() - GWTextureLimit();
+	if (Over <= 0) return;
+	// models that never came: their pictures do not hold the room of what is seen
+	constexpr u64 Few = u64(192) << 20;
+	GWBudget = Few;
+	{
+		xrCriticalSectionGuard g(GWLock);
+		while (GWBytes > Few && !GWReady.empty())
+		{
+			auto Old = std::min_element(GWReady.begin(), GWReady.end(), [](const auto& a, const auto& b) { return a.second.Order < b.second.Order; });
+			GWBytes -= Old->second.Size;
+			Over -= Old->second.Size;
+			_RELEASE(Old->second.Surface);
+			GWSeen.erase(Old->first);
+			GWReady.erase(Old);
+		}
+	}
 	if (Over <= 0) return;
 	Over += GWTextureLimit() / 50;
 	struct Candidate { u32 Need; CTexture* T; D3D11_TEXTURE2D_DESC Desc; };
@@ -659,8 +696,8 @@ void GWTexturesInfo()
 			Waiting += T->gwWaiting;
 		}
 	}
-	Msg("* pictures: %u MB of %u MB allowed, %u MB wait for their models; %u are small, %u gone, %u on the way; made small %u, let go %u, came back %u, at once %u (longest %.1f ms), failed %u",
-		u32(GWTexBytes >> 20), u32(std::min<s64>(GWTextureLimit() >> 20, 999999)), u32(GWBytes >> 20), Small, Gone, Waiting, GWCountSmall, GWCountGone, GWCountBack, GWCountAtOnce, GWLongest, GWCountFailed);
+	Msg("* pictures: %u MB of %u MB allowed, %u MB wait for their models; %u are small, %u gone, %u on the way; made small %u, let go %u, came back %u, at once %u (longest %.1f ms), far ones later %u, failed %u",
+		u32(GWTexBytes >> 20), u32(std::min<s64>(GWTextureLimit() >> 20, 999999)), u32(GWBytes >> 20), Small, Gone, Waiting, GWCountSmall, GWCountGone, GWCountBack, GWCountAtOnce, GWLongest, GWCountLater, GWCountFailed);
 }
 
 // main thread, every frame: swap finished textures in
@@ -752,6 +789,7 @@ void GWPrefetchClear()
 void GWPrefetchStop()
 {
 	GWStop = true;
+	GWBudget = u64(768) << 20;
 	for (int i = 0; i < 200 && GWBusy; ++i) Sleep(10);
 	GWPrefetchClear();
 	GWStarted = false;
