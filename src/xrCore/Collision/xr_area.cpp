@@ -58,12 +58,29 @@ void CObjectSpace::Load(const char* initial, const char* fname, CDB::build_callb
 		{
 			auto Mix = [&MapKey](u64 Value) { MapKey = (MapKey ^ Value) * 1099511628211ull; };
 			Mix(CformFile->size_real);
-			Mix(u64(CformFile->modif));
+			// the time of a file comes out a second apart from one start to the next, so the key is made of what the file holds
+			if (FILE* Raw = std::fopen(CformName, "rb"))
+			{
+				constexpr size_t Piece = 65536;
+				constexpr u64 Pieces = 64;
+				xr_vector<u8> Bytes(Piece);
+				for (u64 i = 0; i < Pieces; i++)
+				{
+					_fseeki64(Raw, s64((u64(CformFile->size_real) - Piece) * i / (Pieces - 1)), SEEK_SET);
+					const size_t Got = std::fread(Bytes.data(), 1, Piece, Raw);
+					Mix(crc32(Bytes.data(), u32(Got)));
+				}
+				std::fclose(Raw);
+			}
 			// numbers of materials are kept too, so the list of materials must be the same
 			if (const auto* MtlFile = FS.exist(MtlName, "$game_data$", "gamemtl", ".xr"))
 			{
 				Mix(MtlFile->size_real);
-				Mix(u64(MtlFile->modif));
+				if (IReader* Mtl = FS.r_open(MtlName))
+				{
+					Mix(crc32(Mtl->pointer(), u32(Mtl->length())));
+					FS.r_close(Mtl);
+				}
 			}
 
 			xr_stack_string_path Relative;
