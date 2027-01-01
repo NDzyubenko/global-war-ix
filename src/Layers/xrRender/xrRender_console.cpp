@@ -643,6 +643,14 @@ public:
 	CCC_GWTiles(const char* N) : IConsole_Command(N) { bEmptyArgsHandled = true; };
 	virtual void Execute(const char* args) { GWTilesInfo(); }
 };
+
+// what lies in the video memory (needs the switch -gw_vram)
+class CCC_GWVram : public IConsole_Command
+{
+public:
+	CCC_GWVram(const char* N) : IConsole_Command(N) { bEmptyArgsHandled = true; };
+	virtual void Execute(const char* args) { GWVideoMemoryPrint("asked"); }
+};
 #endif
 
 class CCC_DumpResources : public IConsole_Command
@@ -1059,6 +1067,7 @@ void		xrRender_initconsole	()
 	CMD4(CCC_Float, "gw_tile_dist", &ps_gw_tile_dist, 50.f, 2000.f);
 	CMD4(CCC_Integer, "gw_tiles", &ps_gw_tiles, 0, 2);
 	CMD1(CCC_GWTiles, "gw_tiles_info");
+	CMD1(CCC_GWVram, "gw_vram");
 #endif
 
 	CMD2(CCC_Boolean, "r_particles_real_dt", &ps_r2_particle_dt);

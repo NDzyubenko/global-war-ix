@@ -8,6 +8,8 @@
 #	include <dxgidebug.h>
 #endif
 
+void GWVideoMemoryInstall(void* Device);	// GWVideoMemory.cpp
+
 #ifndef _countof
 #	define _countof(array) (sizeof(array) / sizeof(array[0]))
 #endif
@@ -486,6 +488,8 @@ bool InternalDevice11::CreateD3D11()
 			xrLogger::FlushLog();
 			return false;
 		}
+
+		GWVideoMemoryInstall(RawDevice);	// [GW compat] -gw_vram
 
 #ifdef IXR_WINDOWS
 		// [GW compat] DXGI's own Alt+Enter switches to exclusive fullscreen behind the engine:

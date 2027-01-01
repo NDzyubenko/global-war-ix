@@ -137,6 +137,7 @@ public:
 //.	bool							_GetDetailTexture	(const char* Name, const char*& T, RHIShaderConstant::Setup* &M);
 
 	map_Blender&					_GetBlenders		()		{	return m_blenders;	}
+	map_Texture&					_GetTextures		()		{	return m_textures;	}
 
 	// Editor cooperation
 	void							ED_UpdateBlender	(const char* Name, IBlender*		data);

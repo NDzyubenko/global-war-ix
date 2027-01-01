@@ -2,6 +2,7 @@
 #include "r4.h"
 #include "gw_tiles.h"
 #include "../xrRender/FHierrarhyVisual.h"
+#include "../xrRender/dxRenderDeviceRender.h"
 #include "../../xrEngine/Fmesh.h"
 #include <thread>
 #include <mutex>
@@ -232,6 +233,12 @@ void GWTilesUnload()
 
 void GWTilesUpdate(CRender& Render)
 {
+	static const bool Count = strstr(Core.Params, "-gw_vram");
+	if (static u32 Next = 30000; Count && g_pGameLevel && Device.dwTimeContinual > Next)
+	{
+		Next = Device.dwTimeContinual + 20000;
+		GWVideoMemoryPrint("play");
+	}
 	if (Tiles.empty() || !g_pGameLevel || !_valid(Device.vCameraPosition))
 	{
 		return;
@@ -366,4 +373,37 @@ void GWTilesInfo()
 	}
 	Msg("* tiles: %u of %u whole, %u waiting, %u MB of %u MB in memory; loaded %u, dropped %u, failed %u",
 		Shown, u32(Tiles.size()), Waiting, u32(BytesShown >> 20), u32(All >> 20), CountLoaded, CountDropped, CountFailed);
+}
+
+RHI_API void GWVideoMemoryReport(const char* Where);	// xrRHI/GWVideoMemory.cpp
+
+void GWVideoMemoryPrint(const char* Where)
+{
+	GWVideoMemoryReport(Where);
+	GWTilesInfo();
+	auto& Textures = dxRenderDeviceRender::Instance().Resources->_GetTextures();
+	xr_vector<std::pair<u32, CTexture*>> List;
+	xr_map<xr_string, std::pair<u64, u32>> Folders;
+	for (auto& [Name, T] : Textures)
+	{
+		const u32 Size = T->flags.MemoryUsage;
+		List.emplace_back(Size, T);
+		const char* End = strchr(Name, '\\');
+		auto& Folder = Folders[End ? xr_string(Name, End - Name) : xr_string("-")];
+		Folder.first += Size;
+		++Folder.second;
+	}
+	xr_vector<std::pair<xr_string, std::pair<u64, u32>>> Sorted(Folders.begin(), Folders.end());
+	std::ranges::sort(Sorted, [](const auto& A, const auto& B) { return A.second.first > B.second.first; });
+	std::ranges::sort(List, [](const auto& A, const auto& B) { return A.first > B.first; });
+	Msg("* [vram]  textures by folder");
+	for (size_t i = 0; i < std::min<size_t>(40, Sorted.size()); ++i)
+	{
+		Msg("* [vram]   %7.1f MB  %4u x %s", Sorted[i].second.first / 1048576., Sorted[i].second.second, Sorted[i].first.c_str());
+	}
+	Msg("* [vram]  the biggest textures");
+	for (size_t i = 0; i < std::min<size_t>(70, List.size()); ++i)
+	{
+		Msg("* [vram]   %7.1f MB  %s", List[i].first / 1048576., List[i].second->cName.c_str());
+	}
 }
