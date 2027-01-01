@@ -41,8 +41,8 @@ public:
 #endif
 
 	IC bool								isUser			()		{ return flags.bUser;					}
-	IC u32								get_Width		()		{ return pSurface->GetWidth();	}
-	IC u32								get_Height		()		{ return pSurface->GetHeight();	}
+	IC u32								get_Width		()		{ return gwState ? gwWidth : pSurface->GetWidth();	}
+	IC u32								get_Height		()		{ return gwState ? gwHeight : pSurface->GetHeight();	}
 	IC ERHI_FORMAT						get_Format		()		{ return pSurface ? pSurface->GetFormat() : ERHI_FORMAT::UNKNOWN; }
 
 	void								video_Sync		(u32 _time){m_play_time=_time;}
@@ -57,6 +57,7 @@ public:
 	IRHIShaderResourceView* get_SRView() { return m_pSRView; }
 	IRHIShaderResourceView* GetLoadedStaticView() const
 	{
+		gwUsed = gwClock;
 		return flags.bLoaded && !flags.bLoadedAsStaging && !flags.bUser && !pAVI && !pTheora && seqDATA.empty() ?
 			m_pSRView : nullptr;
 	}
@@ -92,6 +93,19 @@ public:
 
 	IRHISurface* pSurface;
 	bool can_unload;
+
+	// [GW compat] the budget of the video memory (dx11Texture.cpp): a picture nothing near needs is kept small
+	// or not at all. Times are those of gwClock, milliseconds, 0 = never
+	enum : u8 { GWWhole, GWSmall, GWGone };
+	u8 gwState = GWWhole;
+	bool gwWaiting = false;		// the whole picture is being loaded
+	u16 gwWidth = 0, gwHeight = 0;	// of the whole picture
+	u32 gwCounted = 0;		// bytes
+	mutable u32 gwUsed = 0;		// bound
+	u32 gwNear = 0, gwFar = 0;	// on something near the camera, on something far
+	inline static u32 gwClock = 1;
+	void GWTouch();
+	bool GWIsSequence() const { return !seqDATA.empty(); }
 
 private:
 	IRHIShaderResourceView* m_pSRView;

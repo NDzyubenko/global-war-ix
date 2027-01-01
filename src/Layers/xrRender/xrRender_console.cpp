@@ -1068,6 +1068,7 @@ void		xrRender_initconsole	()
 	CMD4(CCC_Integer, "gw_tiles", &ps_gw_tiles, 0, 2);
 	CMD1(CCC_GWTiles, "gw_tiles_info");
 	CMD1(CCC_GWVram, "gw_vram");
+	CMD4(CCC_Integer, "gw_tex_budget", &ps_gw_tex_budget, -1, 65536);
 #endif
 
 	CMD2(CCC_Boolean, "r_particles_real_dt", &ps_r2_particle_dt);

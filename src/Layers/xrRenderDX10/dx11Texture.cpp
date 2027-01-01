@@ -93,7 +93,7 @@ namespace
 	std::atomic<u64> GWBytes{ 0 };
 	bool GWStarted = false;
 	thread_local bool GWInWorker = false;
-	constexpr u64 GWBudget = u64(1536) << 20;	// textures waiting to be used, at most
+	constexpr u64 GWBudget = u64(768) << 20;	// textures waiting to be used, at most
 
 	xr_string GWKey(const char* Name)
 	{
@@ -374,6 +374,295 @@ bool GWAsyncTexture(CTexture* T)
 	return true;
 }
 
+// ---- budget of the video memory. All pictures of the level used to lie in the card whole, whether anything
+// wore them or not: 5.4 GB with thirteen locations. Over the budget the pictures that nothing near the camera
+// wears become small (512 pixels at most, made from their own mips), and the ones without mips that nothing has
+// asked for in a while (maps of the PDA, windows, lightmaps of far places) leave. What comes near again is
+// loaded whole by the worker; a picture that is gone and is asked for comes at once.
+int ps_gw_tex_budget = 0;	// MB, 0 = half of the card, -1 = no limit
+
+namespace
+{
+	constexpr u32 GWSmallSide = 512;
+	constexpr u32 GWWorth = 600u << 10;	// smaller ones are not worth it
+	constexpr u32 GWIdle = 8000, GWIdleGone = 30000;	// milliseconds
+
+	std::atomic<s64> GWTexBytes{ 0 };
+	xrCriticalSection GWShrunkLock;
+	xr_set<CTexture*> GWShrunk;		// those that are not whole
+	struct GWGrave { IRHISurface* Surface; IRHIShaderResourceView* View; u32 Frame; };
+	xr_deque<GWGrave> GWGraves;		// what was just replaced: the frame on the way may still hold it
+	u32 GWCountSmall = 0, GWCountGone = 0, GWCountBack = 0, GWCountAtOnce = 0, GWCountFailed = 0;
+	float GWLongest = 0;
+
+	// how texture_load is asked for a small picture, and what it answers
+	thread_local bool GWAskSmall = false;
+	thread_local u32 GWRealWidth = 0, GWRealHeight = 0, GWSkipped = 0;
+
+	s64 GWTextureLimit()
+	{
+		if (ps_gw_tex_budget < 0) return s64(1) << 50;
+		if (ps_gw_tex_budget > 0) return s64(ps_gw_tex_budget) << 20;
+		static const s64 Auto = []
+		{
+			s64 Card = s64(4) << 30;
+			IDXGIDevice* Dxgi = nullptr;
+			if (SUCCEEDED(RDevice->QueryInterface(__uuidof(IDXGIDevice), (void**)&Dxgi)))
+			{
+				IDXGIAdapter* Adapter = nullptr;
+				DXGI_ADAPTER_DESC Desc;
+				if (SUCCEEDED(Dxgi->GetAdapter(&Adapter)))
+				{
+					if (SUCCEEDED(Adapter->GetDesc(&Desc))) Card = s64(Desc.DedicatedVideoMemory);
+					Adapter->Release();
+				}
+				Dxgi->Release();
+			}
+			return std::max(Card / 2, s64(1) << 30);
+		}();
+		return Auto;
+	}
+
+	s64 GWTextureTotal() { return GWTexBytes + s64(GWBytes); }
+
+	bool GWMayShrinkName(const char* Name)
+	{
+		return Name && Name[0] && !strchr(Name, '$') && strncmp(Name, "sky\\", 4) && strncmp(Name, "ui\\ui_font", 10) && strncmp(Name, "level_lods", 10);
+	}
+
+	bool GWMayShrink(CTexture& T, D3D11_TEXTURE2D_DESC& Desc)
+	{
+		if (T.gwState != CTexture::GWWhole || T.gwWaiting || !T.flags.bLoaded || T.flags.bUser || T.flags.bLoadedAsStaging || !T.can_unload ||
+			!T.pSurface || T.pAVI || T.pTheora || T.GWIsSequence() || T.flags.MemoryUsage < GWWorth || !GWMayShrinkName(*T.cName) ||
+			T.pSurface->GetTextureType() != ERHI_RESOURCE_DIMENSION::TEXTURE2D)
+		{
+			return false;
+		}
+		((ID3D11Texture2D*)T.pSurface->GetRawTexture())->GetDesc(&Desc);
+		return Desc.ArraySize == 1 && Desc.Usage == D3D11_USAGE_DEFAULT && Desc.SampleDesc.Count == 1 && Desc.BindFlags == D3D11_BIND_SHADER_RESOURCE &&
+			!(Desc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE);
+	}
+
+	// how many mips go; 0 = it cannot be made small
+	u32 GWSkip(u32 Width, u32 Height, u32 Mips)
+	{
+		u32 Skip = 0;
+		while (Skip + 3 < Mips && (std::max(Width, Height) >> Skip) > GWSmallSide && (Width >> (Skip + 1)) % 4 == 0 && (Height >> (Skip + 1)) % 4 == 0 &&
+			(Width >> (Skip + 1)) && (Height >> (Skip + 1)))
+		{
+			++Skip;
+		}
+		return Skip;
+	}
+
+	void GWBury(CTexture& T)
+	{
+		GWGrave G = { T.pSurface, T.get_SRView(), Device.dwFrame };
+		if (G.Surface) G.Surface->AddRef();
+		if (G.View) G.View->AddRef();
+		GWGraves.push_back(G);
+	}
+
+	void GWBuried(bool All)
+	{
+		while (!GWGraves.empty() && (All || Device.dwFrame - GWGraves.front().Frame > 16))
+		{
+			_RELEASE(GWGraves.front().View);
+			_RELEASE(GWGraves.front().Surface);
+			GWGraves.pop_front();
+		}
+	}
+}
+
+void GWCountTexture(CTexture* T, u32 Bytes)
+{
+	GWTexBytes += s64(Bytes) - s64(T->gwCounted);
+	T->gwCounted = Bytes;
+}
+
+void GWTextureUnloaded(CTexture* T)
+{
+	GWCountTexture(T, 0);
+	if (T->gwState != CTexture::GWWhole)
+	{
+		xrCriticalSectionGuard g(GWShrunkLock);
+		GWShrunk.erase(T);
+	}
+	T->gwState = CTexture::GWWhole;
+	T->gwWaiting = false;
+	T->gwUsed = T->gwNear = T->gwFar = 0;
+}
+
+static void GWSetState(CTexture& T, u8 State)
+{
+	xrCriticalSectionGuard g(GWShrunkLock);
+	T.gwState = State;
+	if (State == CTexture::GWWhole) GWShrunk.erase(&T);
+	else GWShrunk.insert(&T);
+}
+
+// CTexture::Load: while the level loads, what does not fit into the budget comes small from the start
+IRHISurface* GWLoadInBudget(CTexture* T, u32& Size)
+{
+	GWRealWidth = 0;
+	GWAskSmall = GWTextureTotal() > GWTextureLimit() && GWMayShrinkName(*T->cName);
+	IRHISurface* S = RImplementation.texture_load(*T->cName, Size, true);
+	GWAskSmall = false;
+	if (S && GWRealWidth)
+	{
+		T->gwWidth = u16(GWRealWidth);
+		T->gwHeight = u16(GWRealHeight);
+		Size >>= 2 * GWSkipped;
+		GWSetState(*T, CTexture::GWSmall);
+	}
+	return S;
+}
+
+// something asks for a picture that is gone
+void GWRestoreTexture(CTexture* T)
+{
+	CTimer Timer;
+	Timer.Start();
+	u32 Size = 0;
+	IRHISurface* S = RImplementation.texture_load(*T->cName, Size, false);
+	GWSetState(*T, CTexture::GWWhole);
+	T->surface_set(S);
+	_RELEASE(S);
+	T->flags.MemoryUsage = Size;
+	GWCountTexture(T, Size);
+	++GWCountAtOnce;
+	GWLongest = std::max(GWLongest, Timer.GetElapsed_sec() * 1000.f);
+}
+
+static bool GWMakeSmall(CTexture& T, const D3D11_TEXTURE2D_DESC& Desc)
+{
+	const u32 Skip = GWSkip(Desc.Width, Desc.Height, Desc.MipLevels);
+	if (!Skip) return false;
+	D3D11_TEXTURE2D_DESC D = Desc;
+	D.Width >>= Skip;
+	D.Height >>= Skip;
+	D.MipLevels -= Skip;
+	ID3D11Texture2D* Small = nullptr;
+	if (FAILED(RDevice->CreateTexture2D(&D, nullptr, &Small)) || !Small) return false;
+	ID3D11DeviceContext* Context = nullptr;
+	RDevice->GetImmediateContext(&Context);
+	for (u32 M = 0; M < D.MipLevels; ++M)
+	{
+		Context->CopySubresourceRegion(Small, M, 0, 0, 0, (ID3D11Texture2D*)T.pSurface->GetRawTexture(), M + Skip, nullptr);
+	}
+	Context->Release();
+	RHITextureDesc R;
+	R.Width = D.Width; R.Height = D.Height; R.Depth = 1; R.MipLevels = D.MipLevels;
+	R.Format = (ERHI_FORMAT)D.Format; R.Usage = (ERHI_USAGE)D.Usage; R.BindFlags = (ERHI_BIND_FLAG)D.BindFlags;
+	R.CPUAccessFlags = 0; R.MiscFlags = D.MiscFlags;
+	IRHISurface* S = GRHI->CreateTextureFromMemory(Small, 0, R);
+	if (!S) { Small->Release(); return false; }
+	GWBury(T);
+	T.surface_set(S);
+	_RELEASE(S);
+	T.gwWidth = u16(Desc.Width);
+	T.gwHeight = u16(Desc.Height);
+	T.flags.MemoryUsage = T.flags.MemoryUsage >> (2 * Skip);
+	GWCountTexture(&T, T.flags.MemoryUsage);
+	GWSetState(T, CTexture::GWSmall);
+	GWForgetTexture(*T.cName);
+	++GWCountSmall;
+	return true;
+}
+
+static void GWMakeGone(CTexture& T, const D3D11_TEXTURE2D_DESC& Desc)
+{
+	GWBury(T);
+	T.gwWidth = u16(Desc.Width);
+	T.gwHeight = u16(Desc.Height);
+	GWSetState(T, CTexture::GWGone);
+	T.surface_set(nullptr);
+	T.flags.MemoryUsage = 0;
+	GWCountTexture(&T, 0);
+	GWForgetTexture(*T.cName);
+	++GWCountGone;
+}
+
+// main thread, every frame
+void GWTexturesUpdate()
+{
+	CTexture::gwClock = Device.dwTimeContinual + 1;
+	GWBuried(false);
+	if (!g_pGameLevel || load_screen_renderer.IsActive()) return;
+	const u32 Now = CTexture::gwClock;
+	auto Recent = [Now](u32 Time, u32 Span) { return Time && Now - Time < Span; };
+
+	// what is needed whole again
+	xr_vector<CTexture*> Back;
+	{
+		xrCriticalSectionGuard g(GWShrunkLock);
+		for (CTexture* T : GWShrunk)
+		{
+			if (T->gwState == CTexture::GWSmall && !T->gwWaiting && T->flags.bLoaded && T->pSurface &&
+				(Recent(T->gwNear, 1000) || (Recent(T->gwUsed, 500) && !Recent(T->gwFar, 2000))))
+			{
+				Back.push_back(T);
+			}
+		}
+	}
+	for (CTexture* T : Back)
+	{
+		if (!GWStarted) { GWStarted = true; GWStop = false; std::thread(GWWorkerLoop).detach(); }
+		T->gwWaiting = true;
+		GWJobs.push_back({ T, GWKey(*T->cName), T->pSurface, nullptr, 0, GWGeneration });
+		xrCriticalSectionGuard g(GWLock);
+		GWJobQueue.push_back(&GWJobs.back());
+	}
+
+	static u32 Next = 0;
+	if (s32(Now - Next) < 0) return;
+	Next = Now + 250;
+	s64 Over = GWTextureTotal() - GWTextureLimit();
+	if (Over <= 0) return;
+	Over += GWTextureLimit() / 50;
+	struct Candidate { u32 Need; CTexture* T; D3D11_TEXTURE2D_DESC Desc; };
+	xr_vector<Candidate> List;
+	for (auto& [Name, T] : dxRenderDeviceRender::Instance().Resources->_GetTextures())
+	{
+		const u32 Need = Recent(T->gwFar, 2000) ? T->gwNear : std::max(T->gwUsed, T->gwNear);
+		if (Recent(Need, GWIdle)) continue;
+		Candidate C = { Need, T };
+		if (!GWMayShrink(*T, C.Desc)) continue;
+		// one without mips stays while anything at all shows it
+		if (C.Desc.MipLevels == 1 && Recent(T->gwUsed, GWIdleGone)) continue;
+		if (C.Desc.MipLevels != 1 && !GWSkip(C.Desc.Width, C.Desc.Height, C.Desc.MipLevels)) continue;
+		List.push_back(C);
+	}
+	std::ranges::sort(List, [](const Candidate& A, const Candidate& B) { return A.Need < B.Need; });
+	u32 Done = 0;
+	for (const Candidate& C : List)
+	{
+		if (Over <= 0 || Done >= 16) break;
+		const s64 Before = C.T->flags.MemoryUsage;
+		if (C.Desc.MipLevels == 1) GWMakeGone(*C.T, C.Desc);
+		else if (!GWMakeSmall(*C.T, C.Desc)) continue;
+		Over -= Before - s64(C.T->flags.MemoryUsage);
+		++Done;
+	}
+	if (Done == 16) Next = Now;	// the next frame goes on
+}
+
+void GWTexturesInfo()
+{
+	u32 Small = 0, Gone = 0, Waiting = 0;
+	{
+		xrCriticalSectionGuard g(GWShrunkLock);
+		for (const CTexture* T : GWShrunk)
+		{
+			Small += T->gwState == CTexture::GWSmall;
+			Gone += T->gwState == CTexture::GWGone;
+			Waiting += T->gwWaiting;
+		}
+	}
+	Msg("* pictures: %u MB of %u MB allowed, %u MB wait for their models; %u are small, %u gone, %u on the way; made small %u, let go %u, came back %u, at once %u (longest %.1f ms), failed %u",
+		u32(GWTexBytes >> 20), u32(std::min<s64>(GWTextureLimit() >> 20, 999999)), u32(GWBytes >> 20), Small, Gone, Waiting, GWCountSmall, GWCountGone, GWCountBack, GWCountAtOnce, GWLongest, GWCountFailed);
+}
+
 // main thread, every frame: swap finished textures in
 void GWAsyncApply()
 {
@@ -388,9 +677,21 @@ void GWAsyncApply()
 		CTexture* T = Job->Texture._get();
 		if (Job->Result && T && T->pSurface == Job->Placeholder && Job->Gen == GWGeneration)
 		{
+			if (T->gwState == CTexture::GWSmall)
+			{
+				GWBury(*T);
+				GWSetState(*T, CTexture::GWWhole);
+				++GWCountBack;
+			}
 			T->surface_set(Job->Result);
 			T->flags.MemoryUsage = Job->Size;
+			GWCountTexture(T, Job->Size);
 		}
+		else if (T && T->gwWaiting && !Job->Result)
+		{
+			++GWCountFailed;
+		}
+		if (T && (Job->Result || T->gwState == CTexture::GWWhole)) T->gwWaiting = false;	// one that failed is not asked for again
 		_RELEASE(Job->Result);
 		for (auto it = GWJobs.begin(); it != GWJobs.end(); ++it)
 			if (&*it == Job) { GWJobs.erase(it); break; }
@@ -432,6 +733,11 @@ void GWPrefetchClear()
 	for (GWAsyncJob& Job : Jobs)
 	{
 		CTexture* T = Job.Texture._get();
+		if (T && T->gwState != CTexture::GWWhole)
+		{
+			T->gwWaiting = false;	// it stays small and is asked for again when needed
+			continue;
+		}
 		if (T && T->pSurface == Job.Placeholder && !GWStop)
 		{
 			T->surface_set(nullptr);
@@ -450,6 +756,7 @@ void GWPrefetchStop()
 	GWPrefetchClear();
 	GWStarted = false;
 	GWAsyncApply();	// releases finished results (generation changed)
+	GWBuried(true);
 	for (IRHISurface*& P : GWPlaceholder) _RELEASE(P);
 }
 
@@ -728,6 +1035,16 @@ _DDS_2D:
 		_strlwr(fn);
 
 		img_loaded_lod = get_texture_load_lod(fn, imageInfo.width, imageInfo.height);
+		if (GWAskSmall && !img_loaded_lod && img_size >= GWWorth)
+		{
+			if (const u32 Skip = GWSkip(u32(imageInfo.width), u32(imageInfo.height), u32(imageInfo.mipLevels)))
+			{
+				GWRealWidth = u32(imageInfo.width);
+				GWRealHeight = u32(imageInfo.height);
+				GWSkipped = Skip;
+				img_loaded_lod = int(Skip);
+			}
+		}
 
 		HRESULT hr = LoadFromDDSMemory(reader->pointer(), reader->length(), textureFlag, &imageInfo, scratchImage);
 		if (FAILED(hr))

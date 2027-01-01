@@ -278,6 +278,38 @@ void R_dsgraph::InsertMatrixPasses(mapMatrixPasses_T (&Passes)[2], ShaderElement
 	}
 }
 
+#if RENDER == R_R4
+// [GW compat] the textures learn whether something near the camera wears them: what is further away
+// needs no more than the small pictures of the memory budget (see dx11Texture.cpp)
+static void GWMarkTextures(ShaderElement& Element, float Distance)
+{
+	constexpr float Near = 40.f;
+	const u32 Now = CTexture::gwClock;
+	const bool IsNear = Distance * clampr(Device.fFOV / 60.f, 0.05f, 1.f) < Near;
+	for (u32 i = 0; i < Element.passes.size(); ++i)
+	{
+		STextureList* List = Element.passes[i] == nullptr ? nullptr : Element.passes[i]->T._get();
+		if (!List)
+		{
+			continue;
+		}
+		u32& Stamp = IsNear ? List->gwNear : List->gwFar;
+		if (Stamp && Now - Stamp < 250)
+		{
+			continue;
+		}
+		Stamp = Now;
+		for (const auto& [Slot, Texture] : *List)
+		{
+			if (Texture)
+			{
+				(IsNear ? Texture->gwNear : Texture->gwFar) = Now;
+			}
+		}
+	}
+}
+#endif
+
 void R_dsgraph_structure::r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fvector& Center)
 {
 	CRender& RI = RImplementation;
@@ -340,6 +372,9 @@ void R_dsgraph_structure::r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fve
 	{
 		return;
 	}
+#if RENDER == R_R4
+	GWMarkTextures(*sh, bHUD || RI.val_bUI ? 0.f : _sqrt(distSQ) - pVisual->vis.sphere.R);
+#endif
 
 	// UI rendering
 	if (RI.val_bUI)
@@ -473,6 +508,9 @@ static void InsertStatic(dxRender_Visual* pVisual, StaticGraphCapture* Capture, 
 	{
 		return;
 	}
+#if RENDER == R_R4
+	GWMarkTextures(*sh, _sqrt(distSQ) - pVisual->vis.sphere.R);
+#endif
 
 	if (PassMask[sh->flags.iPriority / 2])
 	{

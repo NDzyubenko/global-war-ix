@@ -27,6 +27,7 @@ struct ECORE_API STextureList :
 	public xr_vector<std::pair<u32,ref_texture> >	
 {
 	typedef xr_vector<std::pair<u32,ref_texture> > inherited_vec;
+	u32 gwNear = 0, gwFar = 0;	// [GW compat] see GWMarkTextures
 						~STextureList	();
 
 						IC bool		equal (const STextureList& base) const

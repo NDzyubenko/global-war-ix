@@ -485,11 +485,13 @@ void CRender::reset_end() {
 }
 
 void GWAsyncApply(); // [GW compat] dx11Texture.cpp
+void GWTexturesUpdate();
 void GWTilesUpdate(CRender& Render); // gw_tiles.cpp
 
 void CRender::OnFrame()
 {
 	GWAsyncApply();
+	GWTexturesUpdate();
 	GWTilesUpdate(*this);
 	Models->DeleteQueue();
 

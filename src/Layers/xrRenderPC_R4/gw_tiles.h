@@ -17,6 +17,8 @@ void GWTilesLoad(CRender& Render);		// after the visuals
 void GWTilesUnload();					// before the buffers go
 void GWTilesUpdate(CRender& Render);	// main thread, start of the frame
 void GWTilesInfo();
+extern int ps_gw_tex_budget;	// MB of pictures in the video memory, 0 = by the card, -1 = no limit
+void GWTexturesInfo();
 void GWVideoMemoryPrint(const char* Where);	// -gw_vram: kinds, shapes and the biggest textures by name
 
 extern float ps_gw_tile_dist;			// tiles closer than this are loaded whole

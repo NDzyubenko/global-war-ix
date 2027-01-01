@@ -112,8 +112,27 @@ void CTexture::surface_set(IRHISurface* surf)
 	}
 }
 
+#ifdef USE_DX11
+void GWRestoreTexture(CTexture* T);	// [GW compat] dx11Texture.cpp
+void GWCountTexture(CTexture* T, u32 Bytes);
+void GWTextureUnloaded(CTexture* T);
+IRHISurface* GWLoadInBudget(CTexture* T, u32& Size);
+#endif
+
+void CTexture::GWTouch()
+{
+	gwUsed = gwClock;
+#ifdef USE_DX11
+	if (gwState == GWGone)
+	{
+		GWRestoreTexture(this);
+	}
+#endif
+}
+
 IRHISurface* CTexture::surface_get()
 {
+	GWTouch();
 	if (flags.bLoadedAsStaging)
 		ProcessStaging();
 
@@ -127,6 +146,10 @@ IRHISurface* CTexture::surface_get()
 #ifdef USE_DX11
 void CTexture::SetSurfaceFromTexture(CTexture* Source)
 {
+	if (Source)
+	{
+		Source->GWTouch();
+	}
 	if (Source && Source->flags.bLoadedAsStaging)
 	{
 		Source->ProcessStaging();
@@ -233,6 +256,7 @@ void CTexture::ProcessStaging()
 
 void CTexture::Apply(u32 dwStage)
 {
+	GWTouch();
 	if (flags.bLoadedAsStaging)
 		ProcessStaging();
 
@@ -535,7 +559,7 @@ void CTexture::Load()
 			PostLoad();
 			return;
 		}
-		pSurface = ::RImplementation.texture_load(*cName, mem, true);
+		pSurface = GWLoadInBudget(this, mem);
 #else
 		IDirect3DBaseTexture9* baseTexture = ::RImplementation.texture_load(*cName, mem);
 		if (baseTexture) {
@@ -564,6 +588,9 @@ void CTexture::Load()
 		if (pSurface)
 		{
 			flags.MemoryUsage = mem;
+#ifdef USE_DX11
+			GWCountTexture(this, mem);
+#endif
 
 			if (bCreateView)
 			{
@@ -582,6 +609,7 @@ void CTexture::Unload()
 	flags.bLoadedAsStaging = false;
 #ifdef USE_DX11
 	GWForgetTexture(*cName);
+	GWTextureUnloaded(this);
 #endif
 
 	if (!seqDATA.empty())

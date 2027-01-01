@@ -380,6 +380,7 @@ RHI_API void GWVideoMemoryReport(const char* Where);	// xrRHI/GWVideoMemory.cpp
 void GWVideoMemoryPrint(const char* Where)
 {
 	GWVideoMemoryReport(Where);
+	GWTexturesInfo();
 	GWTilesInfo();
 	auto& Textures = dxRenderDeviceRender::Instance().Resources->_GetTextures();
 	xr_vector<std::pair<u32, CTexture*>> List;

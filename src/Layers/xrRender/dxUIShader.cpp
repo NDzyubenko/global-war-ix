@@ -33,6 +33,12 @@ IUIShader::TextureSurface dxUIShader::GetTextureSurface() const
 
 	for (const auto& [Slot, Texture] : *Pass->T)
 	{
+#ifdef USE_DX11
+		if (Texture)
+		{
+			Texture->GWTouch();
+		}
+#endif
 		if (Slot == CTexture::rstPixel && Texture && Texture->pSurface)
 		{
 			if (auto* View = Texture->GetView())
